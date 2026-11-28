@@ -1046,16 +1046,21 @@ impl ShortcutAction for TranscribeAction {
                     "Recording request accepted in {:?}; waiting for first microphone samples",
                     recording_start_time.elapsed()
                 );
-                // Plan 2: the destination is read while the user speaks, after
-                // the microphone has started; nothing leaves before release.
+                // Plan 2: the page around the destination is walked while the
+                // user speaks, after the microphone has started; nothing leaves
+                // before release, which reads everything else again.
                 let ctx = get_settings(app);
-                crate::context::session::begin(move || {
-                    crate::context::capture(
-                        ctx.context_enabled,
-                        &ctx.context_excluded_apps,
-                        &ctx.context_excluded_domains,
-                    )
-                });
+                if ctx.context_enabled {
+                    crate::context::session::begin(move || {
+                        crate::context::capture_with(
+                            true,
+                            &ctx.context_excluded_apps,
+                            &ctx.context_excluded_domains,
+                            None,
+                        )
+                        .1
+                    });
+                }
                 let generation = readiness.generation();
                 let app_clone = app.clone();
                 let rm_clone = Arc::clone(&rm);
@@ -1153,20 +1158,24 @@ impl ShortcutAction for TranscribeAction {
         // The speech API never hears a password or an excluded app's field.
         let (private_tx, private_rx) = std::sync::mpsc::channel::<bool>();
         let ctx_settings = get_settings(app);
+        // Taken now, so a later dictation's session is never this one's.
+        let session = crate::context::session::take();
         let capture_task = tauri::async_runtime::spawn_blocking(move || {
-            let read = || {
-                crate::context::capture(
+            let read = |reuse| {
+                crate::context::capture_with(
                     ctx_settings.context_enabled,
                     &ctx_settings.context_excluded_apps,
                     &ctx_settings.context_excluded_domains,
+                    reuse,
                 )
+                .0
             };
-            // Plan 2: reuse the reading done while speaking when the focus is
-            // still on that field; otherwise read it now, as before.
+            // Plan 2: everything is read again at release, with the settings of
+            // now; only the page walk from key press is reused, same field only.
             let checked = Instant::now();
-            let capture = match crate::context::session::take() {
-                Some(session) => session.finish(crate::context::focus_now(), read),
-                None => read(),
+            let capture = match session {
+                Some(session) => session.finish(read),
+                None => read(None),
             };
             debug!("Context ready {:?} after release", checked.elapsed());
             let _ = sensitive_tx.send(capture.sensitive);
