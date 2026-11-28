@@ -18,7 +18,6 @@ import i18n, { syncLanguageFromSettings } from "@/i18n";
 import { noticeDisplay } from "@/lib/notices";
 import type { ModelStateEvent } from "@/lib/types/events";
 import { getLanguageDirection } from "@/lib/utils/rtl";
-import { normalizeAppearance } from "@/lib/utils/appearance";
 
 /** Plan 2 (W3): the app the dictation goes to, from Rust's `dictation-target`. */
 type DictationTarget = {
@@ -119,9 +118,8 @@ const RecordingOverlay: React.FC = () => {
   const [overflowing, setOverflowing] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [target, setTarget] = useState<DictationTarget | null>(null);
-  const [iconOn, setIconOn] = useState(
-    () => document.documentElement.dataset.overlayIcon !== "false",
-  );
+  // Re-render when main.tsx applies a new appearance to the root.
+  const [, setAppearanceTick] = useState(0);
   const [noticeWidth, setNoticeWidth] = useState<number>();
   const noticeProbeRef = useRef<HTMLSpanElement>(null);
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -202,8 +200,8 @@ const RecordingOverlay: React.FC = () => {
         "dictation-target",
         (event) => setTarget(event.payload),
       );
-      const unlistenAppearance = await listen("appearance-changed", (event) =>
-        setIconOn(normalizeAppearance(event.payload).overlay_app_icon),
+      const unlistenAppearance = await listen("appearance-changed", () =>
+        setAppearanceTick((n) => n + 1),
       );
 
       const unlistenReady = await listen("recording-ready", () => {
@@ -342,8 +340,11 @@ const RecordingOverlay: React.FC = () => {
   const fmtTime = (s: number) =>
     `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
-  // The icon, and the app's name for screen readers, unless turned off.
-  const appIcon = iconOn ? target?.icon : null;
+  // The icon, and the app's name for screen readers, unless turned off. Read
+  // from the root, which main.tsx keeps in step with the settings (the CSS
+  // hides the icon from the same attribute).
+  const iconOn = document.documentElement.dataset.overlayIcon !== "false";
+  const appIcon = target?.icon;
   const recordingLabel =
     iconOn && target?.name
       ? t("overlay.recordingIn", { app: target.name })
@@ -507,6 +508,14 @@ const RecordingOverlay: React.FC = () => {
             isVisible ? "" : "leaving"
           } ${noticeClass}`}
           style={liveNotice && !open ? { width: noticeWidth } : undefined}
+          role={liveNotice ? undefined : "group"}
+          aria-label={
+            liveNotice
+              ? undefined
+              : working
+                ? transcribingLabel
+                : recordingLabel
+          }
           onClick={dismissNotice}
         >
           <div className="stext">
@@ -564,6 +573,7 @@ const RecordingOverlay: React.FC = () => {
       <div
         className={`scard compact ${working && isVisible ? "cworking" : ""} ${noticeClass} ${pasted ? "pasted" : ""}`}
         aria-live={pasted ? "polite" : undefined}
+        role="group"
         aria-label={
           shownNotice
             ? noticeTitle
