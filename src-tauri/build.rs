@@ -36,8 +36,8 @@ fn main() {
     // any test runs. `rustc-link-arg-tests` would not help: Cargo applies it to
     // `tests/` targets only, never to lib unit tests (checked with cargo 1.100).
     // Delay-loading defers the DLL to its first call, which tests never make;
-    // the app keeps its manifest, so it still gets v6. Full story:
-    // docs/plans/00-SUIVI.md, "Tests Rust qui ne démarraient plus".
+    // the app keeps its manifest, so it still gets v6. Before this fix the
+    // manifest was embedded by hand with mt.exe after each test build.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
