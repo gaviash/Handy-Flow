@@ -40,7 +40,7 @@ Rendre l'usage quotidien plus agréable, sans rien ajouter que tu n'as pas chois
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/confort`, créée depuis la branche du plan 14.
+Branche `feat/confort`, créée depuis `main` à jour (le plan précédent y est fusionné).
 
 ## F. Review Focus
 

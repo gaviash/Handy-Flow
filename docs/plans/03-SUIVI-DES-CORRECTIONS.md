@@ -73,7 +73,7 @@ Règle d'Entrée :
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `fix/suivi-corrections`, créée depuis la branche du plan 2.
+Branche `fix/suivi-corrections`, créée depuis `main` à jour (le plan précédent y est fusionné).
 
 ## H. Review Focus
 
@@ -134,7 +134,7 @@ Branche `fix/suivi-corrections`, créée depuis la branche du plan 2.
 - [ ] Commit `feat(history): why a dictation taught something or nothing`.
 
 ### Tâche 6 : revue, build, installation, nettoyage
-- [ ] Revue Terra, corrections, tests, build `fast`, sauvegarde, installation.
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), corrections, tests, build `fast`, sauvegarde, installation.
 - [ ] Nettoyage en une transaction, Handy Flow fermé : `kept_text = NULL` pour 183, 184, 185, 186, 187, 188, 189, 190, 214, 237, 238, 254, 263, 265, 266, 267, après contrôle que chaque texte est encore celui relevé en B. Attendu : 16 lignes, aucune autre.
 - [ ] Avec toi : cas de la partie F, puis 30 dictées. Objectif : un motif sur 30/30 ; au moins 60 % relues (43 % aujourd'hui, 115 sur 269).
 

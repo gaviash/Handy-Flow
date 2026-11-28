@@ -59,7 +59,7 @@ Jugé sur le texte **brut** de l'ASR, avant le retrait local des hésitations ; 
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `perf/vitesse`, créée depuis la branche du plan 7.
+Branche `perf/vitesse`, créée depuis `main` à jour (le plan précédent y est fusionné).
 
 ## H. Review Focus
 
@@ -103,7 +103,7 @@ Branche `perf/vitesse`, créée depuis la branche du plan 7.
 
 ### Tâche 6 : collage, revue, build, installation
 - [ ] `CHORD_HOLD_MS` 100 → 10. Essai réel par toi : 100 collages dans tes applications courantes ; un échec → 30.
-- [ ] Revue Terra, tests, build `fast`, sauvegarde, installation ; partie F avec toi, comparée aux mesures de la partie B.
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation ; partie F avec toi, comparée aux mesures de la partie B.
 
 
 ## J. Mise à jour du 26/11 (Willow, Wispr — passe 2)

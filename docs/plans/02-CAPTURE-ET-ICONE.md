@@ -40,10 +40,10 @@ relâchement  fil A : champ actuel, mot de passe, curseur (250 ms max)
 | 3 | Rien de ce qui est lu n'est envoyé avant le contrôle du relâchement ; dictée annulée → tout est effacé | confidentialité |
 | 4 | Contrôle du mot de passe impossible → ni contexte **ni dictée** envoyés à la reformulation (C8, W40). L'historique reste : c'est le seul moyen de récupérer le texte (décision du 15/11) | aujourd'hui, seul l'ASR est protégé |
 | 5 | Boutons, menus, barres d'outils, onglets et zones de navigation ignorés, par type de contrôle et `LandmarkType` (aucun libellé traduit) | C1 |
-| 6 | Champ lu à 1 500 caractères de chaque côté | C7 |
+| 6 | Champ lu jusqu'à 1 500 caractères avant le curseur et 500 après (ce qui est déjà envoyé au LLM aujourd'hui) | C7, J |
 | 7 | Champ illisible → second essai à 300 ms, pendant la parole | C5 |
 | 8 | Connexion gardée 90 s au lieu de 30 s | dictées longues |
-| 9 | Icône : `WM_GETICON` (50 ms max), puis classe de fenêtre, puis fichier exe ; gardée par exe ; réglage pour la masquer, affichée par défaut | W3 |
+| 9 | Icône : `WM_GETICON` (50 ms max), puis classe de fenêtre, puis fichier exe ; gardée par exe ; réglage pour la masquer, affichée par défaut. Dans un navigateur, c'est l'icône du navigateur (icône du site abandonnée le 28/11) | W3 |
 | 10 | Polish et transformations par touche : lecture inchangée | pas de phase d'écoute |
 
 La limite de 250 ms du relâchement est un maximum : sa durée réelle sera mesurée.
@@ -59,15 +59,8 @@ La limite de 250 ms du relâchement est un maximum : sa durée réelle sera mesu
 
 ## E. Tes réponses (24/11)
 
-- **Q1 : icône prise sur le site.** Téléchargée directement chez le site visité, jamais par un service tiers.
+- **Q1 : icône du site.** Abandonnée le 28/11 : l'icône du navigateur suffit. Rien n'est téléchargé.
 - **Q2 : à la place du point**, petit point coloré dans le coin pour le micro. La pastille garde sa taille.
-
-Règles de Q1 (mes choix) :
-1. Téléchargée **après** le contrôle du relâchement, seulement si le champ n'est ni privé, ni exclu, ni non vérifié. La première dictée sur un site montre donc l'icône du navigateur ; les suivantes, celle du site. Échec : icône du navigateur.
-2. `https://<hôte>/favicon.ico` ; sinon le premier `<link rel="icon">` de la page d'accueil. Sans cookie ni identifiant ; même hôte ou sous-domaine ; 3 redirections, 3 s, 100 Ko, type `image/*`.
-3. Jamais pour un domaine exclu, une adresse IP, `localhost`, un nom sans point, ni si la lecture du contexte est coupée.
-4. Gardée 30 jours dans `Data/site-icons`, échec retenu 1 jour, 200 icônes au plus. Effacée avec un bouton dans la page Contexte.
-5. Affichée par une balise `img` (un SVG n'y exécute aucun script).
 
 ## F. Acceptation
 
@@ -87,7 +80,7 @@ Le filtre des zones de navigation demande une sonde en lecture seule sur Gmail, 
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/capture-session`, créée depuis la branche du plan 1.
+Branche `feat/capture-session`, créée depuis `main` à jour (le plan précédent y est fusionné).
 
 ## H. Review Focus
 
@@ -95,7 +88,6 @@ Branche `feat/capture-session`, créée depuis la branche du plan 1.
 2. Champ mot de passe atteint pendant la parole : lecture de page arrêtée, noms effacés. → tâche 3.
 3. Relâchement avant la fin de la première lecture : pas d'attente de la page. → tâche 2.
 4. Deux dictées rapprochées : la session de la première n'alimente pas la seconde. → tâche 3.
-5. Site dont l'icône est énorme, en HTML ou redirigée ailleurs : refusée. → tâche 6.
 
 ## I. Tâches
 
@@ -151,14 +143,8 @@ pub struct Finished { pub id: u64, pub private: bool, pub capture: Capture, pub 
 - [ ] Le nom accessible de la pastille devient « Enregistrement dans <application> ».
 - [ ] Commit `feat(overlay): the target app's icon`.
 
-### Tâche 6 : icône du site
-**Files :** Create `src-tauri/src/site_icon.rs` ; Modify `actions.rs`, `lib.rs`, `ContextPage.tsx`, `bindings.ts`, traductions.
-**Produit :** `pub fn allowed_host(host: &str, excluded: &[String]) -> bool` ; `pub fn icon_link(html: &str, host: &str) -> Option<String>` ; `pub async fn site_icon(host: &str, dir: &Path) -> Option<String>` (URL `data:`) ; commande `clear_site_icons`.
-- [ ] Tests : `only_public_https_hosts` (refuse `localhost`, `10.0.0.1`, `intranet`, domaine exclu ; accepte `mail.google.com`) ; `icon_link_stays_on_the_site` ; serveur local : 101 Ko refusé, `text/html` refusé, échec mis en attente 1 jour, deuxième appel sans réseau ; aucune requête pour une dictée annulée ou privée.
-- [ ] Commit `feat(overlay): the site's own icon`.
-
-### Tâche 7 : revue, build, acceptation
-- [ ] Revue Terra, corrections, tests.
+### Tâche 6 : revue, build, acceptation
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), corrections, tests.
 - [ ] Build `fast`, sauvegarde, installation (étapes 5.2, 5.3 et 5.5 du plan 1, sans réparation d'historique).
 - [ ] Avec toi : sonde Gmail en lecture seule (termes sans bouton), puis les cas de la partie F.
 
@@ -168,9 +154,8 @@ Détail : `willow/02-v2.md`. Bugs du code actuel déplacés au plan 0 : 2.2, 2.3
 **À corriger dans ce plan**
 - Voie rapide « tout ou rien » : le verdict mot de passe est rendu seul et d'abord, indépendant des lectures lentes (A2, C1).
 - Décision 4 (non vérifié = privé) : ajouter `excluded` et une notice (C2).
-- Q1 icône du site « même hôte » : refuserait les icônes Gmail/Docs/Slack (CDN) ; accepter l'icône déclarée par la page (C3).
 - Voie de lecture dédiée au suivi (`Lane::Watch`) : un délai UIA remplace le worker et perd l'élément observé (A5 ; plan 3).
-- Lecture du champ : 500 caractères après suffisent (Wispr 500/500), pas 1 500 (C6).
+- Lecture du champ : 500 caractères après le curseur suffisent (Wispr 500/500), pas 1 500 (C6). Intégré à la décision 6.
 - Pastille : garder un signal net « micro pas prêt » (C7).
 **Améliorations retenues**
 - Page lue pendant la parole : un résultat tardif n'est pas jeté, la reformulation l'utilise (B1).

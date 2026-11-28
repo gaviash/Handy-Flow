@@ -68,7 +68,7 @@ Conséquence (Q14) : c'est la première fois que Handy envoie le texte d'un autr
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/conversations`, créée depuis la branche du plan 8.
+Branche `feat/conversations`, créée depuis `main` à jour (le plan précédent y est fusionné).
 
 ## H. Review Focus
 
@@ -114,7 +114,7 @@ Branche `feat/conversations`, créée depuis la branche du plan 8.
 - [ ] Commit `feat(context): the last message helps a dictation, if allowed`.
 
 ### Tâche 5 : revue, build, installation
-- [ ] Revue Terra, tests, build `fast`, sauvegarde, installation.
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation.
 - [ ] Laboratoire, avec ton accord : 10 dictées fictives avec et sans dernier message ; le message ne doit jamais être recopié ni recevoir de réponse.
 - [ ] Avec toi : partie F dans les cinq applications.
 

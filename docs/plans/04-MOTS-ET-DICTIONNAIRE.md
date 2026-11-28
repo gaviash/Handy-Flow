@@ -67,7 +67,7 @@ Un mot que tu corriges est appris une fois, gardé, et utilisé seulement quand 
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/mots`, créée depuis la branche du plan 3. Compatibilité : `learned.bin` et `custom_words` d'avant relus sans perte.
+Branche `feat/mots`, créée depuis `main` à jour (le plan précédent y est fusionné). Compatibilité : `learned.bin` et `custom_words` d'avant relus sans perte.
 
 ## H. Review Focus
 
@@ -113,7 +113,7 @@ Branche `feat/mots`, créée depuis la branche du plan 3. Compatibilité : `lear
 - [ ] Commit `feat(words): add, edit, import and export in one page`.
 
 ### Tâche 6 : revue, build, installation
-- [ ] Revue Terra, tests, build `fast`, sauvegarde, installation.
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation.
 - [ ] Ajouter « polish » (polisses) par `add_manual`, sorte mot. Vérifier les 13 mots : tous présents, mêmes formes.
 - [ ] Avec toi : partie F.
 

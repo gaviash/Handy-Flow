@@ -49,7 +49,7 @@ Dans VS Code et le terminal (195 de tes 254 dictées au 24/11), Handy écrit jus
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/contexte-dev`, créée depuis la branche du plan 9.
+Branche `feat/contexte-dev`, créée depuis `main` à jour (le plan précédent y est fusionné).
 
 ## H. Review Focus
 
@@ -88,7 +88,7 @@ Branche `feat/contexte-dev`, créée depuis la branche du plan 9.
 - [ ] Commit `fix(context): editor and agent chrome are not vocabulary`.
 
 ### Tâche 5 : revue, build, installation
-- [ ] Revue Terra, tests, build `fast`, sauvegarde, installation ; partie F avec toi dans deux projets.
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation ; partie F avec toi dans deux projets.
 
 
 ## J. Mise à jour du 26/11 (Willow, Wispr — passe 2)
