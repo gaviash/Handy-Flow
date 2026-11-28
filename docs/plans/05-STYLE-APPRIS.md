@@ -69,7 +69,7 @@ Les formules de mail et les tics que tu n'as pas cochés ne sont pas cherchés e
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/style-appris`, créée depuis la branche du plan 4. Prompt du juge rédigé pour Handy, en anglais comme les autres ; règles rendues en français.
+Branche `feat/style-appris`, créée depuis `main` à jour (le plan précédent y est fusionné). Prompt du juge rédigé pour Handy, en anglais comme les autres ; règles rendues en français.
 
 ## H. Review Focus
 
@@ -119,7 +119,7 @@ Colonne `category` ajoutée à l'historique (écrite à la dictée ; anciennes e
 - [ ] Commit `feat(history): teach from a dictation, report a bad one`.
 
 ### Tâche 5 : revue, build, installation, étude initiale
-- [ ] Revue Terra, tests, build `fast`, sauvegarde, installation.
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation.
 - [ ] Avec ton accord : `study_history(dry_run)` affiche lots et jetons, puis lancement. Attendu : règles visibles avec preuves, aucune active sous 3 textes.
 - [ ] Mesure : 20 textes rejoués avec et sans règles ; écart moyen avec le texte gardé (distance de mots). Sans amélioration, la règle en cause est retirée.
 
