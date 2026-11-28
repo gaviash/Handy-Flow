@@ -196,6 +196,55 @@ fn packaged_child_pid(hwnd: HWND, host_pid: u32) -> Option<u32> {
     (pair.1 != 0).then_some(pair.1)
 }
 
+/// UIA runtime id of an element: the same field gives the same id while it lives.
+unsafe fn runtime_id(el: &IUIAutomationElement) -> Vec<i32> {
+    use windows::Win32::System::Ole::{
+        SafeArrayDestroy, SafeArrayGetElement, SafeArrayGetLBound, SafeArrayGetUBound,
+    };
+    let Ok(sa) = el.GetRuntimeId() else {
+        return Vec::new();
+    };
+    if sa.is_null() {
+        return Vec::new();
+    }
+    let mut id = Vec::new();
+    if let (Ok(lo), Ok(hi)) = (SafeArrayGetLBound(sa, 1), SafeArrayGetUBound(sa, 1)) {
+        for i in lo..=hi {
+            let mut v = 0i32;
+            if SafeArrayGetElement(sa, &i, &mut v as *mut i32 as *mut _).is_ok() {
+                id.push(v);
+            }
+        }
+    }
+    let _ = SafeArrayDestroy(sa);
+    id
+}
+
+/// Plan 2: the release check — which window and field have the focus, and
+/// whether it's a password. On its own lane, so a page read never delays it.
+const QUICK_CHECK: Duration = Duration::from_millis(250);
+
+pub fn focus_now() -> Option<super::session::Focus> {
+    // SAFETY: plain Win32 query.
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_invalid() {
+        return None;
+    }
+    let window = hwnd.0 as isize;
+    run_on(Lane::Quick, QUICK_CHECK, move |a| {
+        // SAFETY: live COM interfaces on the worker thread.
+        unsafe {
+            let el = a.GetFocusedElement().ok()?;
+            Some(super::session::Focus {
+                window,
+                element: runtime_id(&el),
+                password: el.CurrentIsPassword().ok().map(|b| b.as_bool()),
+            })
+        }
+    })
+    .flatten()
+}
+
 fn bstr(r: windows::core::Result<windows::core::BSTR>) -> String {
     r.map(|b| b.to_string()).unwrap_or_default()
 }
@@ -279,6 +328,7 @@ fn read(
         else {
             return cap;
         };
+        cap.focus = Some((hwnd, runtime_id(&focused)));
         cap.field = read_field(&focused);
         let mut texts = page_texts(a, &focused);
         cap.page_chars = texts.iter().map(|t| t.chars().count() as u32).sum();

@@ -2,6 +2,7 @@
 //! around the caret says, and the minimal, filtered part of it the LLM gets.
 //! The reading itself is Windows-only (`windows.rs`); everything here is pure.
 
+pub mod session;
 #[cfg(windows)]
 mod windows;
 
@@ -250,6 +251,10 @@ pub struct Capture {
     pub terms: Vec<String>,
     /// Characters of page text read to find `names` (F114); never kept or sent.
     pub page_chars: u32,
+    /// Plan 2: the window and the UIA runtime id of the field read, to tell at
+    /// release whether this reading still holds. Never sent.
+    #[serde(skip)]
+    pub focus: Option<(isize, Vec<i32>)>,
 }
 
 impl Capture {
@@ -1005,6 +1010,12 @@ pub fn capture(read_context: bool, apps: &[String], domains: &[String]) -> Captu
     windows::capture(read_context, apps, domains)
 }
 
+/// Plan 2: the focused window and field at release, from the quick check.
+#[cfg(windows)]
+pub fn focus_now() -> Option<session::Focus> {
+    windows::focus_now()
+}
+
 /// Last `n` characters of `s`.
 pub fn tail_chars(s: &str, n: usize) -> String {
     let count = s.chars().count();
@@ -1031,6 +1042,11 @@ pub fn watch_focused() -> bool {
 
 #[cfg(not(windows))]
 pub fn read_watched(_tail: bool) -> Option<String> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn focus_now() -> Option<session::Focus> {
     None
 }
 
