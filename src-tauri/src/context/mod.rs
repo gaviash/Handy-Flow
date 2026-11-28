@@ -1007,6 +1007,17 @@ pub fn capture(read_context: bool, apps: &[String], domains: &[String]) -> Captu
     windows::capture_with(read_context, apps, domains, None).0
 }
 
+/// Plan 2: the page walk at key press, for the release reading to reuse.
+#[cfg(windows)]
+pub fn prefetch_page(apps: &[String], domains: &[String]) -> Option<session::PageReading> {
+    windows::prefetch_page(apps, domains)
+}
+
+#[cfg(not(windows))]
+pub fn prefetch_page(_apps: &[String], _domains: &[String]) -> Option<session::PageReading> {
+    None
+}
+
 /// Plan 2: a reading that also returns its page walk, and reuses the one
 /// from key press when the focus is still on that field.
 #[cfg(windows)]

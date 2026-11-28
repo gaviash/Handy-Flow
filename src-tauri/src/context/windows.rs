@@ -50,16 +50,20 @@ const ADDRESS_BAR_NAMES: &[&str] = &[
 
 type Job = Box<dyn FnOnce(&IUIAutomation) + Send>;
 
-/// Plan 2: two UIA workers. Captures (key press, release, Polish) run on
-/// one; the F80 observation of the pasted field, whose element lives in a
-/// thread-local, keeps the other to itself.
+/// Plan 2: three UIA workers, so none waits behind another. Captures at
+/// release (and Polish) on one; the page walk at key press on its own, so a
+/// slow app can never delay the password check at release; the F80
+/// observation of the pasted field, whose element lives in a thread-local,
+/// on the last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lane {
     Capture,
     Watch,
+    Prefetch,
 }
 
-static WORKERS: [Mutex<Option<mpsc::Sender<Job>>>; 2] = [Mutex::new(None), Mutex::new(None)];
+static WORKERS: [Mutex<Option<mpsc::Sender<Job>>>; 3] =
+    [Mutex::new(None), Mutex::new(None), Mutex::new(None)];
 
 fn worker(lane: Lane) -> &'static Mutex<Option<mpsc::Sender<Job>>> {
     &WORKERS[lane as usize]
@@ -268,6 +272,21 @@ pub fn capture_with(
     domains: &[String],
     reuse: Option<PageReading>,
 ) -> (Capture, Option<PageReading>) {
+    capture_on(Lane::Capture, read_context, apps, domains, reuse)
+}
+
+/// Plan 2: the page walk at key press, on its own lane.
+pub fn prefetch_page(apps: &[String], domains: &[String]) -> Option<PageReading> {
+    capture_on(Lane::Prefetch, true, apps, domains, None).1
+}
+
+fn capture_on(
+    lane: Lane,
+    read_context: bool,
+    apps: &[String],
+    domains: &[String],
+    reuse: Option<PageReading>,
+) -> (Capture, Option<PageReading>) {
     let started = Instant::now();
     // SAFETY: plain Win32 queries on the foreground window.
     let hwnd = unsafe { GetForegroundWindow() };
@@ -295,7 +314,7 @@ pub fn capture_with(
     let base = cap.clone();
     let hwnd_raw = hwnd.0 as isize;
     let (apps, domains) = (apps.to_vec(), domains.to_vec());
-    let (cap, page) = run_on(Lane::Capture, DEADLINE, move |a| {
+    let (cap, page) = run_on(lane, DEADLINE, move |a| {
         read(
             a,
             hwnd_raw,
@@ -717,6 +736,31 @@ mod tests {
             assert_eq!(stuck, None);
             assert_eq!(run_on(lane, Duration::from_millis(1_000), |_| 2), Some(2));
         }
+    }
+
+    /// Plan 2: a stuck key press reading never holds up the release check.
+    #[test]
+    fn a_stuck_prefetch_does_not_delay_the_release_reading() {
+        use super::{run_on, Lane};
+        use std::time::{Duration, Instant};
+        let _lanes = LANES.lock().unwrap_or_else(|e| e.into_inner());
+        let press = std::thread::spawn(|| {
+            run_on(Lane::Prefetch, Duration::from_millis(2_000), |_| {
+                std::thread::sleep(Duration::from_millis(1_500));
+            })
+        });
+        std::thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        assert_eq!(
+            run_on(Lane::Capture, Duration::from_millis(1_000), |_| 4),
+            Some(4)
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
+        let _ = press.join();
     }
 
     /// Plan 2: a stuck observation never holds up a capture.

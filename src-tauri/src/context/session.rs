@@ -20,7 +20,10 @@ pub struct PageReading {
 impl PageReading {
     /// Usable at release only for the same window and the same field.
     pub fn holds_for(&self, window: isize, element: &[i32]) -> bool {
-        !element.is_empty() && self.window == window && self.element == element
+        !element.is_empty()
+            && !self.texts.is_empty()
+            && self.window == window
+            && self.element == element
     }
 }
 
@@ -104,6 +107,12 @@ mod tests {
         assert!(!p.holds_for(1, &[4, 3]));
         assert!(!p.holds_for(2, &[4, 2]));
         assert!(!p.holds_for(1, &[]));
+        // An empty walk (no Document yet at key press) is done again.
+        let empty = PageReading {
+            texts: Vec::new(),
+            ..p
+        };
+        assert!(!empty.holds_for(1, &[4, 2]));
     }
 
     #[test]
