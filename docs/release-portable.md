@@ -10,7 +10,7 @@ Les copies portables de Handy Flow (0.2.1 et suivantes) regardent au démarrage 
 ## À chaque release
 
 1. Mets la même version, par exemple `0.2.2`, dans `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` et `package.json`. Lance ensuite les tests Rust avec `UPDATE_FIXTURES=1` : `tests/fixtures/app-settings.json` contient la version et se met à jour.
-2. Construis le ZIP portable `Handy-Flow-portable-win-x64.zip`. Le ZIP ne doit pas contenir de dossier `Data`. S'il en contient un, la mise à jour l'ignore.
+2. Construis le ZIP portable `Handy-Flow-portable-win-x64.zip`. Le ZIP ne doit pas contenir de dossier `Data`. S'il en contient un, la mise à jour l'ignore. Avant le build, définis `HANDY_VC_REDIST_DIRS` sur les dossiers redist de VS Build Tools 14.44 (`...\VC\Redist\MSVC\14.44.35112\x64\Microsoft.VC143.CRT` et `...\Microsoft.VC143.OpenMP`, séparés par `;`). Sans lui, `build.rs` recrée `transcribe-libs` sans `msvcp140`, `vcruntime140` ni `vcomp140`, que le ZIP doit contenir.
 3. Signe le ZIP :
 
    ```powershell
