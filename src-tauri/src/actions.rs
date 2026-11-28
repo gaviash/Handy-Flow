@@ -1046,6 +1046,16 @@ impl ShortcutAction for TranscribeAction {
                     "Recording request accepted in {:?}; waiting for first microphone samples",
                     recording_start_time.elapsed()
                 );
+                // Plan 2: the destination is read while the user speaks, after
+                // the microphone has started; nothing leaves before release.
+                let ctx = get_settings(app);
+                crate::context::session::begin(move || {
+                    crate::context::capture(
+                        ctx.context_enabled,
+                        &ctx.context_excluded_apps,
+                        &ctx.context_excluded_domains,
+                    )
+                });
                 let generation = readiness.generation();
                 let app_clone = app.clone();
                 let rm_clone = Arc::clone(&rm);
@@ -1144,11 +1154,21 @@ impl ShortcutAction for TranscribeAction {
         let (private_tx, private_rx) = std::sync::mpsc::channel::<bool>();
         let ctx_settings = get_settings(app);
         let capture_task = tauri::async_runtime::spawn_blocking(move || {
-            let capture = crate::context::capture(
-                ctx_settings.context_enabled,
-                &ctx_settings.context_excluded_apps,
-                &ctx_settings.context_excluded_domains,
-            );
+            let read = || {
+                crate::context::capture(
+                    ctx_settings.context_enabled,
+                    &ctx_settings.context_excluded_apps,
+                    &ctx_settings.context_excluded_domains,
+                )
+            };
+            // Plan 2: reuse the reading done while speaking when the focus is
+            // still on that field; otherwise read it now, as before.
+            let checked = Instant::now();
+            let capture = match crate::context::session::take() {
+                Some(session) => session.finish(crate::context::focus_now(), read),
+                None => read(),
+            };
+            debug!("Context ready {:?} after release", checked.elapsed());
             let _ = sensitive_tx.send(capture.sensitive);
             // Windows: a password check that didn't happen counts as private.
             let unchecked = capture.unchecked();
