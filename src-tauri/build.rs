@@ -27,6 +27,24 @@ fn main() {
         link_clang_rt_osx();
     }
 
+    // Delay-load comctl32 so the lib's unit-test binary can start on Windows.
+    // Tauri pulls in TaskDialogIndirect, which only comctl32 v6 exports, and
+    // Windows loads v6 only for an exe whose manifest asks for it. The app gets
+    // that manifest from tauri-build's resource.lib, but embed-resource links it
+    // with `rustc-link-arg-bins`, so `cargo test --lib` builds an exe without
+    // one, loads comctl32 v5 and dies with STATUS_ENTRYPOINT_NOT_FOUND before
+    // any test runs. `rustc-link-arg-tests` would not help: Cargo applies it to
+    // `tests/` targets only, never to lib unit tests (checked with cargo 1.100).
+    // Delay-loading defers the DLL to its first call, which tests never make;
+    // the app keeps its manifest, so it still gets v6. Full story:
+    // docs/plans/00-SUIVI.md, "Tests Rust qui ne démarraient plus".
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
+    {
+        println!("cargo:rustc-link-arg=/DELAYLOAD:comctl32.dll");
+        println!("cargo:rustc-link-arg=delayimp.lib");
+    }
+
     // Stage transcribe-cpp's shared runtime libraries (and the dlopen'd ggml
     // backend modules) for the installer. Self-gates on the shared /
     // dynamic-backends posture used by Linux and Windows; it's a no-op for the
