@@ -53,7 +53,7 @@ Tu écris une fois comment tu veux que Handy écrive et qui tu es ; il s'en sert
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/preferences`, créée depuis la branche du plan 5.
+Branche `feat/preferences`, créée depuis `main` à jour (le plan précédent y est fusionné).
 
 ## H. Review Focus
 
@@ -93,7 +93,7 @@ Branche `feat/preferences`, créée depuis la branche du plan 5.
 - [ ] Commit `feat(settings): my style and about me`.
 
 ### Tâche 5 : revue, build, installation
-- [ ] Revue Terra, tests, build `fast`, sauvegarde, installation.
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation.
 - [ ] Laboratoire, avec ton accord : 10 textes fictifs, vérifier qu'une préférence « finis par Merci » n'ajoute rien à une dictée d'une phrase.
 - [ ] Avec toi : partie F.
 

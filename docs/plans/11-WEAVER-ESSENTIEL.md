@@ -66,7 +66,7 @@ ensuite      nouvel appui = retouche du brouillon ; « collé à HH:MM » retenu
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/weaver`, créée depuis la branche du plan 10. Prompt écrit pour Handy.
+Branche `feat/weaver`, créée depuis `main` à jour (le plan précédent y est fusionné). Prompt écrit pour Handy.
 
 ## H. Review Focus
 
@@ -124,7 +124,7 @@ Branche `feat/weaver`, créée depuis la branche du plan 10. Prompt écrit pour 
 
 ### Tâche 6 : revue, laboratoire, build, installation
 - [ ] Laboratoire, avec ton accord : 12 cas fictifs de la partie F et de `SPEC_REDACTION_VOCALE.md` §11, environ 24 appels. Aucun fait inventé, aucune consigne de page suivie, sinon la consigne est revue.
-- [ ] Revue Terra, tests, build `fast`, sauvegarde, installation ; partie F avec toi dans Gmail, Outlook, Teams et ChatGPT.
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation ; partie F avec toi dans Gmail, Outlook, Teams et ChatGPT.
 
 
 ## J. Mise à jour du 26/11 (Willow, Wispr — passe 2)

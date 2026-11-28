@@ -44,7 +44,7 @@ Retrouver et retoucher ses brouillons, conversation par conversation.
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/weaver-fil`, créée depuis la branche du plan 11.
+Branche `feat/weaver-fil`, créée depuis `main` à jour (le plan précédent y est fusionné).
 
 ## F. Review Focus
 
@@ -76,7 +76,7 @@ Branche `feat/weaver-fil`, créée depuis la branche du plan 11.
 
 ### Tâche 4 : réglages, revue, build, installation
 - [ ] Page Weaver : « Garder les fils », liste, effacer un, tout effacer.
-- [ ] Revue Terra, tests, build `fast`, sauvegarde, installation ; partie D avec toi.
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation ; partie D avec toi.
 
 
 ## J. Mise à jour du 26/11 (Willow, Wispr — passe 2)

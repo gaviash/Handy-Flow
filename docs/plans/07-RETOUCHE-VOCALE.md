@@ -50,7 +50,7 @@ Juste après une dictée, tu dis « rends ça formel » et le texte collé est r
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/retouche-vocale`, créée depuis la branche du plan 6.
+Branche `feat/retouche-vocale`, créée depuis `main` à jour (le plan précédent y est fusionné).
 
 ## H. Review Focus
 
@@ -88,7 +88,7 @@ Branche `feat/retouche-vocale`, créée depuis la branche du plan 6.
 - [ ] Commit `feat(retouch): say it, the last dictation changes`.
 
 ### Tâche 4 : revue, build, installation
-- [ ] Revue Terra, tests, build `fast`, sauvegarde, installation.
+- [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation.
 - [ ] Avec toi : partie F dans Gmail, ChatGPT et VS Code.
 
 

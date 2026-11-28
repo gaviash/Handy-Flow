@@ -48,7 +48,7 @@ Aucune. Les seuils s'inspirent de ceux relevés chez Willow et Wispr ; ils sont 
 Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
 Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
 Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/audio-micro`, créée depuis la branche du plan 12.
+Branche `feat/audio-micro`, créée depuis `main` à jour (le plan précédent y est fusionné).
 
 ## G. Review Focus
 
