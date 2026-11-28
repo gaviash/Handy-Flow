@@ -15,11 +15,11 @@
 | Plan | État |
 |---|---|
 | **0 — Corrections de bugs** | **Fait.** Codé, testé (562 tests Rust réussis), relu par Codex, fusionné dans `main`. Publié dans la 0.3.0. |
-| **1 — Transcription propre** | **Fait, sauf ton essai réel** (tâche 6). Codé, 577 tests Rust, relu par Codex, fusionné dans `main`, publié en **0.3.0** et installé le 27/11. |
+| **1 — Transcription propre** | **Fait et vérifié le 28/11** (essai réel : 19 dictées, 0 début pollué, 0 phrase perdue). Codé, 577 tests Rust, relu par Codex, fusionné dans `main`, publié en **0.3.0** et installé le 27/11. |
 | **Tests Rust** | **Résolu le 28/11.** Les tests démarrent de nouveau (577 réussis en 0.3.0). Explication dans `src-tauri/build.rs`. |
 | 2 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
-Prochain : **plan 2 (capture dès l'appui et icône)**, après ton essai du plan 1 (voir plus bas). Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
+Prochain : **plan 2 (capture dès l'appui et icône)**. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
 
 **27/11 : analyse de l'apprentissage (logs du 26–27/11).** Plans 2, 3, 4 et 5 : nouvelle section **K** à lire aussi. Résumé : 0 mot appris en 32 suivis, car tu corriges rarement. Décisions validées :
 - validateur `clef-omni` (modèle de décision) ;
@@ -52,10 +52,7 @@ Branche `feat/plan-1-transcription` (poussée), fusionnée dans `main` (`6eee6be
 - Modèles locaux qui acceptent un prompt de contexte : ils perdent aussi l'application et le texte précédent. Ton modèle local (Parakeet) n'en prend pas. À rétablir pour ce seul cas après un essai A/B, si un tel modèle sert un jour.
 - Non corrigé, mineur : `strip_echo` copie le texte même sans écho (coût négligeable).
 
-**À faire par toi (tâche 6)**
-1. Réglages → Contexte, rapport de la dernière dictée : le prompt commence par « Vocabulaire : » et finit par un point.
-2. Une vingtaine de dictées normales. Attendu : aucun début pollué, aucune phrase perdue. L'agent suivant contrôle dans l'historique.
-3. Ensuite : cocher K1 dans `PLAN_LOTS.md`.
+**Essai réel (tâche 6), fait le 28/11** : le prompt commence par « Vocabulaire : » (vu par toi) ; 19 dictées depuis l'installation, aucun début pollué, aucune dictée vide, aucune phrase perdue. K1 coché dans `PLAN_LOTS.md`.
 
 **Retour arrière** : fermer Handy Flow, recopier l'exe, les DLL et `resources\` depuis `backups/handy-flow-20261127-165412/`. `history.db` seulement en cas de besoin, car les dictées faites depuis seraient perdues.
 
