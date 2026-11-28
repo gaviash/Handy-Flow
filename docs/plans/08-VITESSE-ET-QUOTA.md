@@ -106,6 +106,15 @@ Branche `perf/vitesse`, créée depuis `main` à jour (le plan précédent y est
 - [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation ; partie F avec toi, comparée aux mesures de la partie B.
 
 
+### Tâche 7 : connexion ouverte à l'appui (venue du plan 2, 28/11, optionnelle)
+**Mesuré le 28/11** : établir une connexion coûte 30 à 48 ms vers Groq et 27 à 39 ms vers Cloudflare. Ton journal montre une connexion neuve pour presque chaque dictée (21 sur 23), car une connexion inutilisée 30 s est fermée. Gain possible : 60 à 90 ms par dictée.
+**Files :** Modify `llm_client.rs`, `actions.rs`.
+**Produit :** `pub fn prewarm(base_url: &str)` (requête `HEAD` sans clé, erreurs ignorées, une fois par hôte et par dictée), pour l'ASR **et** la reformulation (willow 08 A7) ; ne réchauffer que si un fournisseur distant est configuré.
+**Risque (willow 02 A8)** : une connexion ouverte trop tôt peut être fermée par le serveur, et l'envoi n'est pas rejoué. Prévoir une reprise unique sur « connexion fermée avant réponse ».
+- [ ] Mesurer d'abord dans le journal (lignes « new connection » pendant la dictée) ; ne faire la tâche que si le gain se confirme.
+- [ ] Test `prewarm_reuses_the_pool` : serveur local qui compte les connexions, `prewarm` puis une requête → 1 connexion.
+- [ ] Commit `perf(net): the connection opens at key press`.
+
 ## J. Mise à jour du 26/11 (Willow, Wispr — passe 2)
 Détail : `willow/08-v2.md`. Bugs déplacés au plan 0 : 5.1, 5.2.
 **À corriger dans ce plan**

@@ -130,11 +130,8 @@ pub struct Finished { pub id: u64, pub private: bool, pub capture: Capture, pub 
 - [ ] Journal : `release check {ms}, page {prête|tardive|jetée}`.
 - [ ] Commit `feat(dictation): context is read while speaking`.
 
-### Tâche 4 : connexion ouverte à l'appui
-**Files :** Modify `llm_client.rs`, `actions.rs`.
-**Produit :** `pub fn prewarm(base_url: &str)` (requête `HEAD` sans clé, erreurs ignorées, une fois par hôte et par dictée) ; `pool_idle_timeout` 90 s.
-- [ ] Test `prewarm_reuses_the_pool` : serveur local qui compte les connexions, `prewarm` puis une requête → 1 connexion.
-- [ ] Commit `perf(net): the connection opens at key press`.
+### Tâche 4 : connexion ouverte à l'appui — déplacée au plan 8 (28/11)
+Gain mesuré le 28/11 : 30 à 48 ms vers Groq, 27 à 39 ms vers Cloudflare, soit 60 à 90 ms par dictée sur 1,5 à 3 s. Risque de connexion morte (J A8). Voir le plan 8, tâche 7.
 
 ### Tâche 5 : icône de l'application
 **Files :** Create `context/icon.rs` ; Modify `overlay.rs`, `actions.rs`, `settings.rs` (`overlay_app_icon: bool`, défaut vrai), `RecordingOverlay.tsx`, `RecordingOverlay.css`, `AppearanceSettings.tsx`, `bindings.ts`, traductions, `Cargo.toml` (`Win32_UI_Shell`).
