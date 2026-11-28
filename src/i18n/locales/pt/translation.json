@@ -1316,7 +1316,11 @@
         "description": "The overlay shown during dictation. Hidden remains available in Advanced.",
         "pill": "Pill",
         "wave": "Wave",
-        "live": "Live"
+        "live": "Live",
+        "appIcon": {
+          "label": "App icon",
+          "description": "Shows the icon of the app you dictate into, in place of the dot."
+        }
       },
       "pillTone": {
         "title": "Tom da cápsula",
@@ -1541,6 +1545,7 @@
     "processing": "Processando...",
     "loadingModel": "Carregando modelo...",
     "recording": "Listening",
+    "recordingIn": "Dictating into {{app}}",
     "pasted": "Colado",
     "register": {
       "email": "Email",

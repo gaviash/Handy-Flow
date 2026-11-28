@@ -18,6 +18,37 @@ import i18n, { syncLanguageFromSettings } from "@/i18n";
 import { noticeDisplay } from "@/lib/notices";
 import type { ModelStateEvent } from "@/lib/types/events";
 import { getLanguageDirection } from "@/lib/utils/rtl";
+import { normalizeAppearance } from "@/lib/utils/appearance";
+
+/** Plan 2 (W3): the app the dictation goes to, from Rust's `dictation-target`. */
+type DictationTarget = {
+  name: string;
+  icon: { width: number; height: number; rgba_base64: string } | null;
+};
+
+/** The window's own icon, drawn from raw RGBA pixels. */
+const AppIcon: React.FC<{ icon: NonNullable<DictationTarget["icon"]> }> = ({
+  icon,
+}) => {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    const bytes = Uint8ClampedArray.from(atob(icon.rgba_base64), (c) =>
+      c.charCodeAt(0),
+    );
+    if (!ctx || bytes.length !== icon.width * icon.height * 4) return;
+    ctx.putImageData(new ImageData(bytes, icon.width, icon.height), 0, 0);
+  }, [icon]);
+  return (
+    <canvas
+      ref={ref}
+      className="sapp-icon"
+      width={icon.width}
+      height={icon.height}
+      aria-hidden="true"
+    />
+  );
+};
 
 type OverlayState =
   | "pasted"
@@ -87,6 +118,10 @@ const RecordingOverlay: React.FC = () => {
   // while overflowing, so the resting first line stays crisp flush under the pill.
   const [overflowing, setOverflowing] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [target, setTarget] = useState<DictationTarget | null>(null);
+  const [iconOn, setIconOn] = useState(
+    () => document.documentElement.dataset.overlayIcon !== "false",
+  );
   const [noticeWidth, setNoticeWidth] = useState<number>();
   const noticeProbeRef = useRef<HTMLSpanElement>(null);
   const fadeTimerRef = useRef<ReturnType<typeof setTimeout>>();
@@ -115,6 +150,7 @@ const RecordingOverlay: React.FC = () => {
         // them would overwrite that event and leave the overlay stuck arming.
         if (overlayState === "recording" || overlayState === "streaming") {
           setRegister(null);
+          setTarget(null);
           setLiveSession(overlayState === "streaming");
           setCaptureReady(false);
           smoothedLevelsRef.current = Array(16).fill(0);
@@ -152,6 +188,7 @@ const RecordingOverlay: React.FC = () => {
       const unlistenHide = await listen("hide-overlay", () => {
         setIsVisible(false);
         setCaptureReady(false);
+        setTarget(null);
         // A notice keeps rendering while it fades. Dropping the transcript here
         // stops a later notice from showing an old session's text.
         clearTimeout(fadeTimerRef.current);
@@ -160,6 +197,14 @@ const RecordingOverlay: React.FC = () => {
           setStreamText({ committed: "", tentative: "" });
         }, OVERLAY_FADE_MS);
       });
+
+      const unlistenTarget = await listen<DictationTarget>(
+        "dictation-target",
+        (event) => setTarget(event.payload),
+      );
+      const unlistenAppearance = await listen("appearance-changed", (event) =>
+        setIconOn(normalizeAppearance(event.payload).overlay_app_icon),
+      );
 
       const unlistenReady = await listen("recording-ready", () => {
         setElapsed(0);
@@ -224,6 +269,8 @@ const RecordingOverlay: React.FC = () => {
         unlistenNotice();
         unlistenShow();
         unlistenHide();
+        unlistenTarget();
+        unlistenAppearance();
         unlistenReady();
         unlistenLevel();
         unlistenStream();
@@ -295,6 +342,13 @@ const RecordingOverlay: React.FC = () => {
   const fmtTime = (s: number) =>
     `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
+  // The icon, and the app's name for screen readers, unless turned off.
+  const appIcon = iconOn ? target?.icon : null;
+  const recordingLabel =
+    iconOn && target?.name
+      ? t("overlay.recordingIn", { app: target.name })
+      : t("overlay.recording");
+
   const transcribingLabel = modelLoading
     ? t("overlay.loadingModel")
     : t("overlay.transcribing");
@@ -335,7 +389,10 @@ const RecordingOverlay: React.FC = () => {
   const listeningRow = (showTimer: boolean, showCancel: boolean) => (
     <div className="sbase">
       <div className="sbase-l">
-        <span className={`sdot ${captureReady ? "ready" : "arming"}`} />
+        <span className={`sapp ${appIcon ? "has-icon" : ""}`}>
+          {appIcon && <AppIcon icon={appIcon} />}
+          <span className={`sdot ${captureReady ? "ready" : "arming"}`} />
+        </span>
       </div>
       <div className="slisten">
         {waveform}
@@ -514,7 +571,7 @@ const RecordingOverlay: React.FC = () => {
               ? t("overlay.pasted")
               : working
                 ? workLabel
-                : t("overlay.recording")
+                : recordingLabel
         }
         style={shownNotice ? { width: noticeWidth } : undefined}
         onClick={dismissNotice}

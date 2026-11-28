@@ -383,3 +383,21 @@ test("pill tone can be changed in appearance", async ({ page }) => {
     )
     .toBe(true);
 });
+
+test("the app icon switch saves and applies at once", async ({ page }) => {
+  const backend = await mockTauri(page);
+  await page.goto("/");
+  await page.getByRole("button", { name: "Appearance", exact: true }).click();
+  const toggle = page.getByRole("checkbox", { name: "App icon" });
+  await expect(toggle).toBeChecked();
+  await toggle.click({ force: true });
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-overlay-icon",
+    "false",
+  );
+  expect(await backend.calls()).toEqual(
+    expect.arrayContaining([
+      { cmd: "change_overlay_app_icon_setting", args: { enabled: false } },
+    ]),
+  );
+});

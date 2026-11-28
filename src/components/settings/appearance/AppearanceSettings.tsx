@@ -5,6 +5,7 @@ import { ThemeSelector } from "../ThemeSelector";
 import { ShowOverlay } from "../ShowOverlay";
 import { SettingContainer } from "../../ui/SettingContainer";
 import { Segmented } from "../../ui/Segmented";
+import { ToggleSwitch } from "../../ui/ToggleSwitch";
 import { PalettePicker } from "./PalettePicker";
 import { useSettings } from "@/hooks/useSettings";
 import {
@@ -14,7 +15,7 @@ import {
 
 export const AppearanceSettings: React.FC = () => {
   const { t } = useTranslation();
-  const { settings, updateSetting } = useSettings();
+  const { settings, updateSetting, isUpdating } = useSettings();
   if (!settings) return null;
   const appearance = normalizeAppearance(settings);
   const label = (key: string) => t(`settings.appearance.${key}`);
@@ -127,6 +128,17 @@ export const AppearanceSettings: React.FC = () => {
               }
             />
           </SettingContainer>
+          <ToggleSwitch
+            checked={appearance.overlay_app_icon}
+            onChange={(enabled) =>
+              void updateSetting("overlay_app_icon", enabled)
+            }
+            isUpdating={isUpdating("overlay_app_icon")}
+            label={label("overlay.appIcon.label")}
+            description={label("overlay.appIcon.description")}
+            descriptionMode="tooltip"
+            grouped
+          />
           <ShowOverlay grouped />
         </SettingsGroup>
       </div>

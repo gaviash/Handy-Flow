@@ -109,6 +109,14 @@ async changeOverlayShowLabelSetting(enabled: boolean) : Promise<Result<null, str
     else return { status: "error", error: e  as any };
 }
 },
+async changeOverlayAppIconSetting(enabled: boolean) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_overlay_app_icon_setting", { enabled }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async changeStartHiddenSetting(enabled: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_start_hidden_setting", { enabled }) };
@@ -1530,7 +1538,11 @@ spoken_languages?: string[]; overlay_position?: OverlayPosition; debug_mode?: bo
 /**
  * The dictation pill shows its text label ("Pastille") or only the wave.
  */
-overlay_show_label?: boolean; experimental_enabled?: boolean; lazy_stream_close?: boolean; 
+overlay_show_label?: boolean; 
+/**
+ * Plan 2 (W3): the pill shows the destination app's icon.
+ */
+overlay_app_icon?: boolean; experimental_enabled?: boolean; lazy_stream_close?: boolean; 
 /**
  * Experimental, macOS only: move a Bluetooth headset (AirPods) to this
  * Mac while recording, so its microphone does not return silence while
