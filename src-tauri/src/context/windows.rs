@@ -2,6 +2,7 @@
 //! F32, F34). Every UIA call runs on one dedicated worker thread with a
 //! deadline; a worker that stops answering is abandoned and replaced.
 
+use super::session::PageReading;
 use super::{
     classify, is_browser, is_excluded, is_placeholder, names_near_emails, normalize_host,
     normalize_newlines, process_key, Capture, Field,
@@ -49,12 +50,13 @@ const ADDRESS_BAR_NAMES: &[&str] = &[
 
 type Job = Box<dyn FnOnce(&IUIAutomation) + Send>;
 
-/// Plan 2: two UIA workers, so a long page read never holds up the short
-/// check at release. The watched field (F80) lives on the page worker.
+/// Plan 2: two UIA workers. Captures (key press, release, Polish) run on
+/// one; the F80 observation of the pasted field, whose element lives in a
+/// thread-local, keeps the other to itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lane {
-    Quick,
-    Page,
+    Capture,
+    Watch,
 }
 
 static WORKERS: [Mutex<Option<mpsc::Sender<Job>>>; 2] = [Mutex::new(None), Mutex::new(None)];
@@ -98,12 +100,12 @@ fn reset_worker(lane: Lane) {
     *worker(lane).lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// Runs `f` on the page worker; `None` if it doesn't answer in time.
+/// Runs `f` on the watch worker; `None` if it doesn't answer in time.
 fn run<T: Send + 'static>(
     timeout: Duration,
     f: impl FnOnce(&IUIAutomation) -> T + Send + 'static,
 ) -> Option<T> {
-    run_on(Lane::Page, timeout, f)
+    run_on(Lane::Watch, timeout, f)
 }
 
 /// Runs `f` on the lane's UIA worker; `None` if it doesn't answer in time.
@@ -207,49 +209,35 @@ unsafe fn runtime_id(el: &IUIAutomationElement) -> Vec<i32> {
     if sa.is_null() {
         return Vec::new();
     }
+    // A part that can't be read makes the whole id unknown, never shorter.
     let mut id = Vec::new();
     if let (Ok(lo), Ok(hi)) = (SafeArrayGetLBound(sa, 1), SafeArrayGetUBound(sa, 1)) {
         for i in lo..=hi {
             let mut v = 0i32;
-            if SafeArrayGetElement(sa, &i, &mut v as *mut i32 as *mut _).is_ok() {
-                id.push(v);
+            if SafeArrayGetElement(sa, &i, &mut v as *mut i32 as *mut _).is_err() {
+                id.clear();
+                break;
             }
+            id.push(v);
         }
     }
     let _ = SafeArrayDestroy(sa);
     id
 }
 
-/// Plan 2: the release check — which window and field have the focus, and
-/// whether it's a password. On its own lane, so a page read never delays it.
-const QUICK_CHECK: Duration = Duration::from_millis(250);
-
-pub fn focus_now() -> Option<super::session::Focus> {
-    // SAFETY: plain Win32 query.
-    let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd.is_invalid() {
-        return None;
-    }
-    let window = hwnd.0 as isize;
-    run_on(Lane::Quick, QUICK_CHECK, move |a| {
-        // SAFETY: live COM interfaces on the worker thread.
-        unsafe {
-            let el = a.GetFocusedElement().ok()?;
-            Some(super::session::Focus {
-                window,
-                element: runtime_id(&el),
-                password: el.CurrentIsPassword().ok().map(|b| b.as_bool()),
-            })
-        }
-    })
-    .flatten()
-}
-
 fn bstr(r: windows::core::Result<windows::core::BSTR>) -> String {
     r.map(|b| b.to_string()).unwrap_or_default()
 }
 
-pub fn capture(read_context: bool, apps: &[String], domains: &[String]) -> Capture {
+/// Plan 2: also returns the page walk, for the release reading of the same
+/// field to reuse (`reuse`) instead of walking the page again. Captures run on
+/// their own lane, apart from the F80 observation.
+pub fn capture_with(
+    read_context: bool,
+    apps: &[String],
+    domains: &[String],
+    reuse: Option<PageReading>,
+) -> (Capture, Option<PageReading>) {
     let started = Instant::now();
     // SAFETY: plain Win32 queries on the foreground window.
     let hwnd = unsafe { GetForegroundWindow() };
@@ -277,10 +265,19 @@ pub fn capture(read_context: bool, apps: &[String], domains: &[String]) -> Captu
     let base = cap.clone();
     let hwnd_raw = hwnd.0 as isize;
     let (apps, domains) = (apps.to_vec(), domains.to_vec());
-    let cap = run(DEADLINE, move |a| {
-        read(a, hwnd_raw, owner, cap, read_context, &apps, &domains)
+    let (cap, page) = run_on(Lane::Capture, DEADLINE, move |a| {
+        read(
+            a,
+            hwnd_raw,
+            owner,
+            cap,
+            read_context,
+            &apps,
+            &domains,
+            reuse,
+        )
     })
-    .unwrap_or(base);
+    .unwrap_or((base, None));
     log::debug!(
         "Context read in {:?}: {} {:?} {:?} sensitive={} excluded={} field={} names={}",
         started.elapsed(),
@@ -292,9 +289,10 @@ pub fn capture(read_context: bool, apps: &[String], domains: &[String]) -> Captu
         cap.field.is_some(),
         cap.names.len()
     );
-    cap
+    (cap, page)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn read(
     a: &IUIAutomation,
     hwnd: isize,
@@ -303,7 +301,8 @@ fn read(
     read_context: bool,
     apps: &[String],
     domains: &[String],
-) -> Capture {
+    reuse: Option<PageReading>,
+) -> (Capture, Option<PageReading>) {
     // SAFETY: all calls go through live COM interfaces on the worker thread.
     unsafe {
         let focused = a.GetFocusedElement().ok();
@@ -319,18 +318,29 @@ fn read(
             cap.excluded = is_excluded(&cap.process, cap.host.as_deref(), apps, domains);
         }
         if cap.sensitive || cap.excluded || !read_context {
-            return cap;
+            return (cap, None);
         }
         // The focus must still be in the window identified above, or its
         // text would be sent under another window's identity.
         let Some(focused) =
             focused.filter(|f| f.CurrentProcessId().is_ok_and(|p| p as u32 == owner))
         else {
-            return cap;
+            return (cap, None);
         };
-        cap.focus = Some((hwnd, runtime_id(&focused)));
         cap.field = read_field(&focused);
-        let mut texts = page_texts(a, &focused);
+        let element = runtime_id(&focused);
+        let mut texts = match reuse {
+            Some(p) if p.holds_for(hwnd, &element) => {
+                log::debug!("Context: page read at key press reused");
+                p.texts
+            }
+            _ => page_texts(a, &focused),
+        };
+        let page = (!element.is_empty()).then(|| PageReading {
+            window: hwnd,
+            element,
+            texts: texts.clone(),
+        });
         cap.page_chars = texts.iter().map(|t| t.chars().count() as u32).sum();
         if let Some(f) = &cap.field {
             texts.push(format!("{}{}{}", f.before, f.selection, f.after));
@@ -338,8 +348,8 @@ fn read(
         cap.names = names_near_emails(&texts);
         let code = cap.content == Some(super::Content::Code);
         cap.terms = super::extract_terms(&texts, &cap.title, code, &cap.names);
+        (cap, page)
     }
-    cap
 }
 
 /// F21: the browser's address bar value, unless the user is typing in it.
@@ -669,7 +679,7 @@ mod tests {
         use super::{run_on, Lane};
         use std::time::Duration;
         let _lanes = LANES.lock().unwrap_or_else(|e| e.into_inner());
-        for lane in [Lane::Quick, Lane::Page] {
+        for lane in [Lane::Capture, Lane::Watch] {
             let stuck = run_on(lane, Duration::from_millis(100), |_| {
                 std::thread::sleep(Duration::from_millis(1_500));
                 1
@@ -679,21 +689,21 @@ mod tests {
         }
     }
 
-    /// Plan 2: a long page read never holds up the check at release.
+    /// Plan 2: a stuck observation never holds up a capture.
     #[test]
-    fn a_stuck_page_read_does_not_delay_the_quick_lane() {
+    fn a_stuck_watch_does_not_delay_a_capture() {
         use super::{run_on, Lane};
         use std::time::{Duration, Instant};
         let _lanes = LANES.lock().unwrap_or_else(|e| e.into_inner());
         let page = std::thread::spawn(|| {
-            run_on(Lane::Page, Duration::from_millis(2_000), |_| {
+            run_on(Lane::Watch, Duration::from_millis(2_000), |_| {
                 std::thread::sleep(Duration::from_millis(1_500));
             })
         });
         std::thread::sleep(Duration::from_millis(100));
         let started = Instant::now();
         assert_eq!(
-            run_on(Lane::Quick, Duration::from_millis(1_000), |_| 3),
+            run_on(Lane::Capture, Duration::from_millis(1_000), |_| 3),
             Some(3)
         );
         assert!(
@@ -830,7 +840,7 @@ mod tests {
     #[ignore]
     fn reads_the_focused_field() {
         std::thread::sleep(std::time::Duration::from_secs(3));
-        let cap = super::capture(true, &[], &[]);
+        let cap = super::capture_with(true, &[], &[], None).0;
         println!("{}", serde_json::to_string_pretty(&cap).unwrap());
         println!("{:?}", super::super::llm_context(&cap));
     }

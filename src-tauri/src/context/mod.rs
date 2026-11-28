@@ -251,10 +251,6 @@ pub struct Capture {
     pub terms: Vec<String>,
     /// Characters of page text read to find `names` (F114); never kept or sent.
     pub page_chars: u32,
-    /// Plan 2: the window and the UIA runtime id of the field read, to tell at
-    /// release whether this reading still holds. Never sent.
-    #[serde(skip)]
-    pub focus: Option<(isize, Vec<i32>)>,
 }
 
 impl Capture {
@@ -1007,13 +1003,19 @@ pub fn enriched_context(
 /// `read_context = false` (F97) still checks for a password field.
 #[cfg(windows)]
 pub fn capture(read_context: bool, apps: &[String], domains: &[String]) -> Capture {
-    windows::capture(read_context, apps, domains)
+    windows::capture_with(read_context, apps, domains, None).0
 }
 
-/// Plan 2: the focused window and field at release, from the quick check.
+/// Plan 2: a reading that also returns its page walk, and reuses the one
+/// from key press when the focus is still on that field.
 #[cfg(windows)]
-pub fn focus_now() -> Option<session::Focus> {
-    windows::focus_now()
+pub fn capture_with(
+    read_context: bool,
+    apps: &[String],
+    domains: &[String],
+    reuse: Option<session::PageReading>,
+) -> (Capture, Option<session::PageReading>) {
+    windows::capture_with(read_context, apps, domains, reuse)
 }
 
 /// Last `n` characters of `s`.
@@ -1046,8 +1048,13 @@ pub fn read_watched(_tail: bool) -> Option<String> {
 }
 
 #[cfg(not(windows))]
-pub fn focus_now() -> Option<session::Focus> {
-    None
+pub fn capture_with(
+    _read_context: bool,
+    _apps: &[String],
+    _domains: &[String],
+    _reuse: Option<session::PageReading>,
+) -> (Capture, Option<session::PageReading>) {
+    (Capture::default(), None)
 }
 
 #[cfg(not(windows))]
