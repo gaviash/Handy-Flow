@@ -1,4 +1,4 @@
-# Suivi des plans (mis à jour le 2026-11-28)
+# Suivi des plans (mis à jour le 2026-11-28, soir)
 
 ## Règles pour tous les plans (à lire avant de coder)
 
@@ -17,10 +17,10 @@
 | **0 — Corrections de bugs** | **Fait.** Codé, testé (562 tests Rust réussis), relu par Codex, fusionné dans `main`. Publié dans la 0.3.0. |
 | **1 — Transcription propre** | **Fait et vérifié le 28/11** (essai réel : 19 dictées, 0 début pollué, 0 phrase perdue). Codé, 577 tests Rust, relu par Codex, fusionné dans `main`, publié en **0.3.0** et installé le 27/11. |
 | **Tests Rust** | **Résolu le 28/11.** Les tests démarrent de nouveau (577 réussis en 0.3.0). Explication dans `src-tauri/build.rs`. |
-| **2 — Capture dès l'appui et icône** | **Codé, relu, installé le 28/11, à essayer par toi.** Branche `feat/capture-session` (locale, pas encore fusionnée). Voir « Plan 2 : ce qui a été fait ». |
+| **2 — Capture dès l'appui et icône** | **Fait.** Codé, relu par Codex, essayé par toi (« ça a l'air de bien fonctionner »), fusionné dans `main`, publié en **0.3.1** et installé le 28/11. Voir « Plan 2 : ce qui a été fait ». |
 | 3 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
-Prochain : **ton essai du plan 2** (liste plus bas), puis fusion dans `main` et **plan 3**. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
+Prochain : **plan 3 (suivi des corrections)**. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J). Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
 
 **27/11 : analyse de l'apprentissage (logs du 26–27/11).** Plans 2, 3, 4 et 5 : nouvelle section **K** à lire aussi. Résumé : 0 mot appris en 32 suivis, car tu corriges rarement. Décisions validées :
 - validateur `clef-omni` (modèle de décision) ;
@@ -37,7 +37,7 @@ Le plan 4 passe à 3–3,5 j. Banc d'essai : 40 corrections, script hors dépôt
 
 ## Plan 2 : ce qui a été fait (28/11)
 
-Branche `feat/capture-session`, créée depuis `main`. Trois étapes, chacune relue par Codex (`gpt-6.2-sol`, raisonnement élevé), plus une revue finale de toute la branche. Tous les défauts critiques et importants trouvés ont été corrigés, avec un test.
+Branche `feat/capture-session`, créée depuis `main`, fusionnée dans `main` puis supprimée. Trois étapes, chacune relue par Codex (`gpt-6.2-sol`, raisonnement élevé), plus une revue finale de toute la branche. Tous les défauts critiques et importants trouvés ont été corrigés, avec un test.
 
 1. **Termes lus à l'écran filtrés** (`extract_terms`) : plus d'étiquettes d'interface, de jours et mois, de fuseaux, de titres coupés par « … » ni d'identifiants aléatoires. Effet estimé sur ton historique : 47 % des termes d'écran envoyés étaient du bruit.
 2. **Contexte lu pendant la parole** : la page est parcourue dès l'appui. Au relâchement, tout le reste est relu comme avant (mot de passe, site, exclusions, champ, sélection, curseur), avec tes réglages du moment. Seul le parcours de la page est réutilisé, et seulement si c'est le même champ. Avant : 322 ms d'attente en médiane au relâchement.
@@ -49,7 +49,7 @@ Branche `feat/capture-session`, créée depuis `main`. Trois étapes, chacune re
 - La connexion ouverte à l'appui est passée au plan 8 (gain mesuré : 60 à 90 ms).
 - Ton choix du 26/11 est gardé : un contrôle du mot de passe sans réponse n'empêche jamais la reformulation.
 
-**À essayer par toi**
+**Essai réel : fait par toi le 28/11, sans problème signalé.** Ce qui avait été demandé :
 1. Dictées normales dans Gmail, Chrome et VS Code : rien ne doit changer, sinon plus vite après le relâchement.
 2. L'icône de l'application apparaît dans la pastille ; elle change si tu changes de fenêtre en parlant.
 3. Commencer une dictée dans un champ, cliquer dans un champ mot de passe avant de relâcher : rien ne doit être envoyé.
@@ -59,7 +59,9 @@ Branche `feat/capture-session`, créée depuis `main`. Trois étapes, chacune re
 
 **Tests** : 592 tests Rust ; Playwright 107 réussis. Les 16 captures « visual … » de la page Apparence échouaient déjà sur `main` (écart non lié) : à régénérer un jour, après contrôle visuel.
 
-**Retour arrière** : fermer Handy Flow, recopier l'exe, les DLL et `resources\` depuis `backups/handy-flow-20261128-223544/`.
+**Release 0.3.1 (28/11)** : plan 2. Tag `flow-v0.3.1` sur gaviash/Handy-Flow, ZIP portable signé (procédure : `docs/release-portable.md`), installé dans `Desktop\Handy Flow` le 28/11 à 23 h 08.
+
+**Retour arrière** : fermer Handy Flow, recopier l'exe, les DLL et `resources\` depuis `backups/handy-flow-20261128-230847/` (build d'essai du plan 2) ou `backups/handy-flow-20261128-223544/` (0.3.0).
 
 ## Plan 1 : ce qui a été fait (27/11)
 
