@@ -49,7 +49,19 @@ const ADDRESS_BAR_NAMES: &[&str] = &[
 
 type Job = Box<dyn FnOnce(&IUIAutomation) + Send>;
 
-static WORKER: Mutex<Option<mpsc::Sender<Job>>> = Mutex::new(None);
+/// Plan 2: two UIA workers, so a long page read never holds up the short
+/// check at release. The watched field (F80) lives on the page worker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lane {
+    Quick,
+    Page,
+}
+
+static WORKERS: [Mutex<Option<mpsc::Sender<Job>>>; 2] = [Mutex::new(None), Mutex::new(None)];
+
+fn worker(lane: Lane) -> &'static Mutex<Option<mpsc::Sender<Job>>> {
+    &WORKERS[lane as usize]
+}
 
 fn spawn_worker() -> Option<mpsc::Sender<Job>> {
     let (tx, rx) = mpsc::channel::<Job>();
@@ -82,12 +94,21 @@ fn spawn_worker() -> Option<mpsc::Sender<Job>> {
     Some(tx)
 }
 
-fn reset_worker() {
-    *WORKER.lock().unwrap_or_else(|e| e.into_inner()) = None;
+fn reset_worker(lane: Lane) {
+    *worker(lane).lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-/// Runs `f` on the UIA worker; `None` if it doesn't answer in time.
+/// Runs `f` on the page worker; `None` if it doesn't answer in time.
 fn run<T: Send + 'static>(
+    timeout: Duration,
+    f: impl FnOnce(&IUIAutomation) -> T + Send + 'static,
+) -> Option<T> {
+    run_on(Lane::Page, timeout, f)
+}
+
+/// Runs `f` on the lane's UIA worker; `None` if it doesn't answer in time.
+pub fn run_on<T: Send + 'static>(
+    lane: Lane,
     timeout: Duration,
     f: impl FnOnce(&IUIAutomation) -> T + Send + 'static,
 ) -> Option<T> {
@@ -96,7 +117,7 @@ fn run<T: Send + 'static>(
         let _ = reply_tx.send(f(a));
     });
     {
-        let mut worker = WORKER.lock().unwrap_or_else(|e| e.into_inner());
+        let mut worker = worker(lane).lock().unwrap_or_else(|e| e.into_inner());
         if worker.is_none() {
             *worker = spawn_worker();
         }
@@ -111,11 +132,11 @@ fn run<T: Send + 'static>(
         Err(RecvTimeoutError::Timeout) => {
             log::warn!("The focused app didn't answer UI Automation in {timeout:?}; dictating without context");
             // The stuck thread is left to finish on its own.
-            reset_worker();
+            reset_worker(lane);
             None
         }
         Err(RecvTimeoutError::Disconnected) => {
-            reset_worker();
+            reset_worker(lane);
             None
         }
     }
@@ -427,6 +448,20 @@ unsafe fn read_caret(focused: &IUIAutomationElement) -> Option<Field> {
 /// F26, F32: page text near the field, node by node (a zone holding a
 /// password field is never read in bulk), nearest ancestors first, bounded.
 /// Only the page `Document` is read: no tabs, bookmarks, profile or buttons.
+/// Plan 2 (C1): menus, toolbars, tab strips and navigation landmarks hold
+/// interface labels, not names: skipped with everything inside. Buttons stay,
+/// as recipients are often buttons (names next to emails).
+fn skipped_zone(kind: UIA_CONTROLTYPE_ID, landmark: i32) -> bool {
+    [
+        UIA_MenuControlTypeId,
+        UIA_MenuBarControlTypeId,
+        UIA_ToolBarControlTypeId,
+        UIA_TabControlTypeId,
+    ]
+    .contains(&kind)
+        || landmark == UIA_NavigationLandmarkTypeId.0
+}
+
 unsafe fn page_texts(a: &IUIAutomation, focused: &IUIAutomationElement) -> Vec<String> {
     let Ok(walker) = a.ControlViewWalker() else {
         return Vec::new();
@@ -476,6 +511,13 @@ unsafe fn page_texts(a: &IUIAutomation, focused: &IUIAutomationElement) -> Vec<S
                 continue;
             }
             let kind = el.CurrentControlType().unwrap_or_default();
+            let landmark = el
+                .cast::<IUIAutomationElement8>()
+                .and_then(|e| e.CurrentLandmarkType())
+                .map_or(0, |l| l.0);
+            if skipped_zone(kind, landmark) {
+                continue;
+            }
             if kind == UIA_TextControlTypeId
                 || kind == UIA_HyperlinkControlTypeId
                 || kind == UIA_ListItemControlTypeId
@@ -569,15 +611,73 @@ pub fn read_watched(tail: bool) -> Option<String> {
 mod tests {
     /// F34/S21: a reader stuck past its deadline is dropped and the next read
     /// gets a fresh one.
+    /// The lanes' workers are shared: tests that block them run one at a time.
+    static LANES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn a_stuck_reader_is_replaced() {
+        use super::{run_on, Lane};
         use std::time::Duration;
-        let stuck = super::run(Duration::from_millis(100), |_| {
-            std::thread::sleep(Duration::from_millis(1_500));
-            1
+        let _lanes = LANES.lock().unwrap_or_else(|e| e.into_inner());
+        for lane in [Lane::Quick, Lane::Page] {
+            let stuck = run_on(lane, Duration::from_millis(100), |_| {
+                std::thread::sleep(Duration::from_millis(1_500));
+                1
+            });
+            assert_eq!(stuck, None);
+            assert_eq!(run_on(lane, Duration::from_millis(1_000), |_| 2), Some(2));
+        }
+    }
+
+    /// Plan 2: a long page read never holds up the check at release.
+    #[test]
+    fn a_stuck_page_read_does_not_delay_the_quick_lane() {
+        use super::{run_on, Lane};
+        use std::time::{Duration, Instant};
+        let _lanes = LANES.lock().unwrap_or_else(|e| e.into_inner());
+        let page = std::thread::spawn(|| {
+            run_on(Lane::Page, Duration::from_millis(2_000), |_| {
+                std::thread::sleep(Duration::from_millis(1_500));
+            })
         });
-        assert_eq!(stuck, None);
-        assert_eq!(super::run(Duration::from_millis(1_000), |_| 2), Some(2));
+        std::thread::sleep(Duration::from_millis(100));
+        let started = Instant::now();
+        assert_eq!(
+            run_on(Lane::Quick, Duration::from_millis(1_000), |_| 3),
+            Some(3)
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "{:?}",
+            started.elapsed()
+        );
+        let _ = page.join();
+    }
+
+    /// Plan 2 (C1): menus, toolbars, tab strips and navigation are not page text.
+    #[test]
+    fn chrome_of_the_page_is_skipped() {
+        use windows::Win32::UI::Accessibility::*;
+        for kind in [
+            UIA_MenuControlTypeId,
+            UIA_MenuBarControlTypeId,
+            UIA_ToolBarControlTypeId,
+            UIA_TabControlTypeId,
+        ] {
+            assert!(super::skipped_zone(kind, 0), "{kind:?}");
+        }
+        assert!(super::skipped_zone(
+            UIA_GroupControlTypeId,
+            UIA_NavigationLandmarkTypeId.0
+        ));
+        for kind in [
+            UIA_TextControlTypeId,
+            UIA_HyperlinkControlTypeId,
+            UIA_ListItemControlTypeId,
+            UIA_ButtonControlTypeId,
+        ] {
+            assert!(!super::skipped_zone(kind, 0), "{kind:?}");
+        }
     }
 
     /// Manual check: `cargo test --release --lib context::windows -- --ignored --nocapture`,
