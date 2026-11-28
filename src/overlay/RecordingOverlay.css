@@ -654,10 +654,20 @@
   border-radius: 4px;
   image-rendering: auto;
 }
-.sapp.has-icon .sdot {
+:root[data-overlay-icon="false"] .sapp-icon {
+  display: none;
+}
+:root:not([data-overlay-icon="false"]) .sapp.has-icon .sdot {
   position: absolute;
   right: -3px;
   bottom: -3px;
   /* A ring of the pill's own surface keeps the dot apart from the icon. */
   outline: 2px solid var(--s-surface);
+}
+/* On an icon a faded dot gets lost: not ready yet is a hollow ring at full
+   strength, in the pill's ink. */
+:root:not([data-overlay-icon="false"]) .sapp.has-icon .sdot.arming {
+  background: var(--s-surface);
+  box-shadow: inset 0 0 0 1.5px var(--s-muted);
+  opacity: 1;
 }

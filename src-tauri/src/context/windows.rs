@@ -145,6 +145,14 @@ pub fn run_on<T: Send + 'static>(
 }
 
 fn process_name(pid: u32) -> String {
+    let path = process_path(pid);
+    if path.is_empty() {
+        return path;
+    }
+    process_key(&path)
+}
+
+fn process_path(pid: u32) -> String {
     // SAFETY: the handle is checked and closed; the buffer outlives the call.
     unsafe {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
@@ -162,7 +170,7 @@ fn process_name(pid: u32) -> String {
         if ok.is_err() {
             return String::new();
         }
-        process_key(&String::from_utf16_lossy(&buf[..len as usize]))
+        String::from_utf16_lossy(&buf[..len as usize])
     }
 }
 
@@ -225,23 +233,26 @@ unsafe fn runtime_id(el: &IUIAutomationElement) -> Vec<i32> {
     id
 }
 
-/// Plan 2 (W3): the foreground window and its process (the real one for a
-/// packaged app), for the pill's icon. Plain Win32, no UI Automation.
-pub fn foreground_app() -> Option<(isize, u32, String)> {
+/// Plan 2 (W3): the foreground window, for the pill's icon.
+pub fn foreground_window() -> Option<isize> {
     // SAFETY: plain Win32 query.
     let hwnd = unsafe { GetForegroundWindow() };
-    if hwnd.is_invalid() {
-        return None;
-    }
+    (!hwnd.is_invalid()).then_some(hwnd.0 as isize)
+}
+
+/// The window's process (the real one for a packaged app): pid, name and
+/// full exe path. Plain Win32, no UI Automation.
+pub fn window_process(hwnd: isize) -> (u32, String, String) {
+    let hwnd = HWND(hwnd as *mut _);
     let mut owner = window_pid(hwnd);
-    let mut process = process_name(owner);
-    if process == "applicationframehost" {
+    let mut path = process_path(owner);
+    if process_key(&path) == "applicationframehost" {
         if let Some(child) = packaged_child_pid(hwnd, owner) {
             owner = child;
-            process = process_name(child);
+            path = process_path(child);
         }
     }
-    Some((hwnd.0 as isize, owner, process))
+    (owner, process_key(&path), path)
 }
 
 fn bstr(r: windows::core::Result<windows::core::BSTR>) -> String {

@@ -1063,18 +1063,21 @@ impl ShortcutAction for TranscribeAction {
                 }
                 // Plan 2 (W3): the pill shows the destination's icon, and
                 // follows the foreground window until recording stops.
+                // Stop and Escape both change the capture generation: the
+                // follower ends with its dictation, and never speaks for the next.
                 if cfg!(windows) {
                     let (app_t, rm_t) = (app.clone(), Arc::clone(&rm));
+                    let generation = readiness.generation();
                     std::thread::spawn(move || {
                         let mut last = 0isize;
-                        loop {
+                        while rm_t.is_recording_readiness_current(generation) {
                             if let Some(t) = crate::context::icon::target_if_changed(&mut last) {
-                                crate::overlay::emit_dictation_target(&app_t, t);
+                                let rm_e = Arc::clone(&rm_t);
+                                crate::overlay::emit_dictation_target(&app_t, t, move || {
+                                    rm_e.is_recording_readiness_current(generation)
+                                });
                             }
                             std::thread::sleep(Duration::from_millis(250));
-                            if !rm_t.is_recording() {
-                                break;
-                            }
                         }
                     });
                 }
