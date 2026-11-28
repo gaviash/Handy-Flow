@@ -632,12 +632,15 @@ const TZ_REGIONS: &[&str] = &[
     "Etc",
 ];
 
-/// A random-looking id (`UCqPVdXkT9`, `req_011ab12cd`): a run of letters and
-/// digits with almost no vowels and digits or a jumbled case (not `ChatGPT`),
-/// or many digits mixed in.
+/// A random-looking id (`UCqPVdXkT9`, `req_011ab12cd`): a run of 8 letters
+/// and digits or more with almost no vowels and digits or a jumbled case (not
+/// `ChatGPT`, `decode_vp9hdr`), or many digits mixed in.
 fn is_opaque(t: &str) -> bool {
     t.split(|c: char| !c.is_alphanumeric()).any(|run| {
         let len = run.chars().count();
+        if len < 8 {
+            return false;
+        }
         let letters: Vec<char> = run.chars().filter(|c| c.is_alphabetic()).collect();
         let digits = len - letters.len();
         let vowels = letters
@@ -655,10 +658,9 @@ fn is_opaque(t: &str) -> bool {
             .filter(|(a, b)| !a.is_ascii_digit() && b.is_ascii_digit())
             .count()
             + usize::from(run.starts_with(|c: char| c.is_ascii_digit()));
-        len >= 6
-            && !letters.is_empty()
+        !letters.is_empty()
             && ((vowels * 5 < letters.len() && (digits > 0 || case_switches >= 4))
-                || (len >= 8 && digits >= 3 && letters.len() >= 2 && digit_groups >= 2))
+                || (digits >= 3 && letters.len() >= 2 && digit_groups >= 2))
     })
 }
 
@@ -667,16 +669,24 @@ fn is_opaque(t: &str) -> bool {
 /// month, a time zone, a title cut with "…", a random id. Names and terms it
 /// can't know, and groups of words ("Cartoon Shorts"), stay.
 fn is_noise(t: &str) -> bool {
-    let lower = t.trim_end_matches('.').to_lowercase();
-    let single = !t.contains(' ');
-    (single && crate::lexicon::is_common(t))
-        || DAYS_AND_MONTHS.contains(&lower.as_str())
-        || TIME_ZONES.contains(&t)
-        || t.split_once('/')
-            .is_some_and(|(r, _)| TZ_REGIONS.contains(&r))
-        || t.ends_with('…')
-        || t.ends_with("...")
+    (!t.contains(' ') && crate::lexicon::is_common(t))
+        || is_date_or_zone(t)
+        || is_cut(t)
         || is_opaque(t)
+}
+
+/// A day, a month or a time zone: `Thu`, `Nov`, `UTC`, `Europe/Paris`.
+fn is_date_or_zone(word: &str) -> bool {
+    DAYS_AND_MONTHS.contains(&word.trim_end_matches('.').to_lowercase().as_str())
+        || TIME_ZONES.contains(&word)
+        || word
+            .split_once('/')
+            .is_some_and(|(r, _)| TZ_REGIONS.contains(&r))
+}
+
+/// Text cut short by the interface: the word before "…" may be incomplete.
+fn is_cut(t: &str) -> bool {
+    t.ends_with('…') || t.ends_with("...")
 }
 
 /// F40: terms of the destination's context — capitalized names (alone or in
@@ -718,7 +728,10 @@ pub fn extract_terms(texts: &[String], title: &str, code: bool, names: &[String]
                 .strip_suffix('.')
                 .filter(|_| !is_identifier(tok.trim_end_matches([',', ';', ':'])))
                 .unwrap_or(word);
-            let clean = !word.contains('@') && !word.contains("://") && word.chars().count() >= 2;
+            // Never part of a name: a date, a time zone, a word cut by "…".
+            let skip = is_cut(tok) || is_date_or_zone(word);
+            let clean =
+                !skip && !word.contains('@') && !word.contains("://") && word.chars().count() >= 2;
             let next_capital = raw
                 .get(i + 1)
                 .and_then(|n| {
@@ -738,7 +751,8 @@ pub fn extract_terms(texts: &[String], title: &str, code: bool, names: &[String]
                 && !STARTERS.contains(&word.to_lowercase().as_str())
                 && (!sentence_start || next_capital || !group.is_empty());
             // Code tokens: `f(x).y` holds several identifiers.
-            for piece in tok.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')) {
+            let pieces = if skip { "" } else { tok };
+            for piece in pieces.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '.')) {
                 let piece = piece.trim_matches('.');
                 if piece.chars().count() >= 3 && is_identifier(piece) {
                     add(piece.to_string());
@@ -1253,12 +1267,18 @@ mod tests {
             &[
                 "Envoyé le Thu, Nov 27 par Groq.",
                 "Fuseau : Europe/Paris, UTC",
+                "Reçu Thu Nov 27 ; Fuseau Europe/Paris",
+                "Mail du Thu Nov 27 envoyé",
             ],
             "",
             false,
         );
-        for noise in ["Thu", "Nov", "Thu Nov", "Europe/Paris", "UTC"] {
-            assert!(!terms.contains(&noise.to_string()), "{noise} in {terms:?}");
+        // Not alone, nor inside a group of capitalized words.
+        for noise in ["Thu", "Nov", "Europe/Paris", "UTC"] {
+            assert!(
+                !terms.iter().any(|t| t.contains(noise)),
+                "{noise} in {terms:?}"
+            );
         }
         assert!(terms.contains(&"Groq".to_string()), "{terms:?}");
     }
@@ -1266,7 +1286,11 @@ mod tests {
     #[test]
     fn cut_titles_and_opaque_ids_are_not_terms() {
         let terms = terms_of(
-            &["Voir 1sb1cJS2xQ et req_011ab12cd puis UCqPVdXkT9 dans compute_total."],
+            &[
+                "Voir 1sb1cJS2xQ et req_011ab12cd puis UCqPVdXkT9 dans compute_total.",
+                "Voir decode_vp9hdr et h264v10.rs.",
+                "On ouvre Kelmorine... puis Zorbl… avec Quintav…",
+            ],
             "Bug des tests dans docs/… - handy_remastered - Visual Studio Code",
             true,
         );
@@ -1278,7 +1302,12 @@ mod tests {
         ] {
             assert!(!terms.contains(&noise.to_string()), "{noise} in {terms:?}");
         }
-        for kept in ["handy_remastered", "compute_total"] {
+        for kept in [
+            "handy_remastered",
+            "compute_total",
+            "decode_vp9hdr",
+            "h264v10.rs",
+        ] {
             assert!(terms.contains(&kept.to_string()), "{kept} in {terms:?}");
         }
     }
