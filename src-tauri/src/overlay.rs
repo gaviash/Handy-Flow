@@ -652,16 +652,21 @@ pub fn emit_recording_ready(app_handle: &AppHandle) {
 
 /// Plan 2 (W3): tells the overlay which app the dictation goes to. Queued on
 /// the main thread like show-overlay, so it never arrives before it.
+/// `current` is checked again on the main thread: a dictation stopped or
+/// cancelled meanwhile sends nothing.
 pub fn emit_dictation_target(
     app_handle: &AppHandle,
     target: crate::context::icon::DictationTarget,
+    current: impl Fn() -> bool + Send + 'static,
 ) {
     if !OVERLAY_ENABLED.load(Ordering::Relaxed) {
         return;
     }
     let handle = app_handle.clone();
     let _ = app_handle.run_on_main_thread(move || {
-        let _ = handle.emit_to("recording_overlay", "dictation-target", target);
+        if current() {
+            let _ = handle.emit_to("recording_overlay", "dictation-target", target);
+        }
     });
 }
 

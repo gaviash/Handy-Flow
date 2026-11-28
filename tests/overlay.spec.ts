@@ -206,8 +206,14 @@ const CHROME = {
   },
 };
 
-async function recordingPill(page: import("@playwright/test").Page) {
-  const backend = await mockTauri(page, { label: "recording_overlay" });
+async function recordingPill(
+  page: import("@playwright/test").Page,
+  settings: Record<string, unknown> = {},
+) {
+  const backend = await mockTauri(page, {
+    label: "recording_overlay",
+    settings,
+  });
   await page.goto("/src/overlay/index.html");
   await expect
     .poll(async () =>
@@ -233,10 +239,11 @@ test("the app icon replaces the dot, with the mic dot in its corner", async ({
   const dot = (await page.locator(".sdot").boundingBox())!;
   expect(dot.x + dot.width / 2).toBeGreaterThan(box.x + box.width / 2);
   expect(dot.y + dot.height / 2).toBeGreaterThan(box.y + box.height / 2);
-  await expect(page.locator(".scard")).toHaveAttribute(
-    "aria-label",
-    "Dictating into Chrome",
-  );
+  await expect(
+    page.getByRole("group", { name: "Dictating into Chrome" }),
+  ).toBeVisible();
+  // Not ready yet: a hollow dot at full strength, not a faded one.
+  await expect(page.locator(".sdot")).toHaveCSS("opacity", "1");
 });
 
 test("without an icon the dot stays", async ({ page }) => {
@@ -268,4 +275,13 @@ test("a new dictation never shows the last one's icon", async ({ page }) => {
   await backend.emit("hide-overlay", null);
   await backend.emit("show-overlay", "recording");
   await expect(page.locator(".sapp-icon")).toHaveCount(0);
+});
+
+test("the icon stays off when the setting is off at start", async ({
+  page,
+}) => {
+  const backend = await recordingPill(page, { overlay_app_icon: false });
+  await backend.emit("dictation-target", CHROME);
+  await expect(page.locator(".sapp-icon")).toBeHidden();
+  await expect(page.getByRole("group", { name: "Listening" })).toBeVisible();
 });

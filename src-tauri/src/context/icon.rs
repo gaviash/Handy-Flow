@@ -32,6 +32,22 @@ pub fn bgra_to_rgba(p: &mut [u8]) {
     }
 }
 
+/// Icons read, by the exe's full path; a failed read is tried again later.
+pub fn cached_icon(
+    cache: &mut std::collections::HashMap<String, AppIcon>,
+    path: &str,
+    read: impl FnOnce() -> Option<AppIcon>,
+) -> Option<AppIcon> {
+    if let Some(icon) = cache.get(path) {
+        return Some(icon.clone());
+    }
+    let icon = read()?;
+    if !path.is_empty() {
+        cache.insert(path.to_string(), icon.clone());
+    }
+    Some(icon)
+}
+
 /// `chrome` → `Chrome`, for the pill's accessible name.
 pub fn display_name(process: &str) -> String {
     let mut c = process.chars();
@@ -147,29 +163,31 @@ mod win {
 #[cfg(windows)]
 pub use win::window_icon;
 
-/// The destination when the foreground window differs from `last`, never
-/// Handy itself (its overlay or settings). Icons are kept per app.
+/// The destination when the foreground window differs from `last`. Handy
+/// itself (its settings window) gives an empty target: the dot comes back.
 #[cfg(windows)]
 pub fn target_if_changed(last: &mut isize) -> Option<DictationTarget> {
     use once_cell::sync::Lazy;
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static ICONS: Lazy<Mutex<HashMap<String, Option<AppIcon>>>> = Lazy::new(Default::default);
+    static ICONS: Lazy<Mutex<HashMap<String, AppIcon>>> = Lazy::new(Default::default);
 
-    let (hwnd, pid, process) = super::windows::foreground_app()?;
-    if hwnd == *last || pid == std::process::id() {
+    let hwnd = super::windows::foreground_window()?;
+    if hwnd == *last {
         return None;
     }
     *last = hwnd;
-    let icon = ICONS
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .entry(process.clone())
-        .or_insert_with(|| window_icon(hwnd))
-        .clone();
+    let (pid, process, path) = super::windows::window_process(hwnd);
+    if pid == std::process::id() {
+        return Some(DictationTarget {
+            name: String::new(),
+            icon: None,
+        });
+    }
+    let mut cache = ICONS.lock().unwrap_or_else(|e| e.into_inner());
     Some(DictationTarget {
         name: display_name(&process),
-        icon,
+        icon: cached_icon(&mut cache, &path, || window_icon(hwnd)),
     })
 }
 
@@ -194,6 +212,29 @@ mod tests {
         let mut p = vec![1, 2, 3, 0, 10, 20, 30, 0];
         bgra_to_rgba(&mut p);
         assert_eq!(p, vec![3, 2, 1, 255, 30, 20, 10, 255]);
+    }
+
+    #[test]
+    fn only_icons_read_are_kept_per_exe_path() {
+        let icon = AppIcon {
+            width: 1,
+            height: 1,
+            rgba_base64: "AAAA".into(),
+        };
+        let mut cache = std::collections::HashMap::new();
+        // A failed read is tried again next time.
+        assert_eq!(cached_icon(&mut cache, r"C:pp.exe", || None), None);
+        let got = cached_icon(&mut cache, r"C:pp.exe", || Some(icon.clone()));
+        assert_eq!(got, Some(icon.clone()));
+        assert_eq!(
+            cached_icon(&mut cache, r"C:pp.exe", || panic!("read again")),
+            Some(icon.clone())
+        );
+        // Another app.exe elsewhere is another app.
+        assert_eq!(cached_icon(&mut cache, r"C:pp.exe", || None), None);
+        // No path: never kept.
+        let _ = cached_icon(&mut cache, "", || Some(icon.clone()));
+        assert!(!cache.contains_key(""));
     }
 
     #[test]
