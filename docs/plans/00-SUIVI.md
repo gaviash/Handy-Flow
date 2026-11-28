@@ -16,7 +16,7 @@
 |---|---|
 | **0 — Corrections de bugs** | **Fait.** Codé, testé (562 tests Rust réussis), relu par Codex, fusionné dans `main`. Publié dans la 0.3.0. |
 | **1 — Transcription propre** | **Fait, sauf ton essai réel** (tâche 6). Codé, 577 tests Rust, relu par Codex, fusionné dans `main`, publié en **0.3.0** et installé le 27/11. |
-| **Tests Rust** | **Réparés le 28/11** (577 réussis en 0.3.0). Voir « Tests Rust qui ne démarraient plus ». |
+| **Tests Rust** | **Résolu le 28/11.** Les tests démarrent de nouveau (577 réussis en 0.3.0). Explication dans `src-tauri/build.rs`. |
 | 2 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
 Prochain : **plan 2 (capture dès l'appui et icône)**, après ton essai du plan 1 (voir plus bas). Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
@@ -58,43 +58,6 @@ Branche `feat/plan-1-transcription` (poussée), fusionnée dans `main` (`6eee6be
 3. Ensuite : cocher K1 dans `PLAN_LOTS.md`.
 
 **Retour arrière** : fermer Handy Flow, recopier l'exe, les DLL et `resources\` depuis `backups/handy-flow-20261127-165412/`. `history.db` seulement en cas de besoin, car les dictées faites depuis seraient perdues.
-
-## Tests Rust qui ne démarraient plus (corrigé le 28/11)
-
-**Symptôme.** `cargo test --release --lib` compilait, puis le binaire de test s'arrêtait au chargement avec `STATUS_ENTRYPOINT_NOT_FOUND` (0xC0000139), avant tout test. L'app, elle, démarrait normalement.
-
-**Cause.**
-1. Le binaire de test importe `TaskDialogIndirect` de `comctl32.dll` (via Tauri). Cette fonction n'existe que dans `comctl32` **version 6**.
-2. Windows ne charge la version 6 que pour un exe dont le manifeste la demande (« Microsoft.Windows.Common-Controls » 6.0.0.0). Sinon il charge la version 5, où la fonction manque : arrêt immédiat.
-3. L'app a ce manifeste : `tauri-build` → `tauri-winres` → `embed-resource` le joint dans `resource.lib` avec `cargo:rustc-link-arg-bins`, donc **aux exécutables de l'app seulement**. Le binaire de test n'en a jamais eu.
-
-**Pourquoi ça « marchait avant » (comparaison du 28/11).** Ça ne marchait pas tout seul. Codex incrustait le manifeste à la main dans le binaire de test après chaque compilation (`mt.exe -manifest <exe>.manifest -outputresource:<exe>;1`), sans le noter. Traces : sessions Codex du 21/11 (copie `handy-test-029`) et du 26/11. Le binaire `fast` du 26/11 a encore son fichier `.exe.manifest` à côté, et l'exe a été modifié 6 minutes après sa compilation. Le passage en 0.3.0 a seulement recompilé le binaire, et le nouveau n'a pas reçu la manipulation. Le commit 0.3.0 ne change que le numéro de version. Le binaire debug du 18/11 démarrait car il n'importait pas encore `TaskDialogIndirect`.
-
-**Correction** (`src-tauri/build.rs`, cible Windows MSVC seulement) : `comctl32.dll` est chargé en différé (`/DELAYLOAD:comctl32.dll` + `delayimp.lib`, via `cargo:rustc-link-arg`). La DLL n'est chargée qu'au premier appel d'une de ses fonctions, et les tests n'en appellent jamais. L'app garde son manifeste unique et charge toujours la version 6 au premier appel.
-
-**Pistes qui ne marchent pas, ne pas refaire.**
-- `cargo:rustc-link-arg-tests` (manifeste ou `/DELAYLOAD`) : cargo ne l'applique qu'aux tests du dossier `tests/`, **jamais** aux tests unitaires de `cargo test --lib`. Vérifié avec cargo 1.100 sur un crate jetable.
-- `cargo:rustc-link-arg=/MANIFESTDEPENDENCY…` pour tout : l'app aurait deux manifestes (celui de `resource.lib` en plus).
-- Runtime MSVC (`HANDY_VC_REDIST_DIRS`, `STATIC_VCRUNTIME=true`, DLL copiées) : sans rapport.
-- Incruster le manifeste à la main avec `mt.exe` : marche, mais à refaire après chaque compilation.
-
-**Vérifié le 28/11.**
-- `cargo test --release --lib` : 577 réussis, 0 échec, en 0.3.0, sans manifeste sur le binaire de test.
-- `dumpbin /imports` : `comctl32.dll` est dans les imports différés (test et app).
-- App (`bun run tauri build --no-bundle -- --profile fast`) : `mt.exe` lit un seul manifeste, avec Common-Controls ; `--help` répond 0 quand `transcribe-libs` est dans le `PATH`. Sans ces DLL, Windows affiche « transcribe.dll introuvable » : normal pour l'exe de `target/fast`, sans rapport avec la correction.
-- Non vérifié : une boîte de dialogue de l'app (`TaskDialog`) dans l'app installée. Attendu inchangé, car le manifeste de l'exe vaut pour tout le processus.
-
-**Si ça recasse.** Code 0xC0000139 au lancement des tests : regarder avec `dumpbin /imports <binaire de test>` quelle DLL est importée directement et quelle fonction lui manque. Une nouvelle dépendance peut importer une fonction réservée à `comctl32` v6 depuis une autre DLL.
-
-**Outils.**
-- `dumpbin` : `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Tools\MSVC\14.44.35207\bin\Hostx64\x64\dumpbin.exe`.
-- `mt.exe` : `C:\Program Files (x86)\Windows Kits\10\bin\10.0.26100.0\x64\mt.exe`.
-- Binaire de test : `src-tauri\target\release\build\handy\<empreinte>\out\handy_app_lib-<empreinte>.exe` (chemin affiché par `cargo test` sur la ligne « Running unittests »).
-- Un exe Windows « GUI » ne renvoie pas son code de sortie à PowerShell avec `&` : utiliser `Start-Process -Wait -PassThru`.
-
-**Pour une release (sans rapport avec ce problème).** Définir `HANDY_VC_REDIST_DIRS` sur les dossiers redist de VS Build Tools 14.44 (`...\VC\Redist\MSVC\14.44.35112\x64\Microsoft.VC143.CRT` et `...\Microsoft.VC143.OpenMP`, séparés par `;`). Sans lui, `build.rs` recrée `transcribe-libs` sans les DLL `msvcp140`/`vcruntime140`/`vcomp140`, que le ZIP portable doit contenir.
-
-**Connu, sans effet** : au démarrage, 9 erreurs « Hotkey cannot be empty » pour les transformations sans raccourci. Code inchangé, déjà présent avant.
 
 ## Plan 0 : ce qui a été corrigé
 
