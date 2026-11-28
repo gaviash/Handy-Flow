@@ -209,6 +209,7 @@
   "model_unload_timeout": "min5",
   "mute_while_recording": false,
   "onboarding_completed": false,
+  "overlay_app_icon": true,
   "overlay_position": "bottom",
   "overlay_show_label": true,
   "overlay_style": "live",

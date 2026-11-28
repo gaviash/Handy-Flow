@@ -739,6 +739,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_heading_style_setting,
             shortcut::change_ui_density_setting,
             shortcut::change_overlay_show_label_setting,
+            shortcut::change_overlay_app_icon_setting,
             shortcut::change_start_hidden_setting,
             shortcut::change_autostart_setting,
             shortcut::change_translate_to_english_setting,

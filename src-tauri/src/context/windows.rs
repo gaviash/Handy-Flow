@@ -225,6 +225,25 @@ unsafe fn runtime_id(el: &IUIAutomationElement) -> Vec<i32> {
     id
 }
 
+/// Plan 2 (W3): the foreground window and its process (the real one for a
+/// packaged app), for the pill's icon. Plain Win32, no UI Automation.
+pub fn foreground_app() -> Option<(isize, u32, String)> {
+    // SAFETY: plain Win32 query.
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.is_invalid() {
+        return None;
+    }
+    let mut owner = window_pid(hwnd);
+    let mut process = process_name(owner);
+    if process == "applicationframehost" {
+        if let Some(child) = packaged_child_pid(hwnd, owner) {
+            owner = child;
+            process = process_name(child);
+        }
+    }
+    Some((hwnd.0 as isize, owner, process))
+}
+
 fn bstr(r: windows::core::Result<windows::core::BSTR>) -> String {
     r.map(|b| b.to_string()).unwrap_or_default()
 }

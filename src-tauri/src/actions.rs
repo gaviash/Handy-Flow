@@ -1061,6 +1061,23 @@ impl ShortcutAction for TranscribeAction {
                         .1
                     });
                 }
+                // Plan 2 (W3): the pill shows the destination's icon, and
+                // follows the foreground window until recording stops.
+                if cfg!(windows) {
+                    let (app_t, rm_t) = (app.clone(), Arc::clone(&rm));
+                    std::thread::spawn(move || {
+                        let mut last = 0isize;
+                        loop {
+                            if let Some(t) = crate::context::icon::target_if_changed(&mut last) {
+                                crate::overlay::emit_dictation_target(&app_t, t);
+                            }
+                            std::thread::sleep(Duration::from_millis(250));
+                            if !rm_t.is_recording() {
+                                break;
+                            }
+                        }
+                    });
+                }
                 let generation = readiness.generation();
                 let app_clone = app.clone();
                 let rm_clone = Arc::clone(&rm);

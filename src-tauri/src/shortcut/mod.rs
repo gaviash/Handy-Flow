@@ -744,6 +744,13 @@ pub fn change_overlay_show_label_setting(app: AppHandle, enabled: bool) -> Resul
     Ok(())
 }
 
+#[tauri::command]
+#[specta::specta]
+pub fn change_overlay_app_icon_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
+    update_appearance(&app, |s| s.overlay_app_icon = enabled);
+    Ok(())
+}
+
 /// Applies the appearance setting to the native window chrome (title bar), which
 /// CSS `data-theme` cannot reach. `System` clears the override so the window
 /// follows the OS. Call this on startup and whenever the setting changes to keep
