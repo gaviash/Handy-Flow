@@ -181,6 +181,10 @@ const settingUpdaters: {
     const result = await commands.changeOverlayShowLabelSetting(value ?? true);
     if (result.status === "error") throw new Error(result.error);
   },
+  overlay_app_icon: async (value) => {
+    const result = await commands.changeOverlayAppIconSetting(value ?? true);
+    if (result.status === "error") throw new Error(result.error);
+  },
   experimental_enabled: (value) =>
     commands.changeExperimentalEnabledSetting(value as boolean),
   lazy_stream_close: (value) =>
@@ -396,6 +400,7 @@ export const useSettingsStore = create<SettingsStore>()(
             "ui_density",
             "pill_tone",
             "overlay_show_label",
+            "overlay_app_icon",
           ].includes(updateKey)
         ) {
           applyAppearance(normalizeAppearance(get().settings));
@@ -432,6 +437,7 @@ export const useSettingsStore = create<SettingsStore>()(
               "ui_density",
               "pill_tone",
               "overlay_show_label",
+              "overlay_app_icon",
             ].includes(updateKey)
           ) {
             applyAppearance(normalizeAppearance(get().settings));

@@ -639,3 +639,25 @@
 .srow:not(.active) * {
   animation-play-state: paused;
 }
+
+/* Plan 2 (W3): the destination app's icon in place of the dot; the dot keeps
+   telling the microphone's state from the icon's lower corner. */
+.sapp {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.sapp-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  image-rendering: auto;
+}
+.sapp.has-icon .sdot {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  /* A ring of the pill's own surface keeps the dot apart from the icon. */
+  outline: 2px solid var(--s-surface);
+}
