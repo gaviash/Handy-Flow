@@ -1316,7 +1316,11 @@
         "description": "The style shown while you dictate. Choose Hidden to show nothing.",
         "pill": "Pill",
         "wave": "Wave",
-        "live": "Live"
+        "live": "Live",
+        "appIcon": {
+          "label": "App icon",
+          "description": "Shows the icon of the app you dictate into, in place of the dot."
+        }
       },
       "pillTone": {
         "title": "Pill tone",
@@ -1541,6 +1545,7 @@
     "processing": "Processing...",
     "loadingModel": "Loading model...",
     "recording": "Listening",
+    "recordingIn": "Dictating into {{app}}",
     "pasted": "Pasted",
     "register": {
       "email": "Email",

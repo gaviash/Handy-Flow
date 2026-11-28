@@ -199,6 +199,7 @@ export async function mockTauri(page: Page, opts: MockOptions = {}) {
               "overlay_show_label",
               "enabled",
             ],
+            change_overlay_app_icon_setting: ["overlay_app_icon", "enabled"],
             change_overlay_style_setting: ["overlay_style", "style"],
           };
           if (cmd in appearanceCommands) {

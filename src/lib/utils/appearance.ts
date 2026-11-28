@@ -6,7 +6,8 @@ import { isPaletteId, type PaletteId } from "@/lib/themes";
  * pill's label. Applied as attributes on the document root:
  *  - `data-theme` (absent for `system`) pins color-scheme; palettes.css uses
  *    light-dark(), so the mode needs nothing else.
- *  - `data-palette`, `data-headings`, `data-density`, `data-overlay-label`.
+ *  - `data-palette`, `data-headings`, `data-density`, `data-overlay-label`,
+ *    `data-overlay-icon`.
  *
  * AppSettings is the source of truth. The last-applied value is mirrored to
  * localStorage so it can be applied synchronously on boot, before React
@@ -23,6 +24,7 @@ export type Appearance = {
   ui_density: UiDensity;
   pill_tone: "discreet" | "expressive";
   overlay_show_label: boolean;
+  overlay_app_icon: boolean;
 };
 
 export const APPEARANCE_STORAGE_KEY = "handy.appearance";
@@ -37,6 +39,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   ui_density: "comfortable",
   pill_tone: "discreet",
   overlay_show_label: true,
+  overlay_app_icon: true,
 };
 
 const isTheme = (v: unknown): v is Theme =>
@@ -59,6 +62,10 @@ export function normalizeAppearance(raw: unknown): Appearance {
       typeof r.overlay_show_label === "boolean"
         ? r.overlay_show_label
         : d.overlay_show_label,
+    overlay_app_icon:
+      typeof r.overlay_app_icon === "boolean"
+        ? r.overlay_app_icon
+        : d.overlay_app_icon,
   };
 }
 
@@ -75,6 +82,7 @@ export function applyAppearance(
   root.dataset.density = a.ui_density;
   root.dataset.pillTone = a.pill_tone;
   root.dataset.overlayLabel = String(a.overlay_show_label);
+  root.dataset.overlayIcon = String(a.overlay_app_icon);
   try {
     localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(a));
   } catch {

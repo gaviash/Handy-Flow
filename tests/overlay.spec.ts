@@ -195,3 +195,77 @@ test("a compact processing state after live stays compact on success", async ({
   await expect(page.getByText("Pasted", { exact: true })).toBeVisible();
   await expect(page.locator(".scard")).toHaveClass(/compact/);
 });
+
+// Plan 2 (W3): the destination app's icon in place of the dot.
+const CHROME = {
+  name: "Chrome",
+  icon: {
+    width: 2,
+    height: 2,
+    rgba_base64: btoa("\xff\x00\x00\xff".repeat(4)),
+  },
+};
+
+async function recordingPill(page: import("@playwright/test").Page) {
+  const backend = await mockTauri(page, { label: "recording_overlay" });
+  await page.goto("/src/overlay/index.html");
+  await expect
+    .poll(async () =>
+      (await backend.calls()).some((c) => c.cmd === "get_app_settings"),
+    )
+    .toBe(true);
+  await backend.emit("show-overlay", "recording");
+  await expect(page.locator(".ov-stage")).toHaveClass(/show/);
+  return backend;
+}
+
+test("the app icon replaces the dot, with the mic dot in its corner", async ({
+  page,
+}) => {
+  const backend = await recordingPill(page);
+  await backend.emit("dictation-target", CHROME);
+  const icon = page.locator(".sapp-icon");
+  await expect(icon).toBeVisible();
+  await expect(icon).toHaveAttribute("aria-hidden", "true");
+  const box = (await icon.boundingBox())!;
+  expect(Math.round(box.width)).toBe(18);
+  expect(Math.round(box.height)).toBe(18);
+  const dot = (await page.locator(".sdot").boundingBox())!;
+  expect(dot.x + dot.width / 2).toBeGreaterThan(box.x + box.width / 2);
+  expect(dot.y + dot.height / 2).toBeGreaterThan(box.y + box.height / 2);
+  await expect(page.locator(".scard")).toHaveAttribute(
+    "aria-label",
+    "Dictating into Chrome",
+  );
+});
+
+test("without an icon the dot stays", async ({ page }) => {
+  const backend = await recordingPill(page);
+  await backend.emit("dictation-target", { name: "Notepad", icon: null });
+  await expect(page.locator(".sapp-icon")).toHaveCount(0);
+  await expect(page.locator(".sdot")).toBeVisible();
+});
+
+test("the icon setting turned off brings the dot back", async ({ page }) => {
+  const backend = await recordingPill(page);
+  await backend.emit("dictation-target", CHROME);
+  await backend.emit("appearance-changed", {
+    ...DEFAULT_APPEARANCE,
+    overlay_app_icon: false,
+  });
+  await expect(page.locator(".sapp-icon")).toBeHidden();
+  await expect(page.locator(".sdot")).toBeVisible();
+  await expect(page.locator(".scard")).toHaveAttribute(
+    "aria-label",
+    "Listening",
+  );
+});
+
+test("a new dictation never shows the last one's icon", async ({ page }) => {
+  const backend = await recordingPill(page);
+  await backend.emit("dictation-target", CHROME);
+  await expect(page.locator(".sapp-icon")).toBeVisible();
+  await backend.emit("hide-overlay", null);
+  await backend.emit("show-overlay", "recording");
+  await expect(page.locator(".sapp-icon")).toHaveCount(0);
+});

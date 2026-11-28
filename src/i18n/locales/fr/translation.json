@@ -1316,7 +1316,11 @@
         "description": "Le style affiché pendant la dictée. Choisissez Masquée pour ne rien afficher.",
         "pill": "Pastille",
         "wave": "Onde",
-        "live": "Live"
+        "live": "Live",
+        "appIcon": {
+          "label": "Icône de l’application",
+          "description": "Affiche l’icône de l’application où vous dictez, à la place du point."
+        }
       },
       "pillTone": {
         "title": "Ton de la pastille",
@@ -1541,6 +1545,7 @@
     "processing": "Traitement...",
     "loadingModel": "Chargement du modèle...",
     "recording": "À l’écoute",
+    "recordingIn": "Dictée vers {{app}}",
     "pasted": "Collé",
     "register": {
       "email": "Courriel",

@@ -1316,7 +1316,11 @@
         "description": "The overlay shown during dictation. Hidden remains available in Advanced.",
         "pill": "Pill",
         "wave": "Wave",
-        "live": "Live"
+        "live": "Live",
+        "appIcon": {
+          "label": "App icon",
+          "description": "Shows the icon of the app you dictate into, in place of the dot."
+        }
       },
       "pillTone": {
         "title": "提示条风格",
@@ -1541,6 +1545,7 @@
     "processing": "处理中...",
     "loadingModel": "正在加载模型...",
     "recording": "Listening",
+    "recordingIn": "Dictating into {{app}}",
     "pasted": "已粘贴",
     "register": {
       "email": "Email",
