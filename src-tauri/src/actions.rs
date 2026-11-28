@@ -1049,16 +1049,11 @@ impl ShortcutAction for TranscribeAction {
                 // Plan 2: the page around the destination is walked while the
                 // user speaks, after the microphone has started; nothing leaves
                 // before release, which reads everything else again.
-                let ctx = get_settings(app);
-                if ctx.context_enabled {
+                if settings.context_enabled {
+                    let apps = settings.context_excluded_apps.clone();
+                    let domains = settings.context_excluded_domains.clone();
                     crate::context::session::begin(move || {
-                        crate::context::capture_with(
-                            true,
-                            &ctx.context_excluded_apps,
-                            &ctx.context_excluded_domains,
-                            None,
-                        )
-                        .1
+                        crate::context::prefetch_page(&apps, &domains)
                     });
                 }
                 // Plan 2 (W3): the pill shows the destination's icon, and
