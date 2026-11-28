@@ -391,6 +391,7 @@ pub struct Appearance {
     pub ui_density: UiDensity,
     pub pill_tone: PillTone,
     pub overlay_show_label: bool,
+    pub overlay_app_icon: bool,
 }
 
 impl Appearance {
@@ -402,6 +403,7 @@ impl Appearance {
             ui_density: settings.ui_density,
             pill_tone: settings.pill_tone,
             overlay_show_label: settings.overlay_show_label,
+            overlay_app_icon: settings.overlay_app_icon,
         }
     }
 }
@@ -711,6 +713,9 @@ pub struct AppSettings {
     /// The dictation pill shows its text label ("Pastille") or only the wave.
     #[serde(default = "default_true")]
     pub overlay_show_label: bool,
+    /// Plan 2 (W3): the pill shows the destination app's icon.
+    #[serde(default = "default_true")]
+    pub overlay_app_icon: bool,
     #[serde(default)]
     pub experimental_enabled: bool,
     #[serde(default)]
@@ -1430,6 +1435,7 @@ pub fn get_default_settings() -> AppSettings {
         ui_density: UiDensity::default(),
         pill_tone: PillTone::default(),
         overlay_show_label: true,
+        overlay_app_icon: true,
         experimental_enabled: false,
         lazy_stream_close: false,
         airpods_mode: false,
@@ -2268,6 +2274,7 @@ mod tests {
         assert_eq!(settings.ui_density, UiDensity::Comfortable);
         assert_eq!(settings.pill_tone, PillTone::Discreet);
         assert!(settings.overlay_show_label);
+        assert!(settings.overlay_app_icon);
         assert_eq!(settings.log_level, LogLevel::Debug);
         assert_eq!(settings.sound_theme, SoundTheme::Pop);
         assert!(settings.filler_word_removal_enabled);

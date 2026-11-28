@@ -2,6 +2,7 @@
 //! around the caret says, and the minimal, filtered part of it the LLM gets.
 //! The reading itself is Windows-only (`windows.rs`); everything here is pure.
 
+pub mod icon;
 pub mod session;
 #[cfg(windows)]
 mod windows;
