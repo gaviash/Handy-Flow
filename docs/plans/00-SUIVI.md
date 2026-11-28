@@ -20,7 +20,7 @@
 | **2 — Capture dès l'appui et icône** | **Fait.** Codé, relu par Codex, essayé par toi (« ça a l'air de bien fonctionner »), fusionné dans `main`, publié en **0.3.1** et installé le 28/11. Voir « Plan 2 : ce qui a été fait ». |
 | 3 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
-Prochain : **plan 3 (suivi des corrections)**. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J). Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
+Prochain : **plan 3 (suivi des corrections)**. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
 
 **27/11 : analyse de l'apprentissage (logs du 26–27/11).** Plans 2, 3, 4 et 5 : nouvelle section **K** à lire aussi. Résumé : 0 mot appris en 32 suivis, car tu corriges rarement. Décisions validées :
 - validateur `clef-omni` (modèle de décision) ;
