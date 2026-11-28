@@ -609,14 +609,90 @@ fn is_identifier(t: &str) -> bool {
     snake || camel || file
 }
 
+const DAYS_AND_MONTHS: &[&str] = &[
+    "mon", "tue", "wed", "thu", "fri", "sat", "sun", "jan", "feb", "mar", "apr", "jun", "jul",
+    "aug", "sep", "sept", "oct", "nov", "dec", "lun", "mer", "jeu", "ven", "sam", "dim", "janv",
+    "févr", "fév", "avr", "juil", "déc",
+];
+
+const TIME_ZONES: &[&str] = &[
+    "UTC", "GMT", "CET", "CEST", "WET", "WEST", "EET", "EEST", "PST", "PDT", "EST", "EDT",
+];
+
+const TZ_REGIONS: &[&str] = &[
+    "Africa",
+    "America",
+    "Antarctica",
+    "Asia",
+    "Atlantic",
+    "Australia",
+    "Europe",
+    "Indian",
+    "Pacific",
+    "Etc",
+];
+
+/// A random-looking id (`UCqPVdXkT9`, `req_011ab12cd`): a run of letters and
+/// digits with almost no vowels and digits or a jumbled case (not `ChatGPT`),
+/// or many digits mixed in.
+fn is_opaque(t: &str) -> bool {
+    t.split(|c: char| !c.is_alphanumeric()).any(|run| {
+        let len = run.chars().count();
+        let letters: Vec<char> = run.chars().filter(|c| c.is_alphabetic()).collect();
+        let digits = len - letters.len();
+        let vowels = letters
+            .iter()
+            .filter(|c| "aeiouyàâäéèêëîïôöùûüAEIOUYÉÈ".contains(**c))
+            .count();
+        let case_switches = letters
+            .windows(2)
+            .filter(|p| p[0].is_uppercase() != p[1].is_uppercase())
+            .count();
+        // Digits in two places or more (`011ab12`), not a trailing number (`Clips3000`).
+        let digit_groups = run
+            .chars()
+            .zip(run.chars().skip(1))
+            .filter(|(a, b)| !a.is_ascii_digit() && b.is_ascii_digit())
+            .count()
+            + usize::from(run.starts_with(|c: char| c.is_ascii_digit()));
+        len >= 6
+            && !letters.is_empty()
+            && ((vowels * 5 < letters.len() && (digits > 0 || case_switches >= 4))
+                || (len >= 8 && digits >= 3 && letters.len() >= 2 && digit_groups >= 2))
+    })
+}
+
+/// Plan 2 (K): screen text that would only crowd the speech model's prompt —
+/// a single word it already knows (an interface label, "Android"), a day or
+/// month, a time zone, a title cut with "…", a random id. Names and terms it
+/// can't know, and groups of words ("Cartoon Shorts"), stay.
+fn is_noise(t: &str) -> bool {
+    let lower = t.trim_end_matches('.').to_lowercase();
+    let single = !t.contains(' ');
+    (single && crate::lexicon::is_common(t))
+        || DAYS_AND_MONTHS.contains(&lower.as_str())
+        || TIME_ZONES.contains(&t)
+        || t.split_once('/')
+            .is_some_and(|(r, _)| TZ_REGIONS.contains(&r))
+        || t.ends_with('…')
+        || t.ends_with("...")
+        || is_opaque(t)
+}
+
 /// F40: terms of the destination's context — capitalized names (alone or in
 /// groups of up to three), acronyms, code identifiers and file names, plus the
-/// file and project of an editor's title (F28). Most frequent first, at most 20.
+/// file and project of an editor's title (F28). Noise is dropped before
+/// counting. Most frequent first, at most 20.
 pub fn extract_terms(texts: &[String], title: &str, code: bool, names: &[String]) -> Vec<String> {
     let mut found: Vec<(String, usize)> = Vec::new();
-    let mut add = |t: String| match found.iter_mut().find(|(f, _)| *f == t) {
-        Some((_, n)) => *n += 1,
-        None => found.push((t, 1)),
+    let mut add = |t: String| {
+        if is_noise(&t) {
+            return;
+        }
+        match found.iter_mut().find(|(f, _)| *f == t) {
+            Some((_, n)) => *n += 1,
+            None => found.push((t, 1)),
+        }
     };
     let title_parts: Vec<String> = if code {
         title
@@ -1151,6 +1227,86 @@ mod tests {
                 "Quennehen Aurelie"
             ]
         );
+    }
+
+    fn terms_of(texts: &[&str], title: &str, code: bool) -> Vec<String> {
+        let texts: Vec<String> = texts.iter().map(|s| s.to_string()).collect();
+        extract_terms(&texts, title, code, &[])
+    }
+
+    #[test]
+    fn interface_labels_are_not_terms() {
+        // Real labels seen in the history (27/11), run together in one element.
+        // A single word the speech model already knows is not worth a slot,
+        // even a name like Android.
+        let terms = terms_of(
+            &["Ajouter · Outils · Moyen · Idées · Réinitialisation · Connecté · Hors ligne · Click · Android"],
+            "",
+            false,
+        );
+        assert!(terms.is_empty(), "{terms:?}");
+    }
+
+    #[test]
+    fn dates_and_time_zones_are_not_terms() {
+        let terms = terms_of(
+            &[
+                "Envoyé le Thu, Nov 27 par Groq.",
+                "Fuseau : Europe/Paris, UTC",
+            ],
+            "",
+            false,
+        );
+        for noise in ["Thu", "Nov", "Thu Nov", "Europe/Paris", "UTC"] {
+            assert!(!terms.contains(&noise.to_string()), "{noise} in {terms:?}");
+        }
+        assert!(terms.contains(&"Groq".to_string()), "{terms:?}");
+    }
+
+    #[test]
+    fn cut_titles_and_opaque_ids_are_not_terms() {
+        let terms = terms_of(
+            &["Voir 1sb1cJS2xQ et req_011ab12cd puis UCqPVdXkT9 dans compute_total."],
+            "Bug des tests dans docs/… - handy_remastered - Visual Studio Code",
+            true,
+        );
+        for noise in [
+            "Bug des tests dans docs/…",
+            "1sb1cJS2xQ",
+            "req_011ab12cd",
+            "UCqPVdXkT9",
+        ] {
+            assert!(!terms.contains(&noise.to_string()), "{noise} in {terms:?}");
+        }
+        for kept in ["handy_remastered", "compute_total"] {
+            assert!(terms.contains(&kept.to_string()), "{kept} in {terms:?}");
+        }
+    }
+
+    #[test]
+    fn real_names_survive_the_noise_filter() {
+        let terms = terms_of(
+            &[
+                "On prépare les Cartoon Shorts dans Hyperframe avec Groq.",
+                "Écrire à Kowalczyk via GitHub, ChatGPT et RicksClips3000, puis Firebase, Base44 et services.json.",
+            ],
+            "",
+            false,
+        );
+        for kept in [
+            "Cartoon Shorts",
+            "Hyperframe",
+            "Groq",
+            "Kowalczyk",
+            "GitHub",
+            "ChatGPT",
+            "RicksClips3000",
+            "Firebase",
+            "Base44",
+            "services.json",
+        ] {
+            assert!(terms.contains(&kept.to_string()), "{kept} in {terms:?}");
+        }
     }
 
     #[test]
