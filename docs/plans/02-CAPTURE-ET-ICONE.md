@@ -38,7 +38,7 @@ relâchement  fil A : champ actuel, mot de passe, curseur (250 ms max)
 | 1 | Deux fils UIA : contrôle rapide et lecture de page | une lecture de 3 s ne doit pas bloquer le contrôle du relâchement |
 | 2 | Changement de focus par sondage à 250 ms, pendant la dictée seulement (V9) | plus simple qu'un abonnement, même effet visible |
 | 3 | Rien de ce qui est lu n'est envoyé avant le contrôle du relâchement ; dictée annulée → tout est effacé | confidentialité |
-| 4 | Contrôle du mot de passe impossible → ni contexte **ni dictée** envoyés à la reformulation (C8, W40). L'historique reste : c'est le seul moyen de récupérer le texte (décision du 15/11) | aujourd'hui, seul l'ASR est protégé |
+| 4 | **Ton choix du 26/11, à respecter** : un contrôle du mot de passe sans réponse **n'empêche jamais la reformulation**. Seuls un champ mot de passe détecté ou une app/un site exclu la bloquent (`rewrite_allowed`, inchangé). La session reproduit les règles actuelles, sans en ajouter (C8 et W40 abandonnés) | choix du 26/11 (plan 0) |
 | 5 | Boutons, menus, barres d'outils, onglets et zones de navigation ignorés, par type de contrôle et `LandmarkType` (aucun libellé traduit) | C1 |
 | 6 | Champ lu jusqu'à 1 500 caractères avant le curseur et 500 après (ce qui est déjà envoyé au LLM aujourd'hui) | C7, J |
 | 7 | Champ illisible → second essai à 300 ms, pendant la parole | C5 |
@@ -118,14 +118,14 @@ impl Session {
 pub struct Finished { pub id: u64, pub private: bool, pub capture: Capture, pub element: Option<Vec<i32>> }
 ```
 `element` est l'identité du champ contrôlé au relâchement ; le plan 3 la reçoit jusqu'à `observe`.
-- [ ] Tests avec lecteur factice : `release_does_not_wait_for_the_page` (page 3 s, `finish` < 300 ms, termes vides) ; `same_field_reuses_the_page_terms` ; `another_field_at_release_drops_the_old_terms` ; `an_unreadable_field_is_read_again_after_300_ms` ; `an_unchecked_password_is_private`.
+- [ ] Tests avec lecteur factice : `release_does_not_wait_for_the_page` (page 3 s, `finish` < 300 ms, termes vides) ; `same_field_reuses_the_page_terms` ; `another_field_at_release_drops_the_old_terms` ; `an_unreadable_field_is_read_again_after_300_ms` ; `an_unchecked_password_keeps_todays_rules` (même `private` qu'aujourd'hui pour l'ASR ; aucun effet sur la reformulation).
 - [ ] `quick` limité à 250 ms ; `page` à 3 s et au drapeau `stop`, levé par `finish`, `cancel` ou un changement de cible.
 - [ ] Commit `feat(context): a capture session from press to release`.
 
 ### Tâche 3 : branchement sur la dictée
 **Files :** Modify `actions.rs` (`start`, `stop:1018-1067`, annulation), `context/mod.rs:431` (`llm_context`), `transcription_coordinator.rs` si l'annulation y passe.
 **Consomme :** `Session`.
-- [ ] Tests : `llm_context_needs_a_checked_password` (Windows : `password_checked = false` → `None`) ; `an_old_session_is_ignored` ; `a_password_reached_while_speaking_clears_the_names` ; `an_unchecked_field_is_never_rewritten` (pas d'appel LLM, texte brut collé, historique gardé).
+- [ ] Tests : `an_old_session_is_ignored` ; `a_password_reached_while_speaking_clears_the_names` ; `an_unchecked_field_is_still_rewritten` (garde du choix du 26/11 : `rewrite_allowed` reste vrai quand seul le contrôle manque).
 - [ ] `start` ouvre la session **après** `try_start_recording`. `private_tx` part dès le retour de `finish`. Échap, échec du micro et changement de session appellent `cancel`. Sans session (Linux, macOS, contexte coupé) : chemin actuel.
 - [ ] Journal : `release check {ms}, page {prête|tardive|jetée}`.
 - [ ] Commit `feat(dictation): context is read while speaking`.
@@ -153,7 +153,7 @@ pub struct Finished { pub id: u64, pub private: bool, pub capture: Capture, pub 
 Détail : `willow/02-v2.md`. Bugs du code actuel déplacés au plan 0 : 2.2, 2.3.
 **À corriger dans ce plan**
 - Voie rapide « tout ou rien » : le verdict mot de passe est rendu seul et d'abord, indépendant des lectures lentes (A2, C1).
-- Décision 4 (non vérifié = privé) : ajouter `excluded` et une notice (C2).
+- ~~Décision 4 (non vérifié = privé) : ajouter `excluded` et une notice (C2).~~ Abandonné : contraire à ton choix du 26/11 (voir décision 4).
 - Voie de lecture dédiée au suivi (`Lane::Watch`) : un délai UIA remplace le worker et perd l'élément observé (A5 ; plan 3).
 - Lecture du champ : 500 caractères après le curseur suffisent (Wispr 500/500), pas 1 500 (C6). Intégré à la décision 6.
 - Pastille : garder un signal net « micro pas prêt » (C7).
