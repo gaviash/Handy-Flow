@@ -686,3 +686,101 @@ fn a_region_that_never_looked_like_the_dictation_is_other_text() {
     assert_eq!(w.read(t0 + Duration::from_millis(250), Some(screen)), None);
     assert_eq!(w.kept(End::Window, Some(screen)), (End::OtherText, None));
 }
+
+/// claude.ai, 29/11 at 17:38: the editor ends the paragraph with a new
+/// line that goes when the text is edited. A blank anchor tells nothing:
+/// the fix "Raycaster" → "Raycast" is still read.
+#[test]
+fn a_blank_anchor_that_goes_keeps_the_fix() {
+    let pasted = "Je voulais parler d'un outil qui s'appelle Raycaster.";
+    let (mut w, t) = watch(pasted, "", "");
+    assert_eq!(w.read(t(250), Some(&format!("{pasted}\n"))), None);
+    let fixed = "Je voulais parler d'un outil qui s'appelle Raycast.";
+    assert_eq!(w.read(t(550), Some(fixed)), None);
+    assert_eq!(
+        w.kept(End::Window, Some(fixed)),
+        (End::Window, Some(fixed.into()))
+    );
+}
+
+/// Codex review of the blank anchors: a real new line already in the field
+/// at release stays an anchor; text typed on the next line never joins.
+#[test]
+fn a_new_line_there_at_release_stays_an_anchor() {
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    let mut w = Watch::new("Merci Jev.", false, "", "\n", t0);
+    w.read(at(250), Some("Merci Jev.\n"));
+    w.read(at(550), Some("Merci Jeff.\n"));
+    let next = "Merci Jeff.\nJev signe demain.";
+    assert_eq!(
+        w.kept(End::Window, Some(next)).1,
+        Some("Merci Jeff.".into())
+    );
+    let mut w = Watch::new("Merci Jev.", false, "\n", "", t0);
+    w.read(at(250), Some("\nMerci Jev."));
+    let above = "Objet : test\nMerci Jev.";
+    assert_eq!(
+        w.kept(End::Window, Some(above)).1,
+        Some("Merci Jev.".into())
+    );
+}
+
+/// Codex review of the shortened word: a fragment of a held erase, read
+/// once, is never kept over the whole sentence.
+#[test]
+fn a_fragment_of_a_held_erase_is_never_kept() {
+    let full = "Je vais utiliser Langfuse pour ça.";
+    let (mut w, t) = watch(full, "", "");
+    w.read(t(250), Some(full));
+    w.read(t(550), Some("Je vais utiliser Langfuse pour ç"));
+    w.read(t(850), Some("Je vais utiliser"));
+    assert_eq!(
+        w.kept(End::Window, Some("Je vais utiliser")).1,
+        Some(full.into())
+    );
+}
+
+/// Codex review of b84372a6: a cut-short fragment read once, then the field
+/// emptied without Enter: the fragment is not what was kept.
+#[test]
+fn a_fragment_read_once_then_emptied_is_not_kept() {
+    let (mut w, t) = watch("Merci Raycaster", "", "");
+    w.read(t(250), Some("Merci Raycaster"));
+    w.read(t(550), Some("Merci Raycaste"));
+    assert_eq!(w.read(t(850), Some("")), Some(End::Emptied));
+    assert_ne!(
+        w.kept(End::Emptied, Some("")).1,
+        Some("Merci Raycaste".into())
+    );
+}
+
+/// Codex review of b84372a6: a word shortened by a fix, then Enter for a
+/// new line in a draft before it was read again: still followed.
+#[test]
+fn a_shortened_fix_then_enter_in_a_draft_is_followed() {
+    let (mut w, t) = watch("Merci Raycaster", "", "");
+    w.read(t(250), Some("Merci Raycaster"));
+    w.enter(t(400));
+    assert_eq!(w.read(t(450), Some("Merci Raycast\n")), None);
+    assert_eq!(w.read(t(750), Some("Merci Raycast\n")), None);
+    assert_eq!(
+        w.kept(End::Window, Some("Merci Raycast\n")).1,
+        Some("Merci Raycast".into())
+    );
+}
+
+/// Codex review of b84372a6: a blank line already there at release stays
+/// an anchor even when the paste adds a new line to it.
+#[test]
+fn a_blank_line_there_at_release_stays_an_anchor() {
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    let mut w = Watch::new("Merci Jev.", false, "", "\n", t0);
+    w.read(at(250), Some("Merci Jev.\n\n"));
+    w.read(at(550), Some("Merci Jeff.\n\n"));
+    assert_eq!(
+        w.kept(End::Window, Some("Merci Jeff.\nJev.")).1,
+        Some("Merci Jeff.".into())
+    );
+}
