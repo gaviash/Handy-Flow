@@ -77,7 +77,10 @@ Branche `feat/retouche-vocale`, créée depuis `main` à jour (le plan précéde
 ### Tâche 2 : la cible
 **Files :** Create `src-tauri/src/retouch.rs` ; Modify `learning.rs` (dernière région plausible, derrière l'API de suivi), `actions.rs` (`follow_paste`).
 **Produit :** `struct LastPaste { session: u64, element: Vec<i32>, before: String, after: String, text: String, at: Instant, history_id: Option<i64> }` (bornes du suivi, plan 3) (en mémoire seulement, effacé à 5 min, à la mise en veille et pour un champ privé) ; `enum Target { Selection(String), Last(LastPaste), None }` ; `struct Now { element: Vec<i32>, terminal: bool, text: String, selection: Option<String>, at: Instant }` ; `fn target(last: Option<&LastPaste>, now: &Now) -> Target` (la région actuelle vient des bornes, et doit être plausible).
-- [ ] Tests : `a_selection_wins` ; `the_last_paste_needs_the_same_field_and_five_minutes` ; `an_edited_dictation_is_the_target_when_plausible` ; `a_terminal_has_no_target` ; `two_dictations_target_the_last` ; `over_8000_chars_is_none`.
+- **Depuis la 0.3.3 (correctif claude.ai n° 2, fusionné avec le plan 16)** :
+  - « Plausible » veut dire la région que le suivi a retenue (`Watch.plausible`, exposée par l'API de suivi), pas un appel direct à `plausible` (`learning/text.rs`). `plausible` seul accepte un dernier mot raccourci lu une seule fois, par exemple un fragment d'effacement ; `Watch` exige deux lectures identiques.
+  - Un repère fait seulement de blancs venus avec le collage est vidé (l'éditeur de claude.ai ajoute puis retire un retour à la ligne). `LastPaste.before` ou `after` peut donc être vide : la région n'est alors pas bornée, et `target` doit la retrouver comme le fait le suivi dans ce cas.
+- [ ] Tests : `a_selection_wins` ; `the_last_paste_needs_the_same_field_and_five_minutes` ; `an_edited_dictation_is_the_target_when_plausible` ; `a_terminal_has_no_target` ; `two_dictations_target_the_last` ; `over_8000_chars_is_none` ; `a_blank_anchor_from_the_paste_still_finds_the_target` (claude.ai).
 - [ ] Commit `feat(retouch): what a spoken instruction changes`.
 
 ### Tâche 3 : branchement
