@@ -776,6 +776,25 @@ pub fn read_watched(generation: u64, tail: bool) -> Option<String> {
     .flatten()
 }
 
+/// UI Automation's "element not available": the element left its page.
+const ELEMENT_NOT_AVAILABLE: u32 = 0x8004_0201;
+
+/// The watched field of `generation` no longer exists (claude.ai replaces
+/// its input when it sends), unlike a reading that timed out.
+pub fn watched_gone(generation: u64) -> bool {
+    run(DEADLINE, move |_| {
+        let el = {
+            let slot = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+            for_generation(&slot, generation)?.el.0.clone()
+        };
+        // SAFETY: a live COM interface on the worker thread.
+        let probe = unsafe { el.CurrentProcessId() };
+        Some(probe.is_err_and(|e| e.code().0 as u32 == ELEMENT_NOT_AVAILABLE))
+    })
+    .flatten()
+    .unwrap_or(false)
+}
+
 /// Enter is held down now: its high bit, the only reliable one (plan 3, J C6).
 pub fn enter_down() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_RETURN};
