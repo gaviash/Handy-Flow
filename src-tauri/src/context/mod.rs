@@ -252,6 +252,9 @@ pub struct Capture {
     pub terms: Vec<String>,
     /// Characters of page text read to find `names` (F114); never kept or sent.
     pub page_chars: u32,
+    /// The foreground window at release (plan 3: the observation checks it).
+    #[serde(skip)]
+    pub window: isize,
 }
 
 impl Capture {
@@ -1030,33 +1033,44 @@ pub fn capture_with(
     windows::capture_with(read_context, apps, domains, reuse)
 }
 
-/// Last `n` characters of `s`.
-pub fn tail_chars(s: &str, n: usize) -> String {
-    let count = s.chars().count();
-    s.chars().skip(count.saturating_sub(n)).collect()
+/// Longest field text read during an observation (plan 3: 50 000).
+pub const WATCH_CHARS: usize = 50_000;
+
+/// F80: keeps the focused field of observation `generation` to read it
+/// again; `Err` says why it can't be watched ("focus": another window than
+/// `window`, the one pasted into).
+#[cfg(windows)]
+pub fn watch_focused(generation: u64, window: isize) -> Result<(), &'static str> {
+    windows::watch_focused(generation, window)
 }
 
-/// F80: keeps the focused field to read it again during the observation.
+/// The watched field's text (its last part when `tail`), its placeholder
+/// read as empty; `None` once it can't be read, or when a newer
+/// observation watches another field.
 #[cfg(windows)]
-pub fn watch_focused() -> bool {
-    windows::watch_focused()
+pub fn read_watched(generation: u64, tail: bool) -> Option<String> {
+    windows::read_watched(generation, tail)
 }
 
-/// The watched field's text (its last part when `tail`), or `None` once it
-/// can't be read.
+/// Enter is held down now (plan 3: polled during an observation only).
 #[cfg(windows)]
-pub fn read_watched(tail: bool) -> Option<String> {
-    windows::read_watched(tail)
+pub fn enter_down() -> bool {
+    windows::enter_down()
 }
 
 #[cfg(not(windows))]
-pub fn watch_focused() -> bool {
-    false
+pub fn watch_focused(_generation: u64, _window: isize) -> Result<(), &'static str> {
+    Err("field")
 }
 
 #[cfg(not(windows))]
-pub fn read_watched(_tail: bool) -> Option<String> {
+pub fn read_watched(_generation: u64, _tail: bool) -> Option<String> {
     None
+}
+
+#[cfg(not(windows))]
+pub fn enter_down() -> bool {
+    false
 }
 
 #[cfg(not(windows))]
