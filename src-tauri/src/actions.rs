@@ -828,8 +828,9 @@ async fn post_process_transcription(
 /// rewrite came out, for a plain dictation, never in a private field.
 /// R1: a password, excluded or unchecked field is never watched, so none of
 /// its text reaches the learning validator or the judge.
-fn observable(sensitive: bool, excluded: bool, unchecked: bool) -> bool {
-    !sensitive && !excluded && !unchecked
+/// Plan 3: nothing pasted (paste method "none"), nothing to watch.
+fn observable(sensitive: bool, excluded: bool, unchecked: bool, pasted: bool) -> bool {
+    !sensitive && !excluded && !unchecked && pasted
 }
 
 /// Only a known password field or an excluded app/site stops the rewrite:
@@ -1478,6 +1479,7 @@ impl ShortcutAction for TranscribeAction {
                             // Windows: a password check that didn't happen counts as private.
                             let unchecked = capture.unchecked();
                             let (field, terminal) = (capture.field.clone(), capture.terminal);
+                            let window = capture.window;
                             let (screen_names, content) = (capture.names.clone(), capture.content);
                             let ctx_settings = get_settings(&ah);
                             // F120: a trigger said on its own inserts its snippet as is.
@@ -1796,7 +1798,15 @@ impl ShortcutAction for TranscribeAction {
                                 // F80: the pasted text is watched for the user's corrections.
                                 let observed = field
                                     .clone()
-                                    .filter(|_| observable(sensitive, excluded, unchecked))
+                                    .filter(|_| {
+                                        observable(
+                                            sensitive,
+                                            excluded,
+                                            unchecked,
+                                            get_settings(&ah).paste_method
+                                                != crate::settings::PasteMethod::None,
+                                        )
+                                    })
                                     .map(|f| (f, final_text.clone(), history_id, observed_app));
                                 // What was pasted counts the learned words it holds.
                                 let kept = final_text.clone();
@@ -1874,6 +1884,7 @@ impl ShortcutAction for TranscribeAction {
                                                         *id,
                                                         app.clone(),
                                                         terminal,
+                                                        window,
                                                     );
                                                 }
                                                 // Leave a newer session's notice alone.
@@ -2222,11 +2233,13 @@ mod tests {
 
     #[test]
     fn a_private_field_is_never_observed() {
-        assert!(observable(false, false, false));
-        assert!(!observable(true, false, false));
-        assert!(!observable(false, true, false));
+        assert!(observable(false, false, false, true));
+        assert!(!observable(true, false, false, true));
+        assert!(!observable(false, true, false, true));
         // The password check didn't answer: private too (spec R1).
-        assert!(!observable(false, false, true));
+        assert!(!observable(false, false, true, true));
+        // Paste method "none": nothing was pasted.
+        assert!(!observable(false, false, false, false));
     }
 
     #[test]
