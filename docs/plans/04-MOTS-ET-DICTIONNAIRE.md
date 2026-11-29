@@ -42,7 +42,7 @@ Un mot que tu corriges est appris une fois, gardé, et utilisé seulement quand 
 
 - `learning/words.rs` : `local_candidates` (réécriture), `record_word`, `contradicts(words, heard, term) -> bool` ; `learning/verdicts.rs` : `apply_revalidation` ; `learning/store.rs` : `Source::Manual`, migration.
 - `recall.rs` (`relevant_terms`), `replace_heard`, `validator.rs` (`fallback`).
-- Consommateurs de `custom_words` : `actions.rs` (`stop`, `known_names`), `context/mod.rs` (`enriched_context`), `asr_context.rs`, `managers/transcription.rs` (`asr_sources`, `post_process_transcription_text`), `managers/transcription/job.rs` (`custom_words_prompted`), `shortcut/mod.rs` (`update_custom_words`), `CustomWords.tsx`, `VocabularySettings.tsx`.
+- Consommateurs de `custom_words` : `actions.rs` (`stop`, `known_names`), `context/mod.rs` (`enriched_context`), `asr_context.rs`, `managers/transcription.rs` (`asr_sources`, `finish_cloud_text`, `post_process_transcription_text`, `RunSetup::custom_words_prompted`), `managers/transcription/job.rs` (`transcribe_in_chunks`), `shortcut/mod.rs` (`update_custom_words`), `CustomWords.tsx`, `VocabularySettings.tsx`.
 - `LearningSettings.tsx`, traductions, `bindings.ts`.
 
 ## E. Tes réponses (25/11)

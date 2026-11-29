@@ -96,6 +96,7 @@ pub fn kept_examples(&self, category: Category, since: i64, max: usize) -> Resul
 ```
 Colonne `category` ajoutée à l'historique (écrite à la dictée ; anciennes entrées : déduite de `app`).
 - [ ] Tests : `old_rules_are_dropped_once` ; `examples_are_kept_texts_of_the_category` (3 au plus, jamais `post_processed_text`, jamais plausible = faux) ; `category_from_an_old_app_label` (`chrome · mail.google.com` → Email, `code` → AiCode, `windowsterminal` → AiCode).
+- [ ] Plan 16 : migration des leçons du plan 3. Les leçons en attente (`Memory.lessons`, reprises par `resume_lessons` vers `judge::run`) entrent une fois dans `style_queue` par leur `history_id` ; une leçon sans `history_id` est abandonnée. Test `plan3_lessons_join_the_queue_once`.
 - [ ] Commit `feat(style): rules by category, with their evidence`.
 
 ### Tâche 2 : étude par lots
@@ -104,6 +105,7 @@ Colonne `category` ajoutée à l'historique (écrite à la dictée ; anciennes e
 - [ ] Tests : `three_distinct_texts_activate` ; `two_do_not` ; `near_identical_texts_count_once` ; `a_rule_deleted_during_the_call_stays_deleted` ; `a_text_deleted_during_the_call_gives_no_evidence` ; `a_reply_missing_a_list_is_asked_again` ; `a_contradicted_rule_is_retired` (3 textes contre, aucun pour dans le lot) ; `a_refused_rule_never_returns` (casse, accents, ponctuation ignorés) ; `a_rule_quoting_a_sentence_is_refused` (plus de 6 mots consécutifs d'un texte) ; `an_unknown_rule_or_text_voids_the_item` ; `by_user_rules_are_never_retired` ; `texts_are_framed_as_data`.
 - [ ] Lot lancé à 10 textes d'une catégorie, ou au bout de 7 jours s'il y en a 5 ; un seul lot en vol ; essais du plan 3. Ordre : texte gardé écrit, puis identifiant mis en file ; retiré de la file une fois étudié seulement. `ask` reçoit un contrôle de forme `fn(&str) -> bool` à la place de la première liste du schéma.
 - [ ] Laboratoire hors dépôt, avec ton accord le moment venu : 3 lots réels, pour régler le prompt (environ 3 appels).
+- [ ] Plan 16 et section J : test `a_rewrite_never_reinforces_its_own_rule`. Un texte gardé tel que la reformulation l'a produit avec une règle active ne compte pas comme soutien de cette règle.
 - [ ] Commit `feat(style): learned in batches from what is kept`.
 
 ### Tâche 3 : usage, effacement, annonce
