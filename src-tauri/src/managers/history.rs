@@ -655,6 +655,7 @@ impl HistoryManager {
                 "DELETE FROM transcription_history WHERE id = ?1",
                 params![id],
             )?;
+            crate::learning::forget_lessons_of(&self.app_handle, *id);
 
             // Delete WAV file
             let file_path = self.recordings_dir.join(file_name);
@@ -898,6 +899,8 @@ impl HistoryManager {
             "DELETE FROM transcription_history WHERE id = ?1",
             params![id],
         )?;
+        // Plan 3: its lesson waiting for the judge is never sent again.
+        crate::learning::forget_lessons_of(&self.app_handle, id);
 
         debug!("Deleted history entry with id: {}", id);
 
