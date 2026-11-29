@@ -2325,7 +2325,8 @@ impl Watch {
                     // a paragraph with a new line). Blanks already there at
                     // release stay anchors; a terminal keeps all (its R6 guard).
                     let came = |s: &str, at_release: &str| {
-                        !self.terminal && s.trim().is_empty() && s != at_release
+                        let blank_side = !at_release.is_empty() && at_release.trim().is_empty();
+                        !self.terminal && s.trim().is_empty() && s != at_release && !blank_side
                     };
                     let b = if came(&b, &self.before) {
                         String::new()
@@ -2353,8 +2354,9 @@ impl Watch {
         };
         let ok = self.fits(&r);
         // Enter, then another text in its place: the next message. A fix
-        // then Enter for a new line (a mail) is still followed.
-        if sent && !ok {
+        // then Enter for a new line (a mail) is still followed, even one not
+        // read twice yet.
+        if sent && !plausible(&self.inserted, &r, self.bounded()) {
             return Some(End::Sent);
         }
         self.stable = self.prev.as_ref() == Some(&r);
@@ -2398,7 +2400,12 @@ impl Watch {
                 else {
                     return (end, None);
                 };
-                let last = self.prev.clone().filter(|p| self.fits(p));
+                // The last reading counts only if the watch took it (a cut
+                // word read once is not).
+                let last = self
+                    .prev
+                    .clone()
+                    .filter(|p| self.plausible.as_deref() == Some(p.as_str()));
                 let last = if end == End::Emptied {
                     last
                 } else {
@@ -4089,6 +4096,50 @@ footer",
         assert_eq!(
             w.kept(End::Window, Some("Je vais utiliser")).1,
             Some(full.into())
+        );
+    }
+
+    /// Codex review of b84372a6: a cut-short fragment read once, then the field
+    /// emptied without Enter: the fragment is not what was kept.
+    #[test]
+    fn a_fragment_read_once_then_emptied_is_not_kept() {
+        let (mut w, t) = watch("Merci Raycaster", "", "");
+        w.read(t(250), Some("Merci Raycaster"));
+        w.read(t(550), Some("Merci Raycaste"));
+        assert_eq!(w.read(t(850), Some("")), Some(End::Emptied));
+        assert_ne!(
+            w.kept(End::Emptied, Some("")).1,
+            Some("Merci Raycaste".into())
+        );
+    }
+
+    /// Codex review of b84372a6: a word shortened by a fix, then Enter for a
+    /// new line in a draft before it was read again: still followed.
+    #[test]
+    fn a_shortened_fix_then_enter_in_a_draft_is_followed() {
+        let (mut w, t) = watch("Merci Raycaster", "", "");
+        w.read(t(250), Some("Merci Raycaster"));
+        w.enter(t(400));
+        assert_eq!(w.read(t(450), Some("Merci Raycast\n")), None);
+        assert_eq!(w.read(t(750), Some("Merci Raycast\n")), None);
+        assert_eq!(
+            w.kept(End::Window, Some("Merci Raycast\n")).1,
+            Some("Merci Raycast".into())
+        );
+    }
+
+    /// Codex review of b84372a6: a blank line already there at release stays
+    /// an anchor even when the paste adds a new line to it.
+    #[test]
+    fn a_blank_line_there_at_release_stays_an_anchor() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = Watch::new("Merci Jev.", false, "", "\n", t0);
+        w.read(at(250), Some("Merci Jev.\n\n"));
+        w.read(at(550), Some("Merci Jeff.\n\n"));
+        assert_eq!(
+            w.kept(End::Window, Some("Merci Jeff.\nJev.")).1,
+            Some("Merci Jeff.".into())
         );
     }
 
