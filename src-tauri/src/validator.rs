@@ -130,25 +130,35 @@ pub fn decide(sent: Vec<Candidate>, reply: Option<&str>) -> Vec<(Candidate, Deci
         };
         return sent
             .into_iter()
-            .map(|c| {
+            .enumerate()
+            .map(|(n, c)| {
                 let d = fallback(&c);
                 log::debug!(
-                    "Learning: candidate {} chars → fallback ({why}): {d:?}",
+                    "Learning: candidate {n}, {} chars → fallback ({why}): {d:?}",
                     len(&c)
                 );
                 (c, d)
             })
             .collect();
     };
+    // A number per candidate, never the word (plan 3, K): a verdict line is
+    // linked to the candidate's other lines.
     sent.into_iter()
-        .map(|c| {
+        .enumerate()
+        .map(|(n, c)| {
             let d = match accepted.iter().find(|(a, _)| a == &c) {
                 Some((_, kind)) => {
-                    log::debug!("Learning: candidate {} chars → validator {kind:?}", len(&c));
+                    log::debug!(
+                        "Learning: candidate {n}, {} chars → validator {kind:?}",
+                        len(&c)
+                    );
                     Decision::Active
                 }
                 None => {
-                    log::debug!("Learning: candidate {} chars → validator refused", len(&c));
+                    log::debug!(
+                        "Learning: candidate {n}, {} chars → validator refused",
+                        len(&c)
+                    );
                     Decision::Rejected("refused")
                 }
             };
@@ -184,6 +194,7 @@ pub(crate) async fn ask(app: &AppHandle, message: String) -> Option<String> {
         &message,
         schema(),
         crate::judge::WORD_RETRIES,
+        &|| true,
     )
     .await
 }
