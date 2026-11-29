@@ -43,7 +43,7 @@ Le plan 4 passe à 3–3,5 j. Banc d'essai : 40 corrections, script hors dépôt
 Les tâches 5 bis et 8 du plan 16 sont faites : chaque plan de 4 à 15 a sa ligne « Branchement (plan 16) », plus aucun ancien chemin ni numéro de ligne, et les fonctions citées existent (les autres sont à créer par le plan). Restent trois points apparus à l'exécution et à la fusion :
 
 1. **Plan 4, au démarrage** : régénérer `src/bindings.ts` (lancer l'app en debug) et vérifier qu'il ne change pas. Le lot 1 ne l'a pas fait, et le plan 4 modifie `get_learned_words`.
-2. **Plan 5, étude initiale** : `plausible` seul accepte un fragment d'effacement (« … pour ç »). Dans le suivi, c'est la double lecture de `Watch::fits` qui l'écarte. Pour trier l'ancien historique, refuser aussi `cut_short(inserted, kept)` (`learning/text.rs`). Ni `plausible` ni `cut_short` ne sont exposés par la façade `learning.rs` : le plan 5 doit les y ajouter.
+2. **Plan 5, étude initiale (facultatif)** : `plausible` seul accepte un fragment d'effacement (« … pour ç »), que le suivi écarte par sa double lecture. Pour trier l'ancien historique, on peut aussi refuser `cut_short(inserted, kept)` (`learning/text.rs`, à exposer par la façade `learning.rs`, comme `plausible`). Simple garde-fou : 0 cas sur les 190 anciennes dictées et les 29 récentes au 29/11, car l'ancien `plausible` refusait tout mot raccourci.
 3. **Plan 7, cible de la retouche** : la « dernière région plausible » doit être celle que le suivi a retenue (`Watch.plausible`), pas un appel direct à `plausible`. Les repères faits seulement de blancs venus avec le collage sont maintenant vides (claude.ai) : `LastPaste.before` ou `after` peut être vide, et la région n'est alors pas bornée.
 
 ## Plan 3 : ce qui a été fait (29/11)
