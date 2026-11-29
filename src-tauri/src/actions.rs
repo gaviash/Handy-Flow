@@ -145,6 +145,161 @@ fn rewrite_timeout(setting_secs: u64, transcription: &str) -> Duration {
 
 /// Bumped per recording session, so a late paste from an earlier session
 /// doesn't reset the tray or hide the overlay of a newer one.
+/// F114: the report of what the speech model was given, for Settings →
+/// Context. `local` takes the local model's report; it is read only when the
+/// speech API wasn't used or failed.
+fn merge_asr_report(
+    cloud_report: Option<crate::context::AsrReport>,
+    local: impl FnOnce() -> Option<crate::context::AsrReport>,
+    screen_waited: Option<bool>,
+) -> Option<crate::context::AsrReport> {
+    match cloud_report {
+        // A failed API call keeps its error; the local run's
+        // report says what the local model got.
+        Some(r) if r.cloud_error.is_some() => local()
+            .map(|mut l| {
+                l.cloud_error = r.cloud_error.clone();
+                l.echo_dropped |= r.echo_dropped;
+                l
+            })
+            .or(Some(r)),
+        Some(r) => Some(r),
+        None => local(),
+    }
+    .map(|mut r| {
+        r.screen_waited = screen_waited;
+        r
+    })
+}
+
+/// What [`transcribe_take`] hands back to `stop`.
+struct Take {
+    result: anyhow::Result<Transcription>,
+    report: Option<crate::context::AsrReport>,
+    /// Taken after the wait for the screen: the transcription's own time.
+    started: Instant,
+}
+
+/// Transcribes one take: by the speech API when one is set up and the field
+/// allows it, by the local model otherwise or when the API fails. Escape
+/// stops it without a local run. Runs while the WAV is being saved.
+async fn transcribe_take(
+    ah: &AppHandle,
+    tm: &TranscriptionManager,
+    rm: &AudioRecordingManager,
+    cancel_generation: u64,
+    samples: Vec<f32>,
+    private_rx: std::sync::mpsc::Receiver<bool>,
+    screen_rx: std::sync::mpsc::Receiver<Option<crate::asr_context::AsrScreen>>,
+) -> Take {
+    // Transcribe concurrently with WAV save: the live decode's
+    // result when it has one (all audio was already fed to it),
+    // otherwise a batch run of the samples. A cancel is surfaced
+    // as an error, so it never starts a batch run.
+    // Spec §7: only a model that takes context, with the screen
+    // option on, waits for the capture, and at most capture_wait_ms.
+    let asr = get_settings(ah).asr_context;
+    // Handy Adaptive: speech by API (Groq Whisper…), local as fallback.
+    let mut cloud = crate::cloud_asr::configured(&get_settings(ah));
+    // Unknown in time counts as private: the local model transcribes.
+    if cloud.is_some()
+        && private_rx
+            .recv_timeout(Duration::from_millis(1500))
+            .unwrap_or(true)
+    {
+        log::info!("Speech API skipped: password, excluded or unread field");
+        cloud = None;
+    }
+    let mut screen_waited = None;
+    // Kept for the local model when the speech API fails.
+    let mut screen_kept = None;
+    let wants_context = match &cloud {
+        Some(_) => asr.enabled,
+        None => tm.asr_context_wanted(),
+    };
+    if asr.screen && get_settings(ah).learning_enabled && wants_context {
+        let wait = Duration::from_millis(asr.capture_wait_ms);
+        let screen = screen_rx.recv_timeout(wait).ok();
+        screen_waited = Some(screen.is_some());
+        screen_kept = screen.flatten();
+        tm.set_asr_screen(screen_kept.clone());
+    }
+    let transcription_time = Instant::now();
+    let mut cloud_report = None;
+    let mut cloud_text = None;
+    let mut cloud_cancelled = false;
+    if let Some(c) = cloud.as_ref().filter(|_| !samples.is_empty()) {
+        let language = crate::cloud_asr::language(&get_settings(ah));
+        let label = format!("{} {}", c.provider.id, c.model);
+        let (prompt, mut report) = tm.cloud_context(&label, language.clone());
+        let translate = get_settings(ah).translate_to_english;
+        let lang = language.as_deref();
+        let samples = &samples;
+        let call = |p: Option<String>| async move {
+            crate::cloud_asr::transcribe(c, samples, lang, p.as_deref(), translate).await
+        };
+        // Escape stops both calls at once, without a local run;
+        // they share one time budget.
+        match complete_unless_cancelled(
+            crate::cloud_asr::without_echo(prompt.as_deref(), c.timeout, call),
+            || rm.was_cancelled_since(cancel_generation),
+        )
+        .await
+        {
+            None => cloud_cancelled = true,
+            Some(Ok((raw, echo))) => {
+                log::info!(
+                    "Speech API '{label}' transcribed {:.1}s of audio in {:?}",
+                    samples.len() as f64 / 16_000.0,
+                    transcription_time.elapsed()
+                );
+                if echo != crate::asr_context::Echo::None {
+                    log::info!("Speech API '{label}' read its prompt back ({echo:?})");
+                }
+                // A second call ran without the prompt.
+                let given = prompt
+                    .as_deref()
+                    .filter(|_| echo != crate::asr_context::Echo::All);
+                let t = tm.finish_cloud_text(raw, language, given);
+                report.echo_dropped = echo != crate::asr_context::Echo::None;
+                if t.text.trim().is_empty() {
+                    // Speech may still be there: the local model decides.
+                    warn!("Speech API '{label}' returned no text; using the local model");
+                    report.cloud_error = Some("empty result".into());
+                    tm.set_asr_screen(screen_kept.clone());
+                } else {
+                    // The live decode, if any, is no longer needed.
+                    tm.cancel_stream();
+                    cloud_text = Some(t);
+                }
+            }
+            Some(Err(e)) => {
+                warn!("Speech API '{label}' failed ({e}); using the local model");
+                tm.set_asr_screen(screen_kept.clone());
+                report.cloud_error = Some(e);
+            }
+        }
+        cloud_report = Some(report);
+    }
+    let transcription_result = match cloud_text {
+        Some(t) => Ok(t),
+        None if cloud_cancelled => {
+            tm.cancel_stream();
+            Err(anyhow::anyhow!("cancelled during the speech API call"))
+        }
+        None => tm.transcribe_recording(samples),
+    };
+    // This dictation's screen never reaches the next one.
+    tm.set_asr_screen(None);
+    // F114: what the speech model was given, for Settings → Context.
+    let asr_report = merge_asr_report(cloud_report, || tm.take_asr_report(), screen_waited);
+    Take {
+        result: transcription_result,
+        report: asr_report,
+        started: transcription_time,
+    }
+}
+
 static RECORDING_SESSION: AtomicU64 = AtomicU64::new(0);
 
 /// Drop guard that finishes the transcription pipeline, including immediate
@@ -1325,127 +1480,20 @@ impl ShortcutAction for TranscribeAction {
                             .map(|()| true)
                     });
 
-                    // Transcribe concurrently with WAV save: the live decode's
-                    // result when it has one (all audio was already fed to it),
-                    // otherwise a batch run of the samples. A cancel is surfaced
-                    // as an error, so it never starts a batch run.
-                    // Spec §7: only a model that takes context, with the screen
-                    // option on, waits for the capture, and at most capture_wait_ms.
-                    let asr = get_settings(&ah).asr_context;
-                    // Handy Adaptive: speech by API (Groq Whisper…), local as fallback.
-                    let mut cloud = crate::cloud_asr::configured(&get_settings(&ah));
-                    // Unknown in time counts as private: the local model transcribes.
-                    if cloud.is_some()
-                        && private_rx
-                            .recv_timeout(Duration::from_millis(1500))
-                            .unwrap_or(true)
-                    {
-                        log::info!("Speech API skipped: password, excluded or unread field");
-                        cloud = None;
-                    }
-                    let mut screen_waited = None;
-                    // Kept for the local model when the speech API fails.
-                    let mut screen_kept = None;
-                    let wants_context = match &cloud {
-                        Some(_) => asr.enabled,
-                        None => tm.asr_context_wanted(),
-                    };
-                    if asr.screen && get_settings(&ah).learning_enabled && wants_context {
-                        let wait = Duration::from_millis(asr.capture_wait_ms);
-                        let screen = screen_rx.recv_timeout(wait).ok();
-                        screen_waited = Some(screen.is_some());
-                        screen_kept = screen.flatten();
-                        tm.set_asr_screen(screen_kept.clone());
-                    }
-                    let transcription_time = Instant::now();
-                    let mut cloud_report = None;
-                    let mut cloud_text = None;
-                    let mut cloud_cancelled = false;
-                    if let Some(c) = cloud.as_ref().filter(|_| !samples.is_empty()) {
-                        let language = crate::cloud_asr::language(&get_settings(&ah));
-                        let label = format!("{} {}", c.provider.id, c.model);
-                        let (prompt, mut report) = tm.cloud_context(&label, language.clone());
-                        let translate = get_settings(&ah).translate_to_english;
-                        let lang = language.as_deref();
-                        let samples = &samples;
-                        let call = |p: Option<String>| async move {
-                            crate::cloud_asr::transcribe(c, samples, lang, p.as_deref(), translate)
-                                .await
-                        };
-                        // Escape stops both calls at once, without a local run;
-                        // they share one time budget.
-                        match complete_unless_cancelled(
-                            crate::cloud_asr::without_echo(prompt.as_deref(), c.timeout, call),
-                            || rm.was_cancelled_since(cancel_generation),
-                        )
-                        .await
-                        {
-                            None => cloud_cancelled = true,
-                            Some(Ok((raw, echo))) => {
-                                log::info!(
-                                    "Speech API '{label}' transcribed {:.1}s of audio in {:?}",
-                                    samples.len() as f64 / 16_000.0,
-                                    transcription_time.elapsed()
-                                );
-                                if echo != crate::asr_context::Echo::None {
-                                    log::info!(
-                                        "Speech API '{label}' read its prompt back ({echo:?})"
-                                    );
-                                }
-                                // A second call ran without the prompt.
-                                let given = prompt
-                                    .as_deref()
-                                    .filter(|_| echo != crate::asr_context::Echo::All);
-                                let t = tm.finish_cloud_text(raw, language, given);
-                                report.echo_dropped = echo != crate::asr_context::Echo::None;
-                                if t.text.trim().is_empty() {
-                                    // Speech may still be there: the local model decides.
-                                    warn!("Speech API '{label}' returned no text; using the local model");
-                                    report.cloud_error = Some("empty result".into());
-                                    tm.set_asr_screen(screen_kept.clone());
-                                } else {
-                                    // The live decode, if any, is no longer needed.
-                                    tm.cancel_stream();
-                                    cloud_text = Some(t);
-                                }
-                            }
-                            Some(Err(e)) => {
-                                warn!("Speech API '{label}' failed ({e}); using the local model");
-                                tm.set_asr_screen(screen_kept.clone());
-                                report.cloud_error = Some(e);
-                            }
-                        }
-                        cloud_report = Some(report);
-                    }
-                    let transcription_result = match cloud_text {
-                        Some(t) => Ok(t),
-                        None if cloud_cancelled => {
-                            tm.cancel_stream();
-                            Err(anyhow::anyhow!("cancelled during the speech API call"))
-                        }
-                        None => tm.transcribe_recording(samples),
-                    };
-                    // This dictation's screen never reaches the next one.
-                    tm.set_asr_screen(None);
-                    // F114: what the speech model was given, for Settings → Context.
-                    let asr_report = match cloud_report {
-                        // A failed API call keeps its error; the local run's
-                        // report says what the local model got.
-                        Some(r) if r.cloud_error.is_some() => tm
-                            .take_asr_report()
-                            .map(|mut l| {
-                                l.cloud_error = r.cloud_error.clone();
-                                l.echo_dropped |= r.echo_dropped;
-                                l
-                            })
-                            .or(Some(r)),
-                        Some(r) => Some(r),
-                        None => tm.take_asr_report(),
-                    }
-                    .map(|mut r| {
-                        r.screen_waited = screen_waited;
-                        r
-                    });
+                    let Take {
+                        result: transcription_result,
+                        report: asr_report,
+                        started: transcription_time,
+                    } = transcribe_take(
+                        &ah,
+                        &tm,
+                        &rm,
+                        cancel_generation,
+                        samples,
+                        private_rx,
+                        screen_rx,
+                    )
+                    .await;
 
                     // Await WAV save and verify
                     let wav_saved = match wav_handle.await {
@@ -2646,5 +2694,57 @@ mod tests {
         assert!(!should_use_streaming_overlay(OverlayStyle::Live, false));
         assert!(!should_use_streaming_overlay(OverlayStyle::Minimal, true));
         assert!(!should_use_streaming_overlay(OverlayStyle::None, true));
+    }
+
+    /// F114: the speech API failed, so the local model's report is shown,
+    /// with the API's error and its dropped echo.
+    #[test]
+    fn a_failed_speech_api_keeps_its_error_on_the_local_report() {
+        use crate::context::AsrReport;
+        let api = AsrReport {
+            model: "groq whisper".into(),
+            echo_dropped: true,
+            cloud_error: Some("timeout".into()),
+            ..Default::default()
+        };
+        let local = AsrReport {
+            model: "whisper small".into(),
+            ..Default::default()
+        };
+        let r = super::merge_asr_report(Some(api.clone()), || Some(local), Some(true)).unwrap();
+        assert_eq!(r.model, "whisper small");
+        assert_eq!(r.cloud_error.as_deref(), Some("timeout"));
+        assert!(r.echo_dropped);
+        assert_eq!(r.screen_waited, Some(true));
+        // No local report: the API's own one stays.
+        let r = super::merge_asr_report(Some(api), || None, None).unwrap();
+        assert_eq!(r.model, "groq whisper");
+        assert_eq!(r.screen_waited, None);
+    }
+
+    /// A successful API call keeps its report and leaves the local one unread;
+    /// without the API, the local report is the one.
+    #[test]
+    fn the_speech_api_report_is_kept_when_it_worked() {
+        use crate::context::AsrReport;
+        let api = AsrReport {
+            model: "groq whisper".into(),
+            ..Default::default()
+        };
+        let r = super::merge_asr_report(Some(api), || panic!("local report read"), Some(false));
+        assert_eq!(
+            r.map(|r| (r.model, r.screen_waited)),
+            Some(("groq whisper".into(), Some(false)))
+        );
+        let local = AsrReport {
+            model: "parakeet".into(),
+            ..Default::default()
+        };
+        let r = super::merge_asr_report(None, || Some(local), None).unwrap();
+        assert_eq!(r.model, "parakeet");
+        assert_eq!(
+            super::merge_asr_report(None, || None, Some(true)).map(|r| r.model),
+            None
+        );
     }
 }
