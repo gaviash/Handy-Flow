@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Branchement (plan 16).** Détection des candidats, dictionnaire et listes de mots dans `learning/words.rs` ; validation et annonce dans `learning/verdicts.rs` ; données (`Memory`, `Learned`, `Source`, `WordKind`) et migration dans `learning/store.rs` ; commandes dans `learning/commands.rs`. Le vocabulaire envoyé à l'ASR reste lu par `TranscriptionManager` via `learning::plain_terms`. Toute logique nouvelle est une fonction sur `&mut Memory` et `now` (voir `AGENTS.md`).
+
 Idées : K3, M1 à M5, W7, W8, W33, H8, V8. Dépend du plan 3. Durée : 3 à 3,5 j (« dit → écrit » ajouté ; section K du 27/11). Rien n'est codé.
 **Goal :** des mots appris une fois, gardés, utilisés à bon escient. **Architecture :** une seule liste `Learned` avec trois sortes (mot, mal entendu, dit → écrit). **Tech Stack :** Rust, DPAPI, React.
 
@@ -38,9 +40,9 @@ Un mot que tu corriges est appris une fois, gardé, et utilisé seulement quand 
 
 ## D. Découpage du code
 
-- `learning.rs` : `local_candidates` (réécriture), `apply_revalidation`, `record_word`, `Source::Manual`, `contradicts(words, heard, term) -> bool`, migration.
+- `learning/words.rs` : `local_candidates` (réécriture), `record_word`, `contradicts(words, heard, term) -> bool` ; `learning/verdicts.rs` : `apply_revalidation` ; `learning/store.rs` : `Source::Manual`, migration.
 - `recall.rs` (`relevant_terms`), `replace_heard`, `validator.rs` (`fallback`).
-- Consommateurs de `custom_words` : `actions.rs:1529`, `context/mod.rs:882`, `asr_context.rs`, `managers/transcription.rs:1302` et `:1984`, `transcription/job.rs:116`, `shortcut/mod.rs:995`, `CustomWords.tsx`, `VocabularySettings.tsx`.
+- Consommateurs de `custom_words` : `actions.rs` (`stop`, `known_names`), `context/mod.rs` (`enriched_context`), `asr_context.rs`, `managers/transcription.rs` (`asr_sources`, `post_process_transcription_text`), `managers/transcription/job.rs` (`custom_words_prompted`), `shortcut/mod.rs` (`update_custom_words`), `CustomWords.tsx`, `VocabularySettings.tsx`.
 - `LearningSettings.tsx`, traductions, `bindings.ts`.
 
 ## E. Tes réponses (25/11)
@@ -80,13 +82,13 @@ Branche `feat/mots`, créée depuis `main` à jour (le plan précédent y est fu
 ## I. Tâches
 
 ### Tâche 1 : candidats dans une réécriture, refus qui ne supprime plus
-**Files :** Modify `learning.rs` (`local_candidates`, `apply_revalidation`, `record_decision`), `validator.rs`.
+**Files :** Modify `learning/words.rs` (`local_candidates`), `learning/verdicts.rs` (`apply_revalidation`, `record_decision`), `validator.rs`.
 **Règle exacte :** réécriture = plus de 30 mots changés, ou plus de la moitié d'une dictée de 4 mots ou plus (seuils actuels). Alors seuls passent les runs d'**une** substitution, entourés de mots inchangés ou de bornes de ponctuation, `looks_like_term` vrai, `distance ≤ 0,6`. Refus du validateur : `Decision::Pending` si le mot est absent de la mémoire ou en attente, jamais `Rejected("refused")` avec effacement ; activation à `count ≥ 2`.
 - [ ] Tests : `a_name_is_kept_from_a_rewritten_mail` (mail fictif, « Bérénisse → Bérénice » seul candidat) ; `a_full_rewrite_without_name_teaches_nothing` ; `a_refused_word_waits_and_a_second_fix_activates_it` ; `revalidation_never_deletes` ; `a_grammar_pair_never_activates`.
 - [ ] Commit `fix(learning): a name survives a rewrite, a refused word waits`.
 
 ### Tâche 2 : une seule liste
-**Files :** Modify `learning.rs`, `settings.rs`, les 9 consommateurs de la partie D.
+**Files :** Modify `learning/store.rs` (`Source`, `WordKind`, `Learned`), `learning/words.rs` (`add_manual`, `migrate_custom_words`), `learning.rs` (`manual_terms`), `settings.rs`, les 9 consommateurs de la partie D.
 **Produit :** `Source::{UserEdits, AppContext, Manual}` ; `WordKind::{Term, Misheard, Spoken}` ; `pub fn add_manual(m: &mut Memory, term: &str, heard: &[String], kind: WordKind, now: i64) -> Result<(), AddError>` (`Empty`, `TooLong`, `Contradicts(String)`) ; `pub fn manual_terms(app) -> Vec<String>` ; `fn migrate_custom_words(m: &mut Memory, words: &[String], now: i64) -> usize`.
 `Learned.apps: Vec<String>` (`#[serde(default)]`) ; `relevant_terms(words, transcription, app, now, max)`.
 - [ ] Tests : `custom_words_migrate_once` (deux passages, aucun doublon) ; `a_deleted_migrated_word_stays_deleted_after_restart` ; `a_common_pair_holds_in_its_app_only` ; `a_manual_word_is_never_pruned_or_renamed` ; `manual_terms_come_first` ; `adding_a_learned_word_merges_forms` ; `a_chain_back_is_refused` ; `an_older_memory_still_loads`.
@@ -94,22 +96,23 @@ Branche `feat/mots`, créée depuis `main` à jour (le plan précédent y est fu
 - [ ] Commit `feat(words): one list for added and learned words`.
 
 ### Tâche 3 : annonce puis écriture
-**Files :** Modify `learning.rs` (`record_decisions`, `announce`), `notices.rs`, `overlay.rs`, `RecordingOverlay.tsx`, `lib.rs`, `bindings.ts`.
+**Files :** Modify `learning/verdicts.rs` (`record_decisions`, `announce`), `learning/store.rs` (`Memory.announced`), `learning/commands.rs` (`undo_announced`), `notices.rs`, `overlay.rs`, `RecordingOverlay.tsx`, `lib.rs`, `bindings.ts`.
 **Produit :** `Memory.announced: Vec<(Candidate, i64)>` ; `commit_announced(app)` (annonce disparue, remplacée, ou démarrage suivant) ; commande `undo_announced(term: String, heard: String)`.
 - [ ] Tests : `undo_before_commit_leaves_no_word_and_refuses_the_pair` ; `an_announced_word_is_not_used_yet` ; `announced_words_commit_at_next_start`.
 - [ ] La pastille d'annonce porte un bouton « Annuler » accessible à la souris ; durée 6 s.
 - [ ] Commit `feat(learning): a word is written once its notice is gone`.
 
 ### Tâche 4 : dit → écrit et mots courants
-**Files :** Modify `learning.rs`, `recall.rs`, `adaptive.rs` (prompt et bloc `spoken forms`), `actions.rs`.
+**Files :** Modify `learning/words.rs` (`spoken_forms`, `apply_spoken`, `both_common`), `recall.rs`, `adaptive.rs` (prompt et bloc `spoken forms`), `actions.rs`.
 **Produit :** `pub fn spoken_forms(words: &[Learned], transcription: &str) -> Vec<(String, String)>` ; `pub fn apply_spoken(text: &str, forms: &[(String, String)]) -> String` (mots entiers, insensible à la casse, plus longue d'abord, Unicode) ; `fn both_common(heard, term) -> bool`.
 - [ ] Tests : « crée un point MD » → « crée un .md » ; « point MDR » et « un point important » inchangés ; « Élo » remplacé ; « modes » d'une autre application sans mention ; une formule à un mot courant refusée à l'apprentissage, acceptée à la main.
 - [ ] Commit `feat(words): what is said one way and written another`.
 
 ### Tâche 5 : écran, import, export
-**Files :** Modify `CustomWords.tsx` (devient la fenêtre d'ajout), `LearningSettings.tsx`, `VocabularySettings.tsx`, `learning.rs` (`parse_word_list`, `format_word_list`), traductions, `bindings.ts`.
+**Files :** Modify `CustomWords.tsx` (devient la fenêtre d'ajout), `LearningSettings.tsx`, `VocabularySettings.tsx`, `learning/words.rs` (`parse_word_list`, `format_word_list`), `learning/commands.rs` (`get_learned_words`, import, export), traductions, `bindings.ts`.
 - [ ] Champs : sorte (mot, dit → écrit), mot juste, formes entendues (+). 50 caractères par champ, 10 formes. Avertissement si une forme est un mot courant.
 - [ ] Format : `juste ; forme1 | forme2`, `dit => écrit` pour les formules. Test `word_lists_round_trip`, `bad_lines_are_counted_not_fatal`.
+- [ ] Plan 16 : l'écran ne recopie plus la règle des 30 jours (`FORGET_AFTER_S` dans `LearningSettings.tsx`). `get_learned_words` (`learning/commands.rs`) renvoie `expires_at: Option<i64>` (secondes Unix, `None` pour un mot actif), calculé depuis `PENDING_DAYS` en Rust ; le format de stockage et d'export ne change pas. Tests Rust et UI : un mot actif, un mot en attente.
 - [ ] Commit `feat(words): add, edit, import and export in one page`.
 
 ### Tâche 6 : revue, build, installation
@@ -140,9 +143,9 @@ Source : journal de Handy Flow (26/11 21 h 23 → 27/11 14 h 07), historique (35
 
 **Constats**
 - 32 suivis, 1 candidat envoyé au validateur, **0 mot appris**. Tu corriges rarement dans le champ (tu dictes à une IA puis tu envoies) : l'apprentissage par correction seul plafonne.
-- « de me → dummy » (n° 393), vraie correction, rejetée par la garde `meaning_word` (`learning.rs:468`).
+- « de me → dummy » (n° 393), vraie correction, rejetée par la garde `meaning_word` (`learning/words.rs`, `has_meaning_word`).
 - Toute validation devient `Term` (`record_decision`), d'où « mods » mal classé.
-- Le LLM reçoit aujourd'hui les mots dont une forme entendue ressemble à la dictée, **puis tous les autres noms sans indice** (`recall.rs:31`).
+- Le LLM reçoit aujourd'hui les mots dont une forme entendue ressemble à la dictée, **puis tous les autres noms sans indice** (`recall.rs`, `relevant_terms`).
 
 **Décisions validées (27/11)**
 
@@ -170,7 +173,7 @@ Source : journal de Handy Flow (26/11 21 h 23 → 27/11 14 h 07), historique (35
 
 ### Support des modèles de décision (« SOM », System One)
 
-- **Ajout d'un modèle** (`ProvidersCard.tsx`) : nouvelle case **« Modèle de décision »** à côté de « Parole » et « Réflexion ». Détectée automatiquement pour `@cf/cloudflare/clef*`, `@cf/cloudflare/clairic*` et `amos-*` (même mécanisme que `guessed_model`, `features.rs:102`) ; à cocher à la main sinon. Exclusive avec « Parole » ; « Réflexion » désactivée.
+- **Ajout d'un modèle** (`ProvidersCard.tsx`) : nouvelle case **« Modèle de décision »** à côté de « Parole » et « Réflexion ». Détectée automatiquement pour `@cf/cloudflare/clef*`, `@cf/cloudflare/clairic*` et `amos-*` (même mécanisme que `guessed_model` dans `features.rs`) ; à cocher à la main sinon. Exclusive avec « Parole » ; « Réflexion » désactivée.
 - **Code** : champ `decision: bool` dans `ModelEntry` (`#[serde(default)]`). Appel propre : `POST {compte}/ai/run/@cf/cloudflare/<modèle>` avec `{model, state, questions}` ; réponse `result.answers.<id>.probabilities`. Pas de chat, pas de JSON à parser.
 - **Où** : sélectionnable **dans le validateur d'apprentissage** (`FeatureModelsCard`) ; masqué pour la reformulation, le secours et la transcription, qui doivent écrire du texte. Le juge de style reste un modèle de chat (il rédige des leçons).
 - **Amos (Scira)** : API hébergée fermée ; auto-hébergement seulement (pas de carte graphique dédiée sur ta machine). Support par la même case si un serveur compatible est ajouté (URL personnalisée) ; non testé.
