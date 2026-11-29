@@ -850,8 +850,12 @@ fn why_unwatched(
 
 /// What the history says of a dictation that wasn't pasted (plan 3): an
 /// excluded app, or nothing pasted; a password field gets no reason.
-fn not_pasted(sensitive: bool, excluded: bool) -> Option<&'static str> {
-    (!sensitive).then_some(if excluded { "excluded" } else { "no_paste" })
+fn not_pasted(sensitive: bool, excluded: bool, learning: bool) -> Option<&'static str> {
+    (!sensitive).then_some(match () {
+        _ if !learning => "learning_off",
+        _ if excluded => "excluded",
+        _ => "no_paste",
+    })
 }
 
 /// Only a known password field or an excluded app/site stops the rewrite:
@@ -1825,8 +1829,11 @@ impl ShortcutAction for TranscribeAction {
                                         != crate::settings::PasteMethod::None,
                                     get_settings(&ah).learning_enabled,
                                 );
-                                let (skipped_why, failed_why) =
-                                    (not_pasted(sensitive, true), not_pasted(sensitive, false));
+                                let learning = get_settings(&ah).learning_enabled;
+                                let (skipped_why, failed_why) = (
+                                    not_pasted(sensitive, true, learning),
+                                    not_pasted(sensitive, false, learning),
+                                );
                                 // Plan 3: what the history says when it isn't
                                 // watched; no field read (context off): unreadable.
                                 let unwatched = match (&watch, &field) {
@@ -2285,9 +2292,11 @@ mod tests {
             Err(Some("learning_off"))
         );
         // Not pasted: an excluded app says so; a password field says nothing.
-        assert_eq!(not_pasted(false, true), Some("excluded"));
-        assert_eq!(not_pasted(false, false), Some("no_paste"));
-        assert_eq!(not_pasted(true, false), None);
+        assert_eq!(not_pasted(false, true, true), Some("excluded"));
+        assert_eq!(not_pasted(false, false, true), Some("no_paste"));
+        assert_eq!(not_pasted(true, false, true), None);
+        // Codex review of the fixes: learning off comes first here too.
+        assert_eq!(not_pasted(false, false, false), Some("learning_off"));
         // A password field: nothing said about it.
         assert_eq!(why_unwatched(true, false, false, true, true), Err(None));
         assert_eq!(

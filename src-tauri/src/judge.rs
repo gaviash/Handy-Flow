@@ -260,8 +260,9 @@ fn json_body(reply: &str) -> Option<&str> {
         .then_some(json)
 }
 
+/// Asks the judge about `lesson`, already kept in memory: a lesson cleared
+/// since is never brought back.
 pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
-    crate::learning::store_lesson(&app, lesson.clone());
     let crate::learning::Lesson {
         inserted,
         kept,
@@ -293,6 +294,10 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
     };
     let verdicts = parse_verdicts(&reply);
     log::debug!("Learning: judge returned {} item(s)", verdicts.len());
+    if no_answer(&reply, &verdicts) {
+        log::warn!("Learning: judge items unreadable, the lesson stays");
+        return;
+    }
     let Some(news) = crate::learning::record_verdicts(&app, &lesson, &verdicts, &rules) else {
         return;
     };
@@ -304,9 +309,26 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
     );
 }
 
+/// Items came back but none could be read: no answer, the lesson stays.
+fn no_answer(reply: &str, verdicts: &[Verdict]) -> bool {
+    verdicts.is_empty()
+        && json_body(reply)
+            .and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok())
+            .is_some_and(|v| v["items"].as_array().is_some_and(|a| !a.is_empty()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Codex review of the fixes: items none could be read are no answer.
+    #[test]
+    fn an_unreadable_answer_keeps_the_lesson() {
+        let weird = r#"{"items":[{"kind":"weird"}]}"#;
+        assert!(no_answer(weird, &parse_verdicts(weird)));
+        let none = r#"{"items":[]}"#;
+        assert!(!no_answer(none, &parse_verdicts(none)));
+    }
 
     #[test]
     fn the_judge_only_uses_what_a_provider_can_answer() {
