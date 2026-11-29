@@ -1737,9 +1737,16 @@ pub fn plausible(inserted: &str, kept: &str, bounded: bool) -> bool {
     let (a, b) = (plain_words(inserted), plain_words(kept));
     // Words lost at the end, the last one maybe cut short ("Hello, wor"); a
     // dropped final dot is no erase.
+    // A last word shortened by a fix ("Raycaster" → "Raycast") keeps over
+    // half its letters; an erase in progress loses words or most of one.
     let erasing = a != b
         && b.split_last().is_some_and(|(cut, whole)| {
-            a.len() >= b.len() && a.starts_with(whole) && a[whole.len()].starts_with(cut.as_str())
+            a.len() >= b.len()
+                && a.starts_with(whole)
+                && a.get(whole.len()).is_some_and(|word| {
+                    word.starts_with(cut.as_str())
+                        && (a.len() > b.len() || cut.chars().count() * 2 < word.chars().count())
+                })
         });
     if erasing || a.is_empty() {
         return false;
@@ -2301,7 +2308,17 @@ impl Watch {
                             self.lines = text[r.clone()].matches('\n').count() + 1;
                         }
                     }
-                    self.anchors = Some((b, a));
+                    // Blanks alone tell nothing, and an editor drops them as
+                    // the text is edited (claude.ai ends a paragraph with a
+                    // new line): only a terminal keeps them (its R6 guard).
+                    let blank = |s: String| {
+                        if !self.terminal && s.trim().is_empty() {
+                            String::new()
+                        } else {
+                            s
+                        }
+                    };
+                    self.anchors = Some((blank(b), blank(a)));
                 }
                 _ if now - self.started < LAND => return None,
                 Located::Missing => {
@@ -4002,6 +4019,22 @@ footer",
         );
     }
 
+    /// claude.ai, 29/11 at 17:38: the editor ends the paragraph with a new
+    /// line that goes when the text is edited. A blank anchor tells nothing:
+    /// the fix "Raycaster" → "Raycast" is still read.
+    #[test]
+    fn a_blank_anchor_that_goes_keeps_the_fix() {
+        let pasted = "Je voulais parler d'un outil qui s'appelle Raycaster.";
+        let (mut w, t) = watch(pasted, "", "");
+        assert_eq!(w.read(t(250), Some(&format!("{pasted}\n"))), None);
+        let fixed = "Je voulais parler d'un outil qui s'appelle Raycast.";
+        assert_eq!(w.read(t(550), Some(fixed)), None);
+        assert_eq!(
+            w.kept(End::Window, Some(fixed)),
+            (End::Window, Some(fixed.into()))
+        );
+    }
+
     #[test]
     fn a_terminal_is_observed_without_a_known_caret() {
         assert!(can_observe(false, true));
@@ -4563,6 +4596,19 @@ footer",
             ("Oui.", "Message", false),
             // Codex review of task 1.
             ("Hello world again", "Hello, wor", false),
+            // 29/11, claude.ai: a word shortened by a fix is no erase.
+            (
+                "un outil qui s'appelle Raycaster.",
+                "un outil qui s'appelle Raycast.",
+                true,
+            ),
+            (
+                "Je vais utiliser Langfuse pour ça.",
+                "Je vais utiliser Langfuse pour ç",
+                true,
+            ),
+            ("Je vais utiliser Langfuse.", "Je vais utiliser La", false),
+            ("👍", "ok", false),
             ("Yes yes send this", "Yes please close it", false),
             ("👍", "👍", true),
             ("!", "!", true),
