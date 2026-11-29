@@ -828,9 +828,22 @@ async fn post_process_transcription(
 /// rewrite came out, for a plain dictation, never in a private field.
 /// R1: a password, excluded or unchecked field is never watched, so none of
 /// its text reaches the learning validator or the judge.
-/// Plan 3: nothing pasted (paste method "none"), nothing to watch.
-fn observable(sensitive: bool, excluded: bool, unchecked: bool, pasted: bool) -> bool {
-    !sensitive && !excluded && !unchecked && pasted
+/// Why the pasted text isn't watched, as the history says it (plan 3), or
+/// `Ok` when it is; a password field gets no reason: nothing is said of it.
+fn why_unwatched(
+    sensitive: bool,
+    excluded: bool,
+    unchecked: bool,
+    pasted: bool,
+) -> Result<(), Option<&'static str>> {
+    match () {
+        _ if sensitive => Err(None),
+        _ if excluded => Err(Some("excluded")),
+        _ if unchecked => Err(Some("unreadable")),
+        // Paste method "none": nothing was pasted.
+        _ if !pasted => Err(Some("no_paste")),
+        _ => Ok(()),
+    }
 }
 
 /// Only a known password field or an excluded app/site stops the rewrite:
@@ -1796,17 +1809,23 @@ impl ShortcutAction for TranscribeAction {
                                 let hm_for_paste = Arc::clone(&hm);
                                 let wav_path_for_paste = wav_path_for_verify.clone();
                                 // F80: the pasted text is watched for the user's corrections.
+                                let watch = why_unwatched(
+                                    sensitive,
+                                    excluded,
+                                    unchecked,
+                                    get_settings(&ah).paste_method
+                                        != crate::settings::PasteMethod::None,
+                                );
+                                // Plan 3: what the history says when it isn't
+                                // watched; no field read (context off): unreadable.
+                                let unwatched = match (&watch, &field) {
+                                    (Ok(()), Some(_)) => None,
+                                    (Ok(()), None) => Some("unreadable"),
+                                    (Err(why), _) => *why,
+                                };
                                 let observed = field
                                     .clone()
-                                    .filter(|_| {
-                                        observable(
-                                            sensitive,
-                                            excluded,
-                                            unchecked,
-                                            get_settings(&ah).paste_method
-                                                != crate::settings::PasteMethod::None,
-                                        )
-                                    })
+                                    .filter(|_| watch.is_ok())
                                     .map(|f| (f, final_text.clone(), history_id, observed_app));
                                 // What was pasted counts the learned words it holds.
                                 let kept = final_text.clone();
@@ -1885,6 +1904,10 @@ impl ShortcutAction for TranscribeAction {
                                                         app.clone(),
                                                         terminal,
                                                         window,
+                                                    );
+                                                } else if let Some(why) = unwatched {
+                                                    crate::learning::mark_end(
+                                                        &ah_clone, history_id, why, None,
                                                     );
                                                 }
                                                 // Leave a newer session's notice alone.
@@ -2226,20 +2249,30 @@ mod tests {
     }
     use super::{
         complete_unless_cancelled, house_framing, is_blank_transcription, learned_fallback,
-        non_blank_post_processed_text, observable, post_process_transcription,
-        should_use_streaming_overlay, strip_invisible_chars, strip_think_block, transform_text,
+        non_blank_post_processed_text, post_process_transcription, should_use_streaming_overlay,
+        strip_invisible_chars, strip_think_block, transform_text, why_unwatched,
         PostProcessOutcome,
     };
 
     #[test]
     fn a_private_field_is_never_observed() {
-        assert!(observable(false, false, false, true));
-        assert!(!observable(true, false, false, true));
-        assert!(!observable(false, true, false, true));
+        assert_eq!(why_unwatched(false, false, false, true), Ok(()));
+        // A password field: nothing said about it.
+        assert_eq!(why_unwatched(true, false, false, true), Err(None));
+        assert_eq!(
+            why_unwatched(false, true, false, true),
+            Err(Some("excluded"))
+        );
         // The password check didn't answer: private too (spec R1).
-        assert!(!observable(false, false, true, true));
+        assert_eq!(
+            why_unwatched(false, false, true, true),
+            Err(Some("unreadable"))
+        );
         // Paste method "none": nothing was pasted.
-        assert!(!observable(false, false, false, false));
+        assert_eq!(
+            why_unwatched(false, false, false, false),
+            Err(Some("no_paste"))
+        );
     }
 
     #[test]
