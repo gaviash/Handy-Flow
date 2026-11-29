@@ -1563,14 +1563,11 @@ fn plain_words(s: &str) -> Vec<String> {
 /// erase in progress). Its length is 0.25 to 4 times the pasted one, it is
 /// not just its start, and it holds 35 % of its words; a dictation of 3
 /// words or fewer may instead be close in characters ("Grok" → "Groq").
-pub fn plausible(inserted: &str, kept: &str) -> bool {
-    plausible_at(inserted, kept, false)
-}
-
-/// [`plausible`]; `bounded`: the text before and after the dictation are both
-/// still there, so its place is certain and a real rewrite sharing few words
-/// is kept (only the length and the erase checks apply).
-fn plausible_at(inserted: &str, kept: &str, bounded: bool) -> bool {
+///
+/// `bounded`: the text before and after the dictation are both still there,
+/// so its place is certain and a real rewrite sharing few words is kept
+/// (only the length and the erase checks apply).
+pub fn plausible(inserted: &str, kept: &str, bounded: bool) -> bool {
     let (inserted, kept) = (inserted.trim(), kept.trim());
     let (n, k) = (inserted.chars().count() as f64, kept.chars().count() as f64);
     if kept.is_empty() || k < n * 0.25 || k > n * 4.0 {
@@ -1944,7 +1941,7 @@ impl Watch {
 
     /// Rule 4, relaxed between two anchors still there.
     fn fits(&self, region: &str) -> bool {
-        plausible_at(&self.inserted, region, self.bounded())
+        plausible(&self.inserted, region, self.bounded())
     }
 
     fn bounded(&self) -> bool {
@@ -3754,7 +3751,7 @@ footer",
             ),
         ] {
             assert_eq!(
-                plausible(inserted, kept),
+                plausible(inserted, kept, false),
                 expected,
                 "{inserted:?} → {kept:?}"
             );
