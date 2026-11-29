@@ -658,7 +658,15 @@ unsafe impl Send for Agile {}
 
 /// The field under observation and its generation, outside the worker's
 /// thread-locals: a worker replaced after a timeout no longer loses it.
-static WATCHED: Mutex<Option<(u64, Agile)>> = Mutex::new(None);
+static WATCHED: Mutex<Option<(u64, Watched)>> = Mutex::new(None);
+
+/// The watched field, with its label and help as they were when the watch
+/// began (plan 3, rule 12): a placeholder back in it after a send reads empty.
+struct Watched {
+    el: Agile,
+    name: String,
+    help: String,
+}
 
 /// What `slot` holds for observation `generation`: never a newer one's field.
 fn for_generation<T>(slot: &Option<(u64, T)>, generation: u64) -> Option<&T> {
@@ -684,17 +692,26 @@ pub fn watch_focused(generation: u64, window: isize) -> Result<(), &'static str>
     run(DEADLINE, move |a| {
         // Checked where the element is taken, so it is that window's.
         // SAFETY: a plain Win32 query, then live COM interfaces on the worker.
-        let foreground = unsafe { GetForegroundWindow() }.0 as isize;
-        if window != 0 && foreground != window {
+        let elsewhere = || window != 0 && unsafe { GetForegroundWindow() }.0 as isize != window;
+        if elsewhere() {
             return Err("focus");
         }
         let el = unsafe { a.GetFocusedElement().ok() }
             .filter(|f| unsafe { !f.CurrentIsPassword().is_ok_and(|b| b.as_bool()) })
             .ok_or("field")?;
+        // Alt-Tab between the two calls: the element must be that window's.
+        if elsewhere() {
+            return Err("focus");
+        }
+        let (name, help) = unsafe { (bstr(el.CurrentName()), bstr(el.CurrentHelpText())) };
         let gone = publish(
             &mut WATCHED.lock().unwrap_or_else(|e| e.into_inner()),
             generation,
-            Agile(el),
+            Watched {
+                el: Agile(el),
+                name,
+                help,
+            },
         );
         drop(gone);
         Ok(())
@@ -707,12 +724,11 @@ pub fn watch_focused(generation: u64, window: isize) -> Result<(), &'static str>
 /// that comes back cut: the observation ends it as too long.
 pub fn read_watched(generation: u64, tail: bool) -> Option<String> {
     run(DEADLINE, move |_| {
-        let el = for_generation(
-            &WATCHED.lock().unwrap_or_else(|e| e.into_inner()),
-            generation,
-        )?
-        .0
-        .clone();
+        let (el, name, help) = {
+            let slot = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+            let w = for_generation(&slot, generation)?;
+            (w.el.0.clone(), w.name.clone(), w.help.clone())
+        };
         // SAFETY: live COM interfaces on the worker thread.
         // TextPattern first, as the capture whose anchors are matched here
         // (and as Wispr); ValuePattern only when there's none.
@@ -750,8 +766,6 @@ pub fn read_watched(generation: u64, tail: bool) -> Option<String> {
                     .to_string(),
             };
             // Plan 3 (J A2): a field back to its placeholder after a send is empty.
-            let name = bstr(el.CurrentName());
-            let help = bstr(el.CurrentHelpText());
             Some(if super::is_placeholder(&text, &name, &help) {
                 String::new()
             } else {
