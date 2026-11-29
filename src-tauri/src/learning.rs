@@ -2181,6 +2181,29 @@ impl Watch {
         plausible(&self.inserted, region, self.bounded())
     }
 
+    /// Empty, a known placeholder, or back to what the field showed before
+    /// the paste (claude.ai's prompt after a send with the mouse).
+    fn looks_empty(&self, text: &str) -> bool {
+        let before_paste = format!("{}{}", self.before, self.after);
+        shown_empty(text) || (!before_paste.trim().is_empty() && text.trim() == before_paste.trim())
+    }
+
+    /// For the log, never the text: how the field looked at the end.
+    pub fn diagnosis(&self, final_read: Option<&str>) -> String {
+        let fin = final_read.map(unify);
+        format!(
+            "field at the end: {}, as before the paste: {}, Enter seen: {}, anchors {}/{} chars",
+            fin.as_ref().map_or("unread".to_string(), |t| format!(
+                "{} chars",
+                t.chars().count()
+            )),
+            fin.as_ref().is_some_and(|t| self.looks_empty(t)),
+            self.enter.is_some(),
+            self.anchors.as_ref().map_or(0, |a| a.0.chars().count()),
+            self.anchors.as_ref().map_or(0, |a| a.1.chars().count()),
+        )
+    }
+
     fn bounded(&self) -> bool {
         self.anchors
             .as_ref()
@@ -2190,17 +2213,24 @@ impl Watch {
     /// One reading (`None`: it failed or timed out); `Some` ends the observation.
     pub fn read(&mut self, now: Instant, text: Option<&str>) -> Option<End> {
         self.reads += 1;
+        let sent = |now: Instant| {
+            self.enter
+                .is_some_and(|e| now.saturating_duration_since(e) <= SENT)
+        };
         let Some(text) = text.map(unify) else {
+            // Enter, then the field is gone: claude.ai replaces its input on
+            // sending (plan 3, part E: the last reading is what was sent).
+            if self.anchors.is_some() && sent(now) {
+                return Some(End::Sent);
+            }
             return (now - self.ok >= BLIND).then_some(End::Unreadable);
         };
         self.ok = now;
-        let sent = self
-            .enter
-            .is_some_and(|e| now.saturating_duration_since(e) <= SENT);
+        let sent = sent(now);
         if !self.terminal && text.chars().count() > crate::context::WATCH_CHARS {
             return Some(End::TooLong);
         }
-        if shown_empty(&text) {
+        if self.looks_empty(&text) {
             return match (&self.anchors, sent) {
                 // Rule 13: the paste may not have landed yet.
                 (None, _) if now - self.started < LAND => None,
@@ -2285,7 +2315,7 @@ impl Watch {
                 } else {
                     last.or_else(|| self.plausible.clone())
                 };
-                if shown_empty(&text) {
+                if self.looks_empty(&text) {
                     (end, last)
                 } else {
                     match self.cut(&text) {
@@ -2393,6 +2423,7 @@ pub fn observe(
                 }
                 _ => None,
             };
+            log::debug!("Learning: {}", watch.diagnosis(final_read.as_deref()));
             let (end, last) = watch.kept(end, final_read.as_deref());
             let edited = last.as_ref().filter(|fin| worth_judging(&inserted, fin));
             let locals = edited
@@ -3744,6 +3775,43 @@ footer",
         w.read(t(250), Some("Merci Jev."));
         let long = format!("Merci Jev. {}", "x".repeat(crate::context::WATCH_CHARS));
         assert_eq!(w.kept(End::Window, Some(&long)), (End::Window, None));
+    }
+
+    /// claude.ai, 29/11 at 14:46: Enter sends and the page replaces the input;
+    /// the watched field no longer reads. That is a send (plan 3, part E).
+    #[test]
+    fn enter_then_an_unreadable_field_is_sent() {
+        let (mut w, t) = watch("Alors oui, bonjour à Paul.", "", "");
+        w.read(t(250), Some("Alors oui, bonjour à Paul."));
+        w.read(t(550), Some("Alors oui, bonjour à Paul Didi."));
+        w.enter(t(700));
+        assert_eq!(w.read(t(720), None), Some(End::Sent));
+        assert_eq!(
+            w.kept(End::Sent, None),
+            (End::Sent, Some("Alors oui, bonjour à Paul Didi.".into()))
+        );
+        // Without Enter, a field that stops answering is still unreadable.
+        let (mut w, t) = watch("Salut Paul.", "", "");
+        w.read(t(250), Some("Salut Paul."));
+        assert_eq!(w.read(t(550), None), None);
+    }
+
+    /// claude.ai, 29/11 at 14:43: sent with the mouse, the field shows again
+    /// what it showed before the paste (its prompt): emptied, the text kept.
+    #[test]
+    fn the_field_back_to_its_look_before_the_paste_is_emptied() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = Watch::new("Salut Paul.", false, "", "Reply to Claude…", t0);
+        assert_eq!(w.read(at(250), Some("Salut Paul.\n")), None);
+        assert_eq!(
+            w.read(at(550), Some("Reply to Claude…")),
+            Some(End::Emptied)
+        );
+        assert_eq!(
+            w.kept(End::Emptied, Some("Reply to Claude…")),
+            (End::Emptied, Some("Salut Paul.".into()))
+        );
     }
 
     #[test]
