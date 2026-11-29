@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tauri::AppHandle;
 
+pub(crate) mod commands;
 mod store;
 #[cfg(test)]
 mod test_support;
@@ -17,10 +18,8 @@ mod watch;
 mod words;
 
 pub(crate) use store::lesson_kept;
-use store::{
-    clear_rules, note, save, stats, store_lesson, with_memory, LearningStats, Outcome, StyleRule,
-};
 pub use store::{forget_lessons_of, resume_lessons, Learned, Lesson, WordKind};
+use store::{note, save, store_lesson, with_memory, Outcome};
 #[cfg(test)]
 pub(crate) use store::{prune, Memory};
 pub use text::distance;
@@ -37,7 +36,7 @@ pub use words::candidates;
 #[cfg(test)]
 pub(crate) use words::mark_used;
 pub(crate) use words::replace_heard;
-use words::{drop_form, forget_word, local_candidates, Local};
+use words::{local_candidates, Local};
 pub use words::{touch_used, Candidate, LearnedNews};
 
 /// The learned dictionary for the rewrite of `transcription` (≤ 80): the
@@ -81,28 +80,6 @@ pub fn count(app: &AppHandle) -> usize {
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_learned_words(app: AppHandle) -> Vec<Learned> {
-    with_memory(&app, |m| m.words.clone())
-}
-
-/// EX-7.2: what learning decided over the last 30 days.
-#[tauri::command]
-#[specta::specta]
-pub fn get_learning_stats(app: AppHandle) -> LearningStats {
-    with_memory(&app, |m| stats(m, chrono::Utc::now().timestamp()))
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn delete_learned_word(app: AppHandle, term: String) -> Result<(), String> {
-    with_memory(&app, |m| {
-        forget_word(m, &term);
-        save(&app, m)
-    })
-}
-
-#[tauri::command]
-#[specta::specta]
 pub fn change_asr_context_setting(
     app: AppHandle,
     value: crate::asr_context::AsrContextSettings,
@@ -122,62 +99,6 @@ pub fn get_asr_support(app: AppHandle) -> Option<crate::asr_context::AsrSupport>
     app.state::<std::sync::Arc<crate::managers::transcription::TranscriptionManager>>()
         .asr_support()
 }
-
-#[tauri::command]
-#[specta::specta]
-pub fn get_style_rules(app: AppHandle) -> Vec<StyleRule> {
-    with_memory(&app, |m| m.rules.clone())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn delete_style_rule(app: AppHandle, rule: String) -> Result<(), String> {
-    with_memory(&app, |m| {
-        m.rules.retain(|r| r.rule != rule);
-        save(&app, m)
-    })
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn clear_learned_words(app: AppHandle) -> Result<(), String> {
-    with_memory(&app, |m| {
-        m.words.clear();
-        save(&app, m)
-    })
-}
-
-/// Clears the style rules only; the learned words stay.
-#[tauri::command]
-#[specta::specta]
-pub fn clear_style_rules(app: AppHandle) -> Result<(), String> {
-    with_memory(&app, |m| {
-        clear_rules(m);
-        save(&app, m)
-    })
-}
-
-/// Undoes one heard form of a learned word (the notification's Undo).
-#[tauri::command]
-#[specta::specta]
-pub fn remove_heard_form(app: AppHandle, term: String, heard: String) -> Result<(), String> {
-    with_memory(&app, |m| {
-        drop_form(m, &term, &heard);
-        save(&app, m)
-    })
-}
-
-/// Readable export to move to another machine (F113).
-#[tauri::command]
-#[specta::specta]
-pub fn export_learned_words(app: AppHandle, path: String) -> Result<(), String> {
-    // Words and style rules: everything learned.
-    let json =
-        with_memory(&app, |m| serde_json::to_string_pretty(&*m)).map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
-}
-
-// ----------------------------------------------------------- observation
 
 /// The current observation; a newer dictation ends the older one.
 static OBSERVATION: AtomicU64 = AtomicU64::new(0);
