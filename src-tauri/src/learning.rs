@@ -78,28 +78,6 @@ pub fn count(app: &AppHandle) -> usize {
     with_memory(app, |m| m.words.len())
 }
 
-#[tauri::command]
-#[specta::specta]
-pub fn change_asr_context_setting(
-    app: AppHandle,
-    value: crate::asr_context::AsrContextSettings,
-) -> Result<(), String> {
-    value.validate()?;
-    let mut settings = crate::settings::get_settings(&app);
-    settings.asr_context = value;
-    crate::settings::write_settings(&app, settings);
-    Ok(())
-}
-
-/// What the loaded ASR model accepts; `None` when no model is loaded.
-#[tauri::command]
-#[specta::specta]
-pub fn get_asr_support(app: AppHandle) -> Option<crate::asr_context::AsrSupport> {
-    use tauri::Manager;
-    app.state::<std::sync::Arc<crate::managers::transcription::TranscriptionManager>>()
-        .asr_support()
-}
-
 /// The current observation; a newer dictation ends the older one.
 static OBSERVATION: AtomicU64 = AtomicU64::new(0);
 /// Ends the running observation now (a new dictation started): it learns
