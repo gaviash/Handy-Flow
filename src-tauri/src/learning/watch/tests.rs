@@ -660,3 +660,29 @@ fn a_dictation_erased_between_its_anchors_keeps_nothing() {
         (End::NextDictation, None)
     );
 }
+
+/// Claude Code's input box: the prompt and the frame stay out of the region.
+#[test]
+fn the_agent_prompt_is_not_the_dictation() {
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    let screen = "╭──────────────╮\n│ > merci Jev  │\n╰──────────────╯\n  ? for shortcuts";
+    let fixed = "╭──────────────╮\n│ > merci Jeff │\n╰──────────────╯\n  ? for shortcuts";
+    let mut w = Watch::new("merci Jev", true, "", "", t0);
+    assert_eq!(w.read(at(250), Some(screen)), None);
+    assert_eq!(w.read(at(550), Some(fixed)), None);
+    assert_eq!(
+        w.kept(End::Window, Some(fixed)).1,
+        Some("merci Jeff".into())
+    );
+}
+
+/// Codex review of task 2: a terminal region can miss the dictation.
+#[test]
+fn a_region_that_never_looked_like_the_dictation_is_other_text() {
+    let t0 = Instant::now();
+    let mut w = Watch::new("Alpha Beta Omega", true, "", "", t0);
+    let screen = "> Alpha Beta Omega Beta";
+    assert_eq!(w.read(t0 + Duration::from_millis(250), Some(screen)), None);
+    assert_eq!(w.kept(End::Window, Some(screen)), (End::OtherText, None));
+}
