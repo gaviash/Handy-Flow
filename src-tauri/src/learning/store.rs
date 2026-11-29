@@ -10,8 +10,8 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::AppHandle;
 
-use super::is_grammar_change;
 use super::text::JUDGED_CHARS;
+use super::words::is_grammar_change;
 
 /// A learned spelling: `term` is what the user wrote, `heard` every form that
 /// was inserted for it ("Quen", "Quinn" → "Qwen"), most recent last.
@@ -485,7 +485,8 @@ fn save_memory(path: &std::path::Path, m: &mut Memory) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::learning::test_support::word;
-    use crate::learning::{drop_form, memory_guard, record_decision, record_word, Candidate};
+    use crate::learning::words::{drop_form, record_word, Candidate};
+    use crate::learning::{memory_guard, record_decision};
 
     #[test]
     fn save_memory_reports_write_failure() {
