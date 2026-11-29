@@ -1079,7 +1079,21 @@
       "audioError": "Couldn't find this recording's audio.",
       "openFolderError": "Couldn't open the recordings folder.",
       "deleted": "Entry deleted",
-      "retention": "Retention"
+      "retention": "Retention",
+      "learning": {
+        "learned": "Learned: {{words}}",
+        "pending": "Lesson pending",
+        "nothing": "Nothing to learn",
+        "unreadable": "Not read: unreadable field",
+        "not_found": "Not read: text not found",
+        "other_text": "Not read: another text in the field",
+        "focus": "Not read: window changed",
+        "ambiguous": "Not read: text found more than once",
+        "too_long": "Not read: field too long",
+        "excluded": "Not watched: excluded app",
+        "learning_off": "Not watched: learning off",
+        "no_paste": "Not watched: nothing pasted"
+      }
     },
     "debug": {
       "title": "Debugowanie",

@@ -228,3 +228,42 @@ test("a recording shows its own waveform", async ({ page }) => {
     page.getByRole("slider", { name: "Playback position" }),
   ).toHaveCount(1);
 });
+
+test("each dictation says how the watch of its text ended", async ({
+  page,
+}) => {
+  const ends: [string | null, string | null][] = [
+    ["learned:Groq, Qwen", "Learned: Groq, Qwen"],
+    ["pending", "Lesson pending"],
+    ["nothing", "Nothing to learn"],
+    ["unreadable", "Not read: unreadable field"],
+    ["not_found", "Not read: text not found"],
+    ["other_text", "Not read: another text in the field"],
+    ["focus", "Not read: window changed"],
+    ["ambiguous", "Not read: text found more than once"],
+    ["too_long", "Not read: field too long"],
+    ["excluded", "Not watched: excluded app"],
+    ["learning_off", "Not watched: learning off"],
+    ["no_paste", "Not watched: nothing pasted"],
+    ["something_new", null],
+    [null, null],
+  ];
+  await mockTauri(page, {
+    results: {
+      get_history_entries: {
+        entries: ends.map(([end], i) => ({
+          ...entry(i + 1, `dictée ${i + 1}`, null),
+          learning_end: end,
+        })),
+        has_more: false,
+      },
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  for (const [, text] of ends) {
+    if (text) await expect(page.getByText(text, { exact: true })).toBeVisible();
+  }
+  // An unknown end shows no line, and its code never shows.
+  await expect(page.getByText("something_new")).toHaveCount(0);
+});
