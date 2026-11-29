@@ -1,7 +1,7 @@
 use super::*;
 use crate::learning::test_support::word;
 use crate::learning::text::{locate, region, Located};
-use crate::learning::{memory_guard, screen_candidate};
+use crate::learning::verdicts::{memory_guard, screen_candidate};
 use std::time::{Duration, Instant};
 
 #[test]
