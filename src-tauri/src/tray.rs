@@ -988,6 +988,7 @@ mod tests {
             language: None,
             language_source: None,
             app: None,
+            learning_end: None,
         }
     }
 

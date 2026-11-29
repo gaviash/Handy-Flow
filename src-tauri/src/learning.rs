@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -65,6 +65,32 @@ pub fn distance(a: &str, b: &str) -> f64 {
 /// substitution costs the normalized character distance, so "Jon" aligns
 /// with "John" instead of a deletion plus an insertion.
 pub fn align(inserted: &[&str], fin: &[&str]) -> Vec<(Tag, Option<usize>, Option<usize>)> {
+    // shortcut: past 250 000 cells (a long mail), identical words at both
+    // ends align as themselves, which may break a tie between repeated words
+    // differently; the full table took seconds there. Upgrade: a linear-space
+    // alignment if long texts ever need the exact choice.
+    if inserted.len() * fin.len() <= 250_000 {
+        return align_middle(inserted, fin);
+    }
+    let pre = inserted.iter().zip(fin).take_while(|(a, b)| a == b).count();
+    let suf = inserted[pre..]
+        .iter()
+        .rev()
+        .zip(fin[pre..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (n, m) = (inserted.len(), fin.len());
+    let mut out: Vec<_> = (0..pre).map(|i| (Tag::Same, Some(i), Some(i))).collect();
+    out.extend(
+        align_middle(&inserted[pre..n - suf], &fin[pre..m - suf])
+            .into_iter()
+            .map(|(t, i, j)| (t, i.map(|i| i + pre), j.map(|j| j + pre))),
+    );
+    out.extend((0..suf).map(|k| (Tag::Same, Some(n - suf + k), Some(m - suf + k))));
+    out
+}
+
+fn align_middle(inserted: &[&str], fin: &[&str]) -> Vec<(Tag, Option<usize>, Option<usize>)> {
     let (n, m) = (inserted.len(), fin.len());
     let ki: Vec<String> = inserted.iter().map(|w| key(w)).collect();
     let kf: Vec<String> = fin.iter().map(|w| key(w)).collect();
@@ -191,6 +217,133 @@ pub struct Memory {
     /// What learning decided over the last 30 days (EX-7.2).
     #[serde(default)]
     pub events: Vec<Event>,
+    /// Style lessons the judge hasn't answered yet (plan 3, K0).
+    #[serde(default)]
+    pub lessons: Vec<Lesson>,
+}
+
+/// A correction sent to the judge and not answered yet: kept (encrypted, as
+/// the rest of memory) so a refusal or a restart doesn't lose it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Lesson {
+    pub inserted: String,
+    pub kept: String,
+    pub app: String,
+    /// Unix seconds.
+    pub at: i64,
+    /// Times it was asked again after the first.
+    #[serde(default)]
+    pub tries: u32,
+    #[serde(default)]
+    pub history_id: Option<i64>,
+}
+
+/// Lessons kept this long, at most this many (plan 3, rule 11).
+const LESSON_DAYS: i64 = 7;
+const LESSONS_MAX: usize = 50;
+
+/// Keeps `l` until the judge answers it; the same correction again counts
+/// one more try. One too long for the judge is not kept.
+pub(crate) fn keep_lesson(m: &mut Memory, l: Lesson, now: i64) {
+    if l.inserted.chars().count() > JUDGED_CHARS || l.kept.chars().count() > JUDGED_CHARS {
+        return;
+    }
+    match m.lessons.iter_mut().find(|x| x.is(&l)) {
+        Some(x) => x.tries += 1,
+        None => m.lessons.push(l),
+    }
+    prune_lessons(m, now);
+}
+
+/// The judge answered: the lesson leaves.
+/// The judge answered `l`: it leaves; `false` when it was gone already
+/// (cleared since it was asked).
+pub(crate) fn answered(m: &mut Memory, l: &Lesson) -> bool {
+    let before = m.lessons.len();
+    m.lessons.retain(|x| !x.is(l));
+    m.lessons.len() < before
+}
+
+impl Lesson {
+    /// The same correction of the same dictation (its tries and date aside).
+    fn is(&self, other: &Lesson) -> bool {
+        (&self.inserted, &self.kept, self.history_id)
+            == (&other.inserted, &other.kept, other.history_id)
+    }
+}
+
+fn prune_lessons(m: &mut Memory, now: i64) {
+    m.lessons.retain(|l| l.at >= now - LESSON_DAYS * 86_400);
+    let over = m.lessons.len().saturating_sub(LESSONS_MAX);
+    m.lessons.drain(..over);
+}
+
+/// The lessons of dictation `id`, deleted from the history: never sent again.
+pub(crate) fn drop_lessons_of(m: &mut Memory, id: i64) {
+    m.lessons.retain(|l| l.history_id != Some(id));
+}
+
+/// [`drop_lessons_of`], saved (a history entry was deleted).
+pub fn forget_lessons_of(app: &AppHandle, id: i64) {
+    with_memory(app, |m| {
+        let before = m.lessons.len();
+        drop_lessons_of(m, id);
+        if m.lessons.len() < before {
+            let _ = save(app, m);
+        }
+    });
+}
+
+/// `l` is still waiting for the judge (not answered, cleared nor deleted).
+pub(crate) fn lesson_kept(app: &AppHandle, l: &Lesson) -> bool {
+    with_memory(app, |m| m.lessons.iter().any(|x| x.is(l)))
+}
+
+/// The style rules go, and with them the lessons that would bring them back.
+fn clear_rules(m: &mut Memory) {
+    m.rules.clear();
+    m.lessons.clear();
+}
+
+/// When the `i`-th lesson kept is asked again at start: one every 10 s, so
+/// they never come as a burst against the provider's quota (J C8).
+fn lesson_delay(i: usize) -> Duration {
+    Duration::from_secs(10 * (i as u64 + 1))
+}
+
+/// At start: the lessons kept go back to the judge, one by one.
+pub fn resume_lessons(app: &AppHandle) {
+    // Learning off: they would stop at once, after rewriting learned.bin.
+    if !crate::judge::judge_allowed(&crate::settings::get_settings(app)) {
+        return;
+    }
+    let lessons = with_memory(app, |m| m.lessons.clone());
+    if !lessons.is_empty() {
+        log::debug!("Learning: {} lesson(s) asked again", lessons.len());
+    }
+    for (i, l) in lessons.into_iter().enumerate() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(lesson_delay(i)).await;
+            // Cleared or expired while waiting: it never comes back.
+            let kept = with_memory(&app, |m| {
+                let found = m.lessons.iter_mut().find(|x| x.is(&l));
+                found.map(|x| x.tries += 1).is_some()
+            });
+            if kept {
+                crate::judge::run(app, l).await;
+            }
+        });
+    }
+}
+
+/// [`keep_lesson`], saved.
+pub(crate) fn store_lesson(app: &AppHandle, l: Lesson) {
+    let now = chrono::Utc::now().timestamp();
+    with_memory(app, |m| {
+        keep_lesson(m, l, now);
+        let _ = save(app, m);
+    });
 }
 
 /// One learning decision, kept 30 days for the counters.
@@ -271,8 +424,7 @@ fn parse_memory(json: &[u8]) -> Result<Memory, serde_json::Error> {
             words,
             rules: Vec::new(),
             revalidated_at: 0,
-            refused: Vec::new(),
-            events: Vec::new(),
+            ..Memory::default()
         })
     })
 }
@@ -290,6 +442,7 @@ pub(crate) fn prune(m: &mut Memory, now: i64) {
     m.words
         .retain(|w| (w.active || w.last_seen >= expired) && !w.heard.is_empty());
     m.rules.retain(|r| r.active || r.last_seen >= expired);
+    prune_lessons(m, now);
     if m.words.len() > WORDS_MAX {
         m.words.sort_by(|a, b| {
             b.used
@@ -1080,24 +1233,39 @@ fn remap_same_as(
 /// Stores the judge's verdicts and announces what became usable.
 /// `rules_sent` is the numbered list the judge saw: rules may have been
 /// deleted or pruned during the call, so `same_as` is matched by text.
-pub fn record_verdicts(app: &AppHandle, verdicts: &[crate::judge::Verdict], rules_sent: &[String]) {
-    if verdicts.is_empty() {
-        return;
-    }
+/// The judge's answer to `lesson`: its verdicts and the lesson's leaving,
+/// saved together. `None` when the lesson was cleared since it was asked:
+/// its verdicts would bring cleared rules back.
+pub fn record_verdicts(
+    app: &AppHandle,
+    lesson: &Lesson,
+    verdicts: &[crate::judge::Verdict],
+    rules_sent: &[String],
+) -> Option<Vec<LearnedNews>> {
     let now = chrono::Utc::now().timestamp();
     let news = with_memory(app, |m| {
+        if !answered(m, lesson) {
+            return None;
+        }
         let verdicts = remap_same_as(verdicts, rules_sent, &m.rules);
         let news = apply_verdicts(m, &verdicts, now);
-        if save(app, m).is_ok() {
-            news
-        } else {
-            Vec::new()
-        }
-    });
+        save(app, m).ok().map(|_| news)
+    })?;
     if !news.is_empty() {
         log::info!("Learning: the judge made {} rule(s) usable", news.len());
         let _ = app.emit("learned-words", &news);
         announce(app, &news);
+    }
+    Some(news)
+}
+
+/// The history's line once learning answered: what it learned, or nothing.
+pub(crate) fn learned_end(news: &[LearnedNews]) -> String {
+    if news.is_empty() {
+        "nothing".into()
+    } else {
+        let labels: Vec<&str> = news.iter().map(LearnedNews::label).collect();
+        format!("learned:{}", labels.join(", "))
     }
 }
 
@@ -1236,7 +1404,10 @@ pub async fn revalidate_pending(app: AppHandle) {
 
 /// Stores the decided candidates and announces what became usable (F95:
 /// once, grouped, with an undo).
-fn record_decisions(app: &AppHandle, decided: Vec<(Candidate, crate::validator::Decision)>) {
+fn record_decisions(
+    app: &AppHandle,
+    decided: Vec<(Candidate, crate::validator::Decision)>,
+) -> Vec<LearnedNews> {
     let now = chrono::Utc::now().timestamp();
     let news: Vec<LearnedNews> = with_memory(app, |m| {
         let news = decided
@@ -1262,6 +1433,7 @@ fn record_decisions(app: &AppHandle, decided: Vec<(Candidate, crate::validator::
         let _ = app.emit("learned-words", &news);
         announce(app, &news);
     }
+    news
 }
 
 /// What memory alone decides about a candidate: a pair the user undid, or a
@@ -1427,7 +1599,7 @@ pub fn clear_learned_words(app: AppHandle) -> Result<(), String> {
 #[specta::specta]
 pub fn clear_style_rules(app: AppHandle) -> Result<(), String> {
     with_memory(&app, |m| {
-        m.rules.clear();
+        clear_rules(m);
         save(&app, m)
     })
 }
@@ -1456,7 +1628,8 @@ pub fn export_learned_words(app: AppHandle, path: String) -> Result<(), String> 
 
 /// The current observation; a newer dictation ends the older one.
 static OBSERVATION: AtomicU64 = AtomicU64::new(0);
-const WINDOW: Duration = Duration::from_secs(60);
+/// Plan 3 (W4): a fix made up to 5 min after the paste is still read.
+const WINDOW: Duration = Duration::from_secs(300);
 
 /// Ends the running observation now (a new dictation started): it learns
 /// from its last reading before this dictation's rewrite (F98).
@@ -1485,6 +1658,18 @@ pub fn unify(s: &str) -> String {
         .collect()
 }
 
+/// The kind of a char, never the char: the log holds no text.
+fn char_kind(c: Option<char>) -> &'static str {
+    match c {
+        None => "end",
+        Some('\n') => "newline",
+        Some(c) if c.is_whitespace() => "space",
+        Some(c) if c.is_alphabetic() => "letter",
+        Some(c) if c.is_numeric() => "digit",
+        Some(_) => "symbol",
+    }
+}
+
 /// Why `inserted` isn't in `text`, without either text: lengths, the longest
 /// pasted prefix found, and the two characters that differ after it.
 pub fn mismatch(text: &str, inserted: &str) -> String {
@@ -1505,31 +1690,182 @@ pub fn mismatch(text: &str, inserted: &str) -> String {
         .and_then(|i| text[i + prefix.len()..].chars().next());
     format!(
         "pasted text not found: field {} chars, pasted {} chars, same for {} chars, \
-         then pasted {:?} vs field {:?}, case-insensitive match: {}",
+         then pasted {} vs field {}, case-insensitive match: {}",
         text.chars().count(),
         chars.len(),
         lo,
-        chars.get(lo).map(|c| format!("U+{:04X}", *c as u32)),
-        field_next.map(|c| format!("U+{:04X}", c as u32)),
+        char_kind(chars.get(lo).copied()),
+        char_kind(field_next),
         text.to_lowercase().contains(&inserted.to_lowercase())
     )
 }
 
-/// Wispr's anchors for the pasted text once it shows up in the field: the
-/// whole text before and after it. With several copies, the one nearest the
-/// caret read at release (in chars).
-pub fn locate(text: &str, inserted: &str, caret: usize) -> Option<(String, String)> {
-    if inserted.is_empty() {
-        return None;
+/// Plan 3's words: split on blanks, apostrophes and hyphens, lowercased,
+/// letters and digits only.
+fn plain_words(s: &str) -> Vec<String> {
+    s.split(|c: char| {
+        c.is_whitespace() || matches!(c, '\'' | '\u{2019}' | '-' | '\u{2010}' | '\u{2011}')
+    })
+    .map(|w| {
+        w.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    })
+    .filter(|w| !w.is_empty())
+    .collect()
+}
+
+/// Plan 3, rule 4 (W5): whether `kept` can be what the user kept of the
+/// pasted `inserted`, not another text (a placeholder, a whole mail, an
+/// erase in progress). Its length is 0.25 to 4 times the pasted one, it is
+/// not just its start, and it holds 35 % of its words; a dictation of 3
+/// words or fewer may instead be close in characters ("Grok" → "Groq").
+///
+/// `bounded`: the text before and after the dictation are both still there,
+/// so its place is certain and a real rewrite sharing few words is kept
+/// (only the length and the erase checks apply).
+pub fn plausible(inserted: &str, kept: &str, bounded: bool) -> bool {
+    let (inserted, kept) = (inserted.trim(), kept.trim());
+    let (n, k) = (inserted.chars().count() as f64, kept.chars().count() as f64);
+    if kept.is_empty() || k < n * 0.25 || k > n * 4.0 {
+        return false;
     }
-    let i = text
-        .match_indices(inserted)
-        .map(|(i, _)| i)
-        .min_by_key(|&i| text[..i].chars().count().abs_diff(caret))?;
-    Some((
-        text[..i].to_string(),
-        text[i + inserted.len()..].to_string(),
-    ))
+    if inserted == kept {
+        return true; // "👍" has no word to compare
+    }
+    let (a, b) = (plain_words(inserted), plain_words(kept));
+    // Words lost at the end, the last one maybe cut short ("Hello, wor"); a
+    // dropped final dot is no erase.
+    let erasing = a != b
+        && b.split_last().is_some_and(|(cut, whole)| {
+            a.len() >= b.len() && a.starts_with(whole) && a[whole.len()].starts_with(cut.as_str())
+        });
+    if erasing || a.is_empty() {
+        return false;
+    }
+    if bounded {
+        return true;
+    }
+    // Each kept word counts once: "Yes yes" → "Yes please" keeps one.
+    let mut left = b.clone();
+    let shared = a
+        .iter()
+        .filter(|w| {
+            left.iter()
+                .position(|x| x == *w)
+                .map(|i| left.swap_remove(i))
+                .is_some()
+        })
+        .count() as f64;
+    shared >= a.len() as f64 * 0.35
+        || (a.len() <= 3 && distance(&a.join(" "), &b.join(" ")) <= 0.6)
+        // A short technical fix ("point oeuvre" → ".env"): the validator decides.
+        || (a.len() <= 3 && b.len() <= 3 && no_real_word(kept))
+}
+
+/// Longest text sent to the judge and the validator (Willow's filter).
+const JUDGED_CHARS: usize = 4_000;
+
+/// Plan 3, rule 16: a kept text worth a judge's or validator's call. Blanks
+/// alone are no correction (Gmail merging blank lines), and a text longer
+/// than [`JUDGED_CHARS`] is not sent.
+pub fn worth_judging(inserted: &str, kept: &str) -> bool {
+    let solid = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<String>();
+    solid(inserted) != solid(kept)
+        && inserted.chars().count() <= JUDGED_CHARS
+        && kept.chars().count() <= JUDGED_CHARS
+}
+
+/// Plan 3, rule 5: every copy of `wanted` in `text` with blanks ignored on
+/// both sides (claude.ai drops pasted new lines, a terminal wraps a line, a
+/// TUI pads its frame), as ranges of `text`, whose blanks stay as they are.
+pub fn find_ignoring_blanks(text: &str, wanted: &str) -> Vec<std::ops::Range<usize>> {
+    let wanted: String = wanted.chars().filter(|c| !c.is_whitespace()).collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    // `text` without blanks, and where each of its bytes starts and ends in `text`.
+    let mut solid = String::new();
+    let mut at: Vec<(usize, usize)> = Vec::new();
+    for (i, c) in text.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+        solid.push(c);
+        at.extend(std::iter::repeat_n((i, i + c.len_utf8()), c.len_utf8()));
+    }
+    // Overlapping copies count too: "go go" is twice in "go go go". Past 50
+    // the text is too repetitive to tell them apart: stop there.
+    let mut found = Vec::new();
+    let mut from = 0;
+    while found.len() < 50 {
+        let Some(i) = solid[from..].find(&wanted) else {
+            break;
+        };
+        let s = from + i;
+        found.push(at[s].0..at[s + wanted.len() - 1].1);
+        from = s + solid[s..].chars().next().map_or(1, char::len_utf8);
+    }
+    found
+}
+
+/// Where the pasted text sits in a reading of the field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Located {
+    /// Wispr's anchors: the whole text before and after it.
+    Found(String, String),
+    Missing,
+    /// Several copies, none told apart by the text around it.
+    Ambiguous,
+}
+
+fn last_chars(s: &str, n: usize) -> &str {
+    let skip = s.chars().count().saturating_sub(n);
+    &s[s.char_indices().nth(skip).map_or(s.len(), |(i, _)| i)..]
+}
+
+fn first_chars(s: &str, n: usize) -> &str {
+    &s[..s.char_indices().nth(n).map_or(s.len(), |(i, _)| i)]
+}
+
+/// Wispr's anchors for the pasted text once it shows up in the field: its
+/// only copy, or the one between the text read around the caret at release
+/// (plan 3, rule 6: `before`, `after`; blanks at the joins don't count).
+/// Every copy of `wanted` as is, or else with blanks ignored: an exact copy
+/// is never hidden by a rebuilt one ("Open AI" scrolled above "OpenAI").
+fn copies(text: &str, wanted: &str) -> Vec<std::ops::Range<usize>> {
+    let exact: Vec<_> = text
+        .match_indices(wanted)
+        .filter(|_| !wanted.is_empty())
+        .map(|(i, m)| i..i + m.len())
+        .collect();
+    if exact.is_empty() {
+        find_ignoring_blanks(text, wanted)
+    } else {
+        exact
+    }
+}
+
+pub fn locate(text: &str, inserted: &str, before: &str, after: &str) -> Located {
+    let at = copies(text, inserted);
+    let (b, a) = (before.trim_end(), after.trim_start());
+    let before_fits = |r: &std::ops::Range<usize>| text[..r.start].trim_end().ends_with(b);
+    let after_fits = |r: &std::ops::Range<usize>| text[r.end..].trim_start().starts_with(a);
+    let fits = |r: &&std::ops::Range<usize>| before_fits(r) && after_fits(r);
+    // One side still there, not empty: enough for a single copy.
+    let one_side = |r: &std::ops::Range<usize>| {
+        (!b.is_empty() && before_fits(r)) || (!a.is_empty() && after_fits(r))
+    };
+    let r = match at.as_slice() {
+        [] => return Located::Missing,
+        // One copy as pasted: taken, as before plan 3. Found only with blanks
+        // ignored, text around it must still be there ("therapist").
+        [r] if &text[r.clone()] == inserted || fits(&r) || one_side(r) => r,
+        [_] => return Located::Missing,
+        _ => match at.iter().filter(fits).collect::<Vec<_>>().as_slice() {
+            [r] => *r,
+            _ => return Located::Ambiguous,
+        },
+    };
+    Located::Found(text[..r.start].to_string(), text[r.end..].to_string())
 }
 
 /// A heard form that can't be an ordinary word: a capital after its first
@@ -1578,107 +1914,481 @@ fn can_observe(caret_known: bool, terminal: bool) -> bool {
 
 /// The anchors of a terminal dictation in the tail of its buffer: up to 200
 /// chars each side of its only occurrence. Twice or more (scrollback, output
-/// printed since): `None` (spec R6, anchor_ambiguous).
-pub fn locate_tail(text: &str, inserted: &str) -> Option<(String, String)> {
-    let mut found = text.match_indices(inserted).map(|(i, _)| i);
-    let i = found.next().filter(|_| !inserted.is_empty())?;
-    if found.next().is_some() {
-        return None;
+/// printed since): ambiguous (spec R6, anchor_ambiguous).
+pub fn locate_tail(text: &str, inserted: &str) -> Located {
+    match copies(text, inserted).as_slice() {
+        [] => Located::Missing,
+        [r] => Located::Found(
+            last_chars(&text[..r.start], TERMINAL_ANCHOR).to_string(),
+            first_chars(&text[r.end..], TERMINAL_ANCHOR).to_string(),
+        ),
+        _ => Located::Ambiguous,
     }
-    let before: Vec<char> = text[..i].chars().collect();
-    let before: String = before[before.len().saturating_sub(TERMINAL_ANCHOR)..]
-        .iter()
-        .collect();
-    let after: String = text[i + inserted.len()..]
-        .chars()
-        .take(TERMINAL_ANCHOR)
-        .collect();
-    Some((before, after))
 }
 
 /// A terminal dictation's region in a tail read: after the only occurrence of
-/// `before`, up to `after`, or `lines` lines when nothing followed it, so
-/// output printed below never joins the region.
+/// `before`, up to `after`, or the `lines` the dictation took when it was
+/// found if nothing followed it, so output printed below never joins it.
 pub fn region_near<'a>(text: &'a str, before: &str, after: &str, lines: usize) -> Option<&'a str> {
     // Without a before-anchor, output scrolled into place could pass for the
     // dictation (spec R6): the region can't be trusted.
-    if before.is_empty() {
-        return None;
-    }
-    let start = {
-        let mut at = text.match_indices(before).map(|(i, _)| i);
-        let i = at.next()?;
-        if at.next().is_some() {
-            return None;
-        }
-        i + before.len()
+    // Blanks don't count: a TUI pads its frame to the text's new length.
+    let start = match text.match_indices(before).count() {
+        1 => text.find(before)? + before.len(),
+        0 => match find_ignoring_blanks(text, before).as_slice() {
+            [r] => r.end,
+            _ => return None,
+        },
+        _ => return None,
     };
     let rest = &text[start..];
-    let end = if after.is_empty() {
+    let end = if after.trim().is_empty() {
         rest.match_indices('\n')
             .nth(lines.max(1) - 1)
             .map_or(rest.len(), |(i, _)| i)
     } else {
-        rest.find(after)?
+        // As is first: a word of the dictation never passes for the text after it.
+        match rest.find(after) {
+            Some(i) => i,
+            None => find_ignoring_blanks(rest, after).first()?.start,
+        }
     };
-    Some(&rest[..end]).filter(|r| !r.trim().is_empty())
+    Some(rest[..end].trim()).filter(|r| !r.is_empty())
 }
 
-/// Why an observation ended (Wispr's end reasons, EX-3).
+/// Why an observation ended (Wispr's end reasons, EX-3; plan 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
     Window,
     NextDictation,
+    /// Enter, then the field emptied or replaced within 2 s.
+    Sent,
     Emptied,
     AroundChanged,
+    /// Read, but never like the dictation (rule 15).
+    OtherText,
     NotFound,
+    /// Several copies of the pasted text, none told apart.
+    Ambiguous,
+    TooLong,
     Unreadable,
+    /// Not watched at all, and why ("focus": another window).
+    NotWatched(&'static str),
 }
 
-/// Whether an ended observation may teach anything: never when the text was
-/// lost or unreadable, nor when the final reading failed (R7, uncertain);
-/// after a change around it, only when the dictation is still intact.
-pub fn learnable(end: End, final_read_ok: bool, intact: bool) -> bool {
-    match end {
-        End::NotFound | End::Unreadable => false,
-        End::AroundChanged => final_read_ok && intact,
-        _ => final_read_ok,
-    }
-}
-
-/// The region to learn from once an observation ends. `final_read` is the
-/// field read once more at the end event (`None`: that read failed);
-/// `bounded`: the dictation had text on both sides; `region` cuts it out.
-pub fn finish(
-    last: Option<String>,
-    final_read: Option<String>,
-    bounded: bool,
-    end: End,
-    region: &dyn Fn(&str) -> Option<String>,
-) -> Option<String> {
-    // The final reading failed: uncertain, nothing learned (R7).
-    let text = final_read?;
-    // Sent or cleared: the last reading is what the user kept.
-    if text.trim().is_empty() {
-        return last.filter(|_| learnable(end, true, true));
-    }
-    match region(&text) {
-        Some(r) => learnable(end, true, true).then_some(r),
-        // Text changed around it (Wispr anchor_mismatch_transcript_intact).
-        None => {
-            let intact = bounded || last.as_ref().is_some_and(|l| text.contains(l.as_str()));
-            let end = if end == End::NotFound || end == End::Unreadable {
-                end
-            } else {
-                End::AroundChanged
-            };
-            last.filter(|_| learnable(end, true, intact))
+impl End {
+    /// The history's reason when nothing was kept (plan 3, H7); never text.
+    pub fn reason(self) -> &'static str {
+        match self {
+            End::NotFound => "not_found",
+            End::Ambiguous => "ambiguous",
+            End::TooLong => "too_long",
+            End::OtherText | End::AroundChanged => "other_text",
+            End::Sent | End::Emptied => "nothing",
+            End::NotWatched("field") => "unreadable",
+            End::NotWatched(why) => why,
+            End::Window | End::NextDictation | End::Unreadable => "unreadable",
         }
     }
 }
 
-/// F80–F83: watches the field the text was pasted into, then learns from the
-/// last reading whose anchors still hold.
+/// What the history says of an observation (plan 3, rule 9): its correction
+/// went to the learning models, nothing to learn, or why nothing was read.
+fn motif(end: End, kept: bool, sent_to_learn: bool) -> &'static str {
+    match (kept, sent_to_learn) {
+        (true, true) => "pending",
+        (true, false) => "nothing",
+        _ => end.reason(),
+    }
+}
+
+/// Records how dictation `id`'s watch ended; with `only_if`, only over that
+/// value (a late answer never replaces what was decided since).
+pub(crate) fn mark_end(app: &AppHandle, id: Option<i64>, end: &str, only_if: Option<&str>) {
+    use tauri::Manager;
+    let Some(id) = id else {
+        return;
+    };
+    let hm = app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>();
+    if let Err(e) = hm.set_learning_end(id, end, only_if) {
+        log::warn!("Learning: couldn't record how the watch ended: {e}");
+    }
+}
+
+/// Plan 3, rule 2: first reading once the paste had time to land, every
+/// 300 ms for 10 s and for 10 s after each change, then every 2 s.
+const FIRST_READ: Duration = Duration::from_millis(250);
+const FAST: Duration = Duration::from_millis(300);
+const SLOW: Duration = Duration::from_secs(2);
+const BUSY: Duration = Duration::from_secs(10);
+/// Every 300 ms for the first minute, as before plan 3: a fix made just before
+/// sending is read (final review).
+const FIRST_MINUTE: Duration = Duration::from_secs(60);
+/// Rule 3: no successful reading for this long ends the observation.
+const BLIND: Duration = Duration::from_secs(8);
+/// The paste can take this long to show up.
+const LAND: Duration = Duration::from_secs(3);
+/// Enter, then the field emptied or replaced within this: sent.
+const SENT: Duration = Duration::from_secs(2);
+/// Enter is polled this often during an observation.
+const POLL: Duration = Duration::from_millis(50);
+
+/// Stops the Enter poller when the observation ends, a panic included.
+struct Stop(std::sync::Arc<AtomicBool>);
+
+impl Drop for Stop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+pub fn interval(since_start: Duration, since_change: Duration) -> Duration {
+    if since_start < FIRST_MINUTE || since_change < BUSY {
+        FAST
+    } else {
+        SLOW
+    }
+}
+
+/// Placeholders read back as the field's text after a send (plan 3, rule 12;
+/// the history's wrong kept texts).
+const PLACEHOLDERS: [&str; 3] = [
+    "Ask Codex to do anything",
+    "Queue another message…",
+    "ctrl esc to focus or unfocus Claude",
+];
+
+fn shown_empty(text: &str) -> bool {
+    let text = text.trim();
+    text.is_empty() || PLACEHOLDERS.contains(&text)
+}
+
+/// Plan 3, rule 14: the dictation ends at its last word still there; a new
+/// line after it, or 4 words or more, were typed after it.
+fn bound<'a>(region: &'a str, inserted: &str) -> &'a str {
+    let spans: Vec<(usize, &str)> = region
+        .split_whitespace()
+        .map(|w| (w.as_ptr() as usize - region.as_ptr() as usize, w))
+        .collect();
+    let a: Vec<&str> = inserted.split_whitespace().collect();
+    let last = if spans.len() >= a.len() && spans.iter().zip(&a).all(|(s, w)| s.1 == *w) {
+        // The dictation unchanged at the start: no alignment needed.
+        a.len().checked_sub(1)
+    } else {
+        // shortcut: past 1 000 000 cells (it runs at every reading) the region
+        // is left whole, then too long to be plausible. Upgrade: a cheaper
+        // alignment if a long fixed dictation followed by a long text must be bounded.
+        if a.len() * spans.len() > 1_000_000 {
+            return region;
+        }
+        // Reversed, ties go to the earliest words: the dictation starts the region.
+        let a: Vec<&str> = a.into_iter().rev().collect();
+        let b: Vec<&str> = spans.iter().rev().map(|s| s.1).collect();
+        align(&a, &b)
+            .iter()
+            .filter(|t| t.1.is_some())
+            .filter_map(|t| t.2)
+            .min()
+            .map(|first| spans.len() - 1 - first)
+    };
+    let Some(last) = last else {
+        return region;
+    };
+    let end = spans[last].0 + spans[last].1.len();
+    let rest = &region[end..];
+    let line = rest.find('\n').map_or(rest, |i| &rest[..i]);
+    if line.split_whitespace().count() >= 4 {
+        &region[..end]
+    } else {
+        &region[..end + line.len()]
+    }
+}
+
+/// Plan 3: one observation of a pasted text, reading by reading, with no
+/// clock or field of its own, so tests drive it.
+#[derive(Debug, Clone)]
+pub struct Watch {
+    inserted: String,
+    terminal: bool,
+    /// The field around the caret at release.
+    before: String,
+    after: String,
+    started: Instant,
+    /// Last successful reading.
+    ok: Instant,
+    changed: Instant,
+    enter: Option<Instant>,
+    reads: u32,
+    anchors: Option<(String, String)>,
+    /// Terminal: the lines the dictation took when found (wrapped or not).
+    lines: usize,
+    /// Last region read, and last one that was plausible (rule 15).
+    prev: Option<String>,
+    plausible: Option<String>,
+    /// What the field showed before the paste and lost when the paste
+    /// landed: its prompt (claude.ai), which coming back means emptied.
+    ghost: Option<String>,
+    /// Sent, then never read again: kept, never taught (R7).
+    sent_unread: bool,
+    /// Chars of the last reading, for the log.
+    last_len: Option<usize>,
+}
+
+impl Watch {
+    pub fn new(inserted: &str, terminal: bool, before: &str, after: &str, now: Instant) -> Self {
+        Self {
+            inserted: unify(inserted.trim()),
+            terminal,
+            before: unify(before),
+            after: unify(after),
+            started: now,
+            ok: now,
+            changed: now,
+            enter: None,
+            reads: 0,
+            anchors: None,
+            lines: 1,
+            prev: None,
+            plausible: None,
+            ghost: None,
+            sent_unread: false,
+            last_len: None,
+        }
+    }
+
+    /// How long until the next reading.
+    pub fn wait(&self, now: Instant) -> Duration {
+        if self.reads == 0 {
+            FIRST_READ
+        } else {
+            interval(now - self.started, now - self.changed)
+        }
+    }
+
+    /// The field no longer exists. After Enter, claude.ai replaced its input
+    /// on sending (plan 3, part E); otherwise, one more failed reading.
+    pub fn gone(&mut self, now: Instant) -> Option<End> {
+        let sent = self
+            .enter
+            .is_some_and(|e| now.saturating_duration_since(e) <= SENT);
+        if self.anchors.is_some() && sent {
+            self.reads += 1;
+            self.last_len = None;
+            self.sent_unread = true;
+            return Some(End::Sent);
+        }
+        self.read(now, None)
+    }
+
+    /// Enter went down within the send delay: only then is it worth asking
+    /// whether the field left its page.
+    pub fn just_entered(&self, now: Instant) -> bool {
+        self.enter
+            .is_some_and(|e| now.saturating_duration_since(e) <= SENT)
+    }
+
+    /// Enter went down.
+    pub fn enter(&mut self, now: Instant) {
+        self.enter = Some(now);
+        // Read soon: a send shows within a moment.
+        self.changed = now;
+    }
+
+    /// The dictation's region in a reading, once its anchors are known.
+    fn cut(&self, text: &str) -> Option<String> {
+        let (b, a) = self.anchors.as_ref()?;
+        if self.terminal {
+            region_near(text, b, a, self.lines)
+        } else if a.trim().is_empty() {
+            region(text, b, a).map(|r| bound(r, &self.inserted))
+        } else {
+            // Between the dictation and the text after it: still its place.
+            region(text, b, a)
+        }
+        .map(|r| r.trim().to_string())
+    }
+
+    /// Rule 4, relaxed between two anchors still there.
+    fn fits(&self, region: &str) -> bool {
+        plausible(&self.inserted, region, self.bounded())
+    }
+
+    /// Empty, a known placeholder, or the prompt the field showed before the
+    /// paste back again (claude.ai, sent with the mouse). Text the field held
+    /// before the paste stays text: erasing the dictation is no send.
+    fn looks_empty(&self, text: &str) -> bool {
+        shown_empty(text) || self.ghost.as_deref() == Some(text.trim())
+    }
+
+    /// Whether what was kept may teach (R7): not when the field was never
+    /// read again after a send, nor when the final reading after an emptying
+    /// failed; it is kept for the history only.
+    pub fn may_learn(&self, end: End, final_read: Option<&str>) -> bool {
+        !self.sent_unread && !(end == End::Emptied && final_read.is_none())
+    }
+
+    /// For the log, never the text: how the field looked at the end.
+    pub fn diagnosis(&self, final_read: Option<&str>) -> String {
+        let fin = final_read.map(unify);
+        format!(
+            "field at the end: {}, looks empty: {}, Enter seen: {}, gone: {}, anchors {}/{} chars",
+            fin.as_ref()
+                .map(|t| t.chars().count())
+                .or(self.last_len)
+                .map_or("unread".to_string(), |n| format!("{n} chars")),
+            fin.as_ref().is_some_and(|t| self.looks_empty(t)),
+            self.enter.is_some(),
+            self.sent_unread,
+            self.anchors.as_ref().map_or(0, |a| a.0.chars().count()),
+            self.anchors.as_ref().map_or(0, |a| a.1.chars().count()),
+        )
+    }
+
+    fn bounded(&self) -> bool {
+        self.anchors
+            .as_ref()
+            .is_some_and(|(b, a)| !b.trim().is_empty() && !a.trim().is_empty())
+    }
+
+    /// One reading (`None`: it failed or timed out); `Some` ends the observation.
+    pub fn read(&mut self, now: Instant, text: Option<&str>) -> Option<End> {
+        self.reads += 1;
+        self.last_len = text.map(|t| t.chars().count());
+        let Some(text) = text.map(unify) else {
+            return (now - self.ok >= BLIND).then_some(End::Unreadable);
+        };
+        self.ok = now;
+        let sent = self
+            .enter
+            .is_some_and(|e| now.saturating_duration_since(e) <= SENT);
+        if !self.terminal && text.chars().count() > crate::context::WATCH_CHARS {
+            return Some(End::TooLong);
+        }
+        if self.looks_empty(&text) {
+            return match (&self.anchors, sent) {
+                // Rule 13: the paste may not have landed yet.
+                (None, _) if now - self.started < LAND => None,
+                (Some(_), true) => Some(End::Sent),
+                _ => Some(End::Emptied),
+            };
+        }
+        if self.anchors.is_none() {
+            let found = if self.terminal {
+                locate_tail(&text, &self.inserted)
+            } else {
+                locate(&text, &self.inserted, &self.before, &self.after)
+            };
+            match found {
+                Located::Found(b, a) => {
+                    // Nothing of what the field showed before is left: it was
+                    // a prompt, not text (claude.ai's "Reply to Claude…").
+                    let (was_before, was_after) = (self.before.trim(), self.after.trim());
+                    let left = |s: &str| !s.is_empty() && text.contains(s);
+                    if !(was_before.is_empty() && was_after.is_empty())
+                        && !left(was_before)
+                        && !left(was_after)
+                    {
+                        self.ghost =
+                            Some(format!("{}{}", self.before, self.after).trim().to_string());
+                    }
+                    if self.terminal {
+                        if let [r] = copies(&text, &self.inserted).as_slice() {
+                            self.lines = text[r.clone()].matches('\n').count() + 1;
+                        }
+                    }
+                    self.anchors = Some((b, a));
+                }
+                _ if now - self.started < LAND => return None,
+                Located::Missing => {
+                    log::debug!("Learning: {}", mismatch(&text, &self.inserted));
+                    return Some(End::NotFound);
+                }
+                Located::Ambiguous => return Some(End::Ambiguous),
+            }
+        }
+        let Some(r) = self.cut(&text) else {
+            // Text typed outside the dictation (Wispr: anchor_mismatch).
+            return Some(if sent { End::Sent } else { End::AroundChanged });
+        };
+        let ok = self.fits(&r);
+        // Enter, then another text in its place: the next message. A fix
+        // then Enter for a new line (a mail) is still followed.
+        if sent && !ok {
+            return Some(End::Sent);
+        }
+        if self.prev.as_ref() != Some(&r) {
+            self.changed = now;
+        }
+        if ok {
+            self.plausible = Some(r.clone());
+        }
+        self.prev = Some(r);
+        (now - self.started >= WINDOW).then_some(End::Window)
+    }
+
+    /// What the user kept once the observation ended, and the end to record.
+    /// `final_read` is the field read once more at the end (`None`: it
+    /// failed, so nothing is certain, R7). Sent keeps the last plausible
+    /// reading; emptied by hand, only a plausible last one (rule 15).
+    pub fn kept(&self, end: End, final_read: Option<&str>) -> (End, Option<String>) {
+        match self.keep(end, final_read) {
+            // Rule 15: read, but never like the dictation (a terminal region
+            // cut short by a word repeated after it).
+            // A failure end (unreadable, not found…) stays what it is.
+            (
+                End::Window | End::NextDictation | End::Sent | End::Emptied | End::AroundChanged,
+                None,
+            ) if self.prev.is_some() && self.plausible.is_none() => (End::OtherText, None),
+            kept => kept,
+        }
+    }
+
+    fn keep(&self, end: End, final_read: Option<&str>) -> (End, Option<String>) {
+        // Emptied was seen by a reading: a failed one after it changes nothing.
+        let final_read = final_read.or((end == End::Emptied).then_some(""));
+        match end {
+            End::Sent => (end, self.plausible.clone()),
+            End::Window | End::NextDictation | End::Emptied | End::AroundChanged => {
+                // Cut at the limit, it may hold half a word: as a failed reading.
+                let Some(text) = final_read
+                    .filter(|t| self.terminal || t.chars().count() <= crate::context::WATCH_CHARS)
+                    .map(unify)
+                else {
+                    return (end, None);
+                };
+                let last = self.prev.clone().filter(|p| self.fits(p));
+                let last = if end == End::Emptied {
+                    last
+                } else {
+                    last.or_else(|| self.plausible.clone())
+                };
+                if self.looks_empty(&text) {
+                    (end, last)
+                } else {
+                    match self.cut(&text) {
+                        // Erased whole, the text around it still there.
+                        Some(r) if r.is_empty() => (end, None),
+                        Some(r) if self.fits(&r) => (end, Some(r)),
+                        Some(_) => (end, last),
+                        // Wispr anchor_mismatch_transcript_intact.
+                        None => {
+                            let intact = self.bounded()
+                                || self
+                                    .prev
+                                    .as_ref()
+                                    .is_some_and(|p| text.contains(p.as_str()));
+                            (End::AroundChanged, last.filter(|_| intact))
+                        }
+                    }
+                }
+            }
+            _ => (end, None),
+        }
+    }
+}
+
+/// F80–F83: watches the field the text was pasted into (in `window`, the
+/// foreground window at release), then learns from what the user kept.
 pub fn observe(
     app: &AppHandle,
     field: &crate::context::Field,
@@ -1686,97 +2396,96 @@ pub fn observe(
     history_id: Option<i64>,
     app_name: String,
     terminal: bool,
+    window: isize,
 ) {
     if !crate::settings::get_settings(app).learning_enabled {
+        mark_end(app, history_id, "learning_off", None);
         return;
     }
     if !can_observe(field.caret_known, terminal) {
         log::debug!("Learning: not observing, the field's caret position is unknown");
+        mark_end(app, history_id, "unreadable", None);
         return;
     }
-    let caret = field.before.chars().count();
+    let started = Instant::now();
+    let mut watch = Watch::new(inserted, terminal, &field.before, &field.after, started);
     let inserted = unify(inserted.trim());
-    let lines = inserted.lines().count().max(1);
     let id = OBSERVATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let failed = app.clone();
     let app = app.clone();
-    let _ = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("observe".into())
         .spawn(move || {
-            if !crate::context::watch_focused() {
-                log::debug!("Learning: not observing, the focused field can't be watched");
+            if let Err(why) = crate::context::watch_focused(id, window) {
+                log::debug!("Learning: not observing ({:?})", End::NotWatched(why));
+                mark_end(&app, history_id, End::NotWatched(why).reason(), None);
                 return;
             }
-            let started = Instant::now();
-            let mut last: Option<String> = None;
-            let mut anchors: Option<(String, String)> = None;
-            let cut = |text: &str, anchors: &Option<(String, String)>| {
-                let (before, after) = anchors.as_ref()?;
-                if terminal {
-                    region_near(text, before, after, lines)
-                } else {
-                    region(text, before, after)
-                }
-                .map(|r| r.trim().to_string())
-            };
-            // A newer dictation ended this one: one immediate reading, then
-            // never its field again.
-            let mut end = End::Window;
-            while started.elapsed() < WINDOW {
-                if OBSERVATION.load(Ordering::SeqCst) != id {
-                    end = End::NextDictation;
-                    break;
-                }
-                match crate::context::read_watched(terminal).map(|t| unify(&t)) {
-                    Some(text) if !text.trim().is_empty() => {
-                        if anchors.is_none() {
-                            anchors = if terminal {
-                                locate_tail(&text, &inserted)
-                            } else {
-                                locate(&text, &inserted, caret)
-                            };
-                        }
-                        if anchors.is_none() {
-                            // The paste can take a moment to show up.
-                            if started.elapsed() >= Duration::from_secs(3) {
-                                end = End::NotFound;
-                                log::debug!("Learning: {}", mismatch(&text, &inserted));
-                                break;
+            // Enter is polled on a thread of its own: a slow reading never
+            // hides a press.
+            let pressed = std::sync::Arc::new(AtomicBool::new(false));
+            let done = std::sync::Arc::new(AtomicBool::new(false));
+            let _stop = Stop(done.clone());
+            {
+                let (pressed, done) = (pressed.clone(), done.clone());
+                let _ = std::thread::Builder::new()
+                    .name("observe-enter".into())
+                    .spawn(move || {
+                        let mut held = crate::context::enter_down();
+                        while !done.load(Ordering::SeqCst) {
+                            let down = crate::context::enter_down();
+                            if down && !held {
+                                pressed.store(true, Ordering::SeqCst);
                             }
-                        } else {
-                            match cut(&text, &anchors) {
-                                Some(r) => last = Some(r),
-                                // Text typed outside the dictation (Wispr: anchor_mismatch).
-                                None => {
-                                    end = End::AroundChanged;
-                                    break;
-                                }
-                            }
+                            held = down;
+                            std::thread::sleep(POLL);
                         }
-                    }
-                    Some(_) => {
-                        end = End::Emptied;
-                        break;
-                    }
-                    None => {
-                        end = End::Unreadable;
-                        break;
-                    }
-                }
-                // Often enough to catch a fix made just before Enter sends it
-                // (Wispr learns from the last reading before the send, E224).
-                std::thread::sleep(Duration::from_millis(300));
+                    });
             }
-            // EX-3: one more reading at the end event, no 300 ms wait.
-            let final_read = match end {
-                End::NotFound | End::Unreadable => None,
-                _ => crate::context::read_watched(terminal).map(|t| unify(&t)),
+            let end = 'watch: loop {
+                let until = Instant::now() + watch.wait(Instant::now());
+                while Instant::now() < until {
+                    // A newer dictation ended this one: one immediate reading.
+                    if OBSERVATION.load(Ordering::SeqCst) != id {
+                        break 'watch End::NextDictation;
+                    }
+                    // Enter: read now, while a fix before the send may still show.
+                    if pressed.swap(false, Ordering::SeqCst) {
+                        watch.enter(Instant::now());
+                        break;
+                    }
+                    std::thread::sleep(POLL.min(until.saturating_duration_since(Instant::now())));
+                }
+                let text = crate::context::read_watched(id, terminal);
+                // A press during the reading came before what it shows.
+                if pressed.swap(false, Ordering::SeqCst) {
+                    watch.enter(Instant::now());
+                }
+                // Asked only just after Enter: a second UIA wait costs nothing else.
+                let ended = if text.is_none()
+                    && watch.just_entered(Instant::now())
+                    && crate::context::watched_gone(id)
+                {
+                    watch.gone(Instant::now())
+                } else {
+                    watch.read(Instant::now(), text.as_deref())
+                };
+                if let Some(end) = ended {
+                    break end;
+                }
             };
-            let bounded = anchors
-                .as_ref()
-                .is_some_and(|(b, a)| !b.trim().is_empty() && !a.trim().is_empty());
-            let last = finish(last, final_read, bounded, end, &|t| cut(t, &anchors));
-            let ended = format!("{end:?}");
-            let edited = last.as_ref().filter(|fin| *fin != &inserted);
+            // EX-3: one more reading at the end event, no wait.
+            let final_read = match end {
+                End::Window | End::NextDictation | End::Emptied | End::AroundChanged => {
+                    crate::context::read_watched(id, terminal)
+                }
+                _ => None,
+            };
+            log::debug!("Learning: {}", watch.diagnosis(final_read.as_deref()));
+            let (end, last) = watch.kept(end, final_read.as_deref());
+            let edited = last.as_ref().filter(|fin| {
+                watch.may_learn(end, final_read.as_deref()) && worth_judging(&inserted, fin)
+            });
             let locals = edited
                 .map(|fin| local_candidates(&inserted, fin))
                 .unwrap_or_default();
@@ -1787,7 +2496,7 @@ pub fn observe(
                     note(m, Outcome::Observed, now);
                 }
                 let mut found = Vec::new();
-                for l in locals {
+                for (n, l) in locals.into_iter().enumerate() {
                     let reason = match l {
                         Local::Guarded(reason) => Err(reason),
                         Local::Candidate(c) => screen_candidate(m, c, now),
@@ -1795,7 +2504,8 @@ pub fn observe(
                     match reason {
                         Ok(c) => found.push(c),
                         Err(reason) => {
-                            log::debug!("Learning: candidate → guarded ({reason})");
+                            // A number, never the word (K): links a refusal to its reason.
+                            log::debug!("Learning: candidate {n} → guarded ({reason})");
                             note(m, Outcome::Rejected(reason), now);
                         }
                     }
@@ -1806,9 +2516,20 @@ pub fn observe(
                 found
             });
             log::debug!(
-                "Learning: observation ended ({ended}); edited: {}, candidates: {}",
+                "Learning: observation ended ({end:?}) after {} readings in {} ms; \
+                 edited: {}, candidates: {}",
+                watch.reads,
+                started.elapsed().as_millis(),
                 edited.is_some(),
                 found.len()
+            );
+            let judged = edited.is_some()
+                && crate::judge::judge_allowed(&crate::settings::get_settings(&app));
+            mark_end(
+                &app,
+                history_id,
+                motif(end, last.is_some(), judged || !found.is_empty()),
+                None,
             );
             if let Some(fin) = edited {
                 // EX-2: the validator decides each candidate in the background.
@@ -1818,19 +2539,31 @@ pub fn observe(
                         let decided =
                             crate::validator::validate(&app, &inserted, &fin, found).await;
                         // Switched off while the validator was retried.
-                        if crate::settings::get_settings(&app).learning_enabled {
-                            record_decisions(&app, decided);
+                        let news = if crate::settings::get_settings(&app).learning_enabled {
+                            record_decisions(&app, decided)
+                        } else {
+                            Vec::new()
+                        };
+                        if !news.is_empty() {
+                            mark_end(&app, history_id, &learned_end(&news), None);
+                        } else if !judged {
+                            mark_end(&app, history_id, "nothing", Some("pending"));
                         }
                     });
                 }
                 // The judge reads the correction for style rules and fillers.
-                if crate::judge::judge_allowed(&crate::settings::get_settings(&app)) {
-                    tauri::async_runtime::spawn(crate::judge::run(
-                        app.clone(),
-                        inserted.clone(),
-                        fin.clone(),
-                        app_name.clone(),
-                    ));
+                if judged {
+                    let lesson = Lesson {
+                        inserted: inserted.clone(),
+                        kept: fin.clone(),
+                        app: app_name.clone(),
+                        at: chrono::Utc::now().timestamp(),
+                        tries: 0,
+                        history_id,
+                    };
+                    // Kept before it is asked: a refusal or a quit loses nothing.
+                    store_lesson(&app, lesson.clone());
+                    tauri::async_runtime::spawn(crate::judge::run(app.clone(), lesson));
                 }
             }
             // What the user kept feeds the next dictations' context.
@@ -1842,6 +2575,9 @@ pub fn observe(
                 }
             }
         });
+    if spawned.is_err() {
+        mark_end(&failed, history_id, "unreadable", None);
+    }
 }
 
 #[cfg(test)]
@@ -1870,11 +2606,6 @@ mod tests {
             entry.path() != path && std::fs::read(entry.path()).unwrap() == b"invalid memory"
         }));
         std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    /// The region between two anchors, as `observe` reads it.
-    fn between<'a>(b: &'a str, a: &'a str) -> impl Fn(&str) -> Option<String> + 'a {
-        move |t: &str| region(t, b, a).map(|r| r.trim().to_string())
     }
 
     #[test]
@@ -2049,98 +2780,337 @@ mod tests {
         assert!(pending_candidates(&m).is_empty());
     }
 
-    #[test]
-    fn only_a_certain_end_is_learnable() {
-        assert!(learnable(End::Window, true, false));
-        assert!(learnable(End::NextDictation, true, false));
-        assert!(learnable(End::Emptied, true, false));
-        assert!(!learnable(End::Window, false, true), "final reading failed");
-        assert!(!learnable(End::AroundChanged, true, false));
-        assert!(learnable(End::AroundChanged, true, true));
-        assert!(!learnable(End::NotFound, true, true));
-        assert!(!learnable(End::Unreadable, true, true));
+    /// Drives a watch: `t(ms)` is `ms` after it started.
+    fn watch(inserted: &str, before: &str, after: &str) -> (Watch, impl Fn(u64) -> Instant) {
+        let t0 = Instant::now();
+        (Watch::new(inserted, false, before, after, t0), move |ms| {
+            t0 + Duration::from_millis(ms)
+        })
     }
 
+    /// The finish cases of plan 1 (O01–O08), on the plan 3 watch.
     #[test]
     fn an_observation_ends_with_a_final_reading() {
-        let r = between("Salut ", " !");
-        let last = || Some("Jef".to_string());
+        let (mut w, t) = watch("Jef", "Salut ", " !");
+        assert_eq!(w.read(t(250), Some("Salut Jef !")), None);
+        let kept = |end, fin: Option<&str>| w.kept(end, fin);
         // O01: the window closes; the final reading holds a later fix.
         assert_eq!(
-            finish(last(), Some("Salut Jev !".into()), true, End::Window, &r),
-            Some("Jev".into())
+            kept(End::Window, Some("Salut Jev !")),
+            (End::Window, Some("Jev".into()))
         );
-        // O02 / L08: fixed then sent at once; a final reading that still holds
-        // the fix wins over the last poll.
+        // O02 / L08: fixed then sent at once; the final reading wins.
         assert_eq!(
-            finish(last(), Some("Salut Jev !".into()), true, End::Emptied, &r),
-            Some("Jev".into())
+            kept(End::Emptied, Some("Salut Jev !")),
+            (End::Emptied, Some("Jev".into()))
         );
         // Sent: the field is empty now, the last reading is what was sent.
         assert_eq!(
-            finish(last(), Some(String::new()), true, End::Emptied, &r),
-            last()
+            kept(End::Emptied, Some("")),
+            (End::Emptied, Some("Jef".into()))
         );
         // O03: a newer dictation ends it; one immediate reading.
         assert_eq!(
-            finish(
-                last(),
-                Some("Salut Jev !".into()),
-                true,
-                End::NextDictation,
-                &r
-            ),
-            Some("Jev".into())
+            kept(End::NextDictation, Some("Salut Jev !")),
+            (End::NextDictation, Some("Jev".into()))
         );
         // The final reading failed: uncertain, nothing learned (R7).
-        assert_eq!(finish(last(), None, true, End::Window, &r), None);
+        assert_eq!(kept(End::Window, None), (End::Window, None));
         // O06: text typed around it, anchors bounded on both sides: last reading.
         assert_eq!(
-            finish(
-                last(),
-                Some("Bon. Salut Jef ! Ok".into()),
-                true,
-                End::AroundChanged,
-                &r
-            ),
-            last()
-        );
-        // Unbounded region, but the pasted text is still there unchanged: last reading.
-        assert_eq!(
-            finish(
-                last(),
-                Some("Bon. Jef ! Ok".into()),
-                false,
-                End::AroundChanged,
-                &r
-            ),
-            last()
-        );
-        // Unbounded and gone: nothing.
-        assert_eq!(
-            finish(
-                last(),
-                Some("Tout autre chose".into()),
-                false,
-                End::AroundChanged,
-                &r
-            ),
-            None
+            kept(End::Window, Some("Bon. Salut Jef ! Ok")),
+            (End::AroundChanged, Some("Jef".into()))
         );
         // O08: never found, or no longer readable: nothing.
+        for end in [End::NotFound, End::Unreadable, End::Ambiguous, End::TooLong] {
+            assert_eq!(kept(end, Some("Salut Jev !")), (end, None));
+        }
+        // Unbounded region, the pasted text still there: last reading; gone: nothing.
+        let (mut w, t) = watch("Jef", "Bon. ", "");
+        w.read(t(250), Some("Bon. Jef"));
         assert_eq!(
-            finish(last(), Some("Salut Jev !".into()), true, End::NotFound, &r),
-            None
+            w.kept(End::Window, Some("Ah. Jef ! Ok")),
+            (End::AroundChanged, Some("Jef".into()))
         );
         assert_eq!(
-            finish(
-                last(),
-                Some("Salut Jev !".into()),
-                true,
-                End::Unreadable,
-                &r
+            w.kept(End::Window, Some("Tout autre chose")),
+            (End::AroundChanged, None)
+        );
+    }
+
+    #[test]
+    fn interval_is_fast_after_a_change_then_slow() {
+        let s = Duration::from_secs;
+        assert_eq!(interval(s(5), s(5)), Duration::from_millis(300));
+        // Final review: every 300 ms for the first minute, as before plan 3,
+        // so a fix made just before sending is read.
+        assert_eq!(interval(s(30), s(30)), Duration::from_millis(300));
+        assert_eq!(interval(s(70), s(70)), Duration::from_secs(2));
+        assert_eq!(interval(s(70), s(5)), Duration::from_millis(300));
+        let (w, t) = watch("Salut", "", "");
+        assert_eq!(w.wait(t(0)), Duration::from_millis(250), "first reading");
+    }
+
+    #[test]
+    fn two_failed_reads_then_a_good_one_goes_on() {
+        let (mut w, t) = watch("Salut Jev !", "", "");
+        assert_eq!(w.read(t(250), Some("Salut Jev !")), None);
+        assert_eq!(w.read(t(550), None), None);
+        assert_eq!(w.read(t(850), None), None);
+        assert_eq!(w.read(t(1_150), Some("Salut Jeff !")), None);
+        assert_eq!(
+            w.kept(End::Window, Some("Salut Jeff !")),
+            (End::Window, Some("Salut Jeff !".into()))
+        );
+    }
+
+    #[test]
+    fn eight_seconds_without_a_read_end_unreadable() {
+        let (mut w, t) = watch("Salut Jev !", "", "");
+        w.read(t(250), Some("Salut Jev !"));
+        for ms in (550..8_250).step_by(300) {
+            assert_eq!(w.read(t(ms), None), None, "{ms}");
+        }
+        assert_eq!(w.read(t(8_300), None), Some(End::Unreadable));
+    }
+
+    /// A read stuck past its deadline returns nothing: it counts as failed.
+    #[test]
+    fn a_slow_read_counts_as_failed() {
+        let (mut w, t) = watch("Salut Jev !", "", "");
+        w.read(t(250), Some("Salut Jev !"));
+        assert_eq!(w.read(t(4_000), None), None);
+        assert_eq!(w.read(t(8_300), None), Some(End::Unreadable));
+    }
+
+    #[test]
+    fn a_fix_at_three_minutes_is_kept() {
+        let (mut w, t) = watch("Salut Jev !", "", "");
+        w.read(t(250), Some("Salut Jev !"));
+        assert_eq!(w.read(t(180_000), Some("Salut Jeff !")), None);
+        assert_eq!(w.read(t(299_000), Some("Salut Jeff !")), None);
+        assert_eq!(w.read(t(300_100), Some("Salut Jeff !")), Some(End::Window));
+        assert_eq!(
+            w.kept(End::Window, Some("Salut Jeff !")),
+            (End::Window, Some("Salut Jeff !".into()))
+        );
+    }
+
+    #[test]
+    fn enter_then_empty_is_sent() {
+        let (mut w, t) = watch("Salut Jev !", "", "");
+        w.read(t(250), Some("Salut Jev !"));
+        w.read(t(550), Some("Salut Jeff !"));
+        w.enter(t(700));
+        assert_eq!(w.read(t(900), Some("")), Some(End::Sent));
+        assert_eq!(
+            w.kept(End::Sent, Some("")),
+            (End::Sent, Some("Salut Jeff !".into()))
+        );
+        // Enter with the text still there (a new line in a mail): it goes on.
+        let (mut w, t) = watch("Bonjour Paul,", "", "");
+        w.read(t(250), Some("Bonjour Paul,"));
+        w.enter(t(400));
+        assert_eq!(w.read(t(600), Some("Bonjour Paul,\n")), None);
+    }
+
+    #[test]
+    fn emptied_by_hand_keeps_nothing() {
+        let (mut w, t) = watch("Je vais utiliser Langfuse pour ça.", "", "");
+        w.read(t(250), Some("Je vais utiliser Langfuse pour ça."));
+        w.read(t(550), Some("Je vais util"));
+        assert_eq!(w.read(t(850), Some("")), Some(End::Emptied));
+        assert_eq!(w.kept(End::Emptied, Some("")), (End::Emptied, None));
+    }
+
+    #[test]
+    fn text_typed_after_sending_is_never_kept() {
+        let (mut w, t) = watch("Bonjour Paul.", "", "");
+        w.read(t(250), Some("Bonjour Paul."));
+        w.enter(t(400));
+        // Sent, and the next message already typed when the field is read.
+        assert_eq!(
+            w.read(t(600), Some("Autre chose tapée ensuite")),
+            Some(End::Sent)
+        );
+        assert_eq!(
+            w.kept(End::Sent, Some("Autre chose tapée ensuite")),
+            (End::Sent, Some("Bonjour Paul.".into()))
+        );
+    }
+
+    #[test]
+    fn an_unknown_caret_needs_one_single_copy() {
+        let t0 = Instant::now();
+        let mut w = Watch::new("merci Jeff", true, "", "", t0);
+        let two = "> merci Jeff\nok\n> merci Jeff";
+        assert_eq!(w.read(t0 + Duration::from_millis(250), Some(two)), None);
+        assert_eq!(
+            w.read(t0 + Duration::from_millis(3_100), Some(two)),
+            Some(End::Ambiguous)
+        );
+    }
+
+    #[test]
+    fn an_empty_field_before_the_paste_lands_is_not_emptied() {
+        let (mut w, t) = watch("Salut Jev !", "", "");
+        assert_eq!(w.read(t(250), Some("")), None);
+        assert_eq!(w.read(t(550), Some("Salut Jev !")), None);
+        assert_eq!(w.read(t(850), Some("")), Some(End::Emptied));
+        // Never there: the field was emptied before it was ever read.
+        let (mut w, t) = watch("Salut Jev !", "", "");
+        assert_eq!(w.read(t(250), Some("")), None);
+        assert_eq!(w.read(t(3_100), Some("")), Some(End::Emptied));
+        assert_eq!(w.kept(End::Emptied, Some("")), (End::Emptied, None));
+    }
+
+    #[test]
+    fn the_placeholder_reads_as_empty() {
+        let (mut w, t) = watch("Et ensuite, commit et push.", "", "");
+        w.read(t(250), Some("Et ensuite, commit et push."));
+        w.enter(t(400));
+        assert_eq!(
+            w.read(t(600), Some("Ask Codex to do anything")),
+            Some(End::Sent)
+        );
+        assert_eq!(
+            w.kept(End::Sent, Some("Ask Codex to do anything")),
+            (End::Sent, Some("Et ensuite, commit et push.".into()))
+        );
+        // Sent by a button, the placeholder back: emptied, the text kept.
+        let (mut w, t) = watch("Suis le mode d'emploi.", "", "");
+        w.read(t(250), Some("Suis le mode d'emploi."));
+        assert_eq!(
+            w.read(t(550), Some("Queue another message…")),
+            Some(End::Emptied)
+        );
+        assert_eq!(
+            w.kept(End::Emptied, Some("Queue another message…")),
+            (End::Emptied, Some("Suis le mode d'emploi.".into()))
+        );
+    }
+
+    #[test]
+    fn the_copy_between_its_anchors_is_chosen() {
+        let text = "Merci.\nBlabla.\nMerci.\nFin.";
+        assert_eq!(
+            locate(text, "Merci.", "Merci.\nBlabla.\n", "\nFin."),
+            Located::Found("Merci.\nBlabla.\n".into(), "\nFin.".into())
+        );
+        // Neither copy sits between the anchors read at release.
+        assert_eq!(locate(text, "Merci.", "Autre.", ""), Located::Ambiguous);
+        assert_eq!(locate(text, "Absent.", "", ""), Located::Missing);
+        // One copy: taken, as before plan 3.
+        assert_eq!(
+            locate("Salut Quinn.", "Salut Quinn.", "x", "y"),
+            Located::Found(String::new(), String::new())
+        );
+    }
+
+    #[test]
+    fn text_typed_after_the_dictation_is_not_in_it() {
+        for (field, kept) in [
+            (
+                "Bonjour Paul. Je te rappelle demain sans faute",
+                "Bonjour Paul.",
             ),
-            None
+            ("Bonjour Paul.\nDeuxième ligne", "Bonjour Paul."),
+            ("Bonjour Paul et Marie.", "Bonjour Paul et Marie."),
+            ("Bonjour Pierre.", "Bonjour Pierre."),
+        ] {
+            let (mut w, t) = watch("Bonjour Paul.", "", "");
+            assert_eq!(w.read(t(250), Some("Bonjour Paul.")), None);
+            assert_eq!(w.read(t(550), Some(field)), None);
+            assert_eq!(
+                w.kept(End::Window, Some(field)),
+                (End::Window, Some(kept.into())),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_held_erase_keeps_the_last_stable_reading() {
+        let full = "Je vais utiliser Langfuse pour ça.";
+        let (mut w, t) = watch(full, "", "");
+        w.read(t(250), Some(full));
+        w.read(t(550), Some(full));
+        w.read(t(850), Some("Je vais util"));
+        w.read(t(1_150), Some("Je vais"));
+        assert_eq!(
+            w.kept(End::Window, Some("Je vais")),
+            (End::Window, Some(full.into()))
+        );
+    }
+
+    /// Willow's tracking cases: Handy follows T02, T03 and T07, where Willow gives up.
+    #[test]
+    fn willow_tracking_cases_t01_to_t07() {
+        // T01: an empty field, the text pasted as is.
+        let (mut w, t) = watch("merci Paul.", "", "");
+        assert_eq!(w.read(t(250), Some("merci Paul.")), None);
+        // T04: then corrected in place: followed, the fix kept.
+        assert_eq!(w.read(t(550), Some("merci Paula.")), None);
+        assert_eq!(
+            w.kept(End::Window, Some("merci Paula.")).1,
+            Some("merci Paula.".into())
+        );
+        // T02: text already in the field.
+        let (mut w, t) = watch("merci Paul.", "Bonjour, ", "");
+        assert_eq!(w.read(t(250), Some("Bonjour, merci Paul.")), None);
+        assert_eq!(
+            w.kept(End::Window, Some("Bonjour, merci Paul.")).1,
+            Some("merci Paul.".into())
+        );
+        // T03: the editor drops the pasted final space.
+        let (mut w, t) = watch("merci Paul. ", "", "");
+        assert_eq!(w.read(t(250), Some("merci Paul.")), None);
+        assert_eq!(
+            w.kept(End::Window, Some("merci Paul.")).1,
+            Some("merci Paul.".into())
+        );
+        // T07: the editor adds a new line.
+        let (mut w, t) = watch("merci Paul.", "", "");
+        assert_eq!(w.read(t(250), Some("merci Paul.\n")), None);
+        assert_eq!(
+            w.kept(End::Window, Some("merci Paul.\n")).1,
+            Some("merci Paul.".into())
+        );
+        // T05: emptied: ends, learns from the last text known.
+        let (mut w, t) = watch("merci Pol.", "", "");
+        w.read(t(250), Some("merci Pol."));
+        w.read(t(550), Some("merci Paul."));
+        assert_eq!(w.read(t(850), Some("")), Some(End::Emptied));
+        assert_eq!(w.kept(End::Emptied, Some("")).1, Some("merci Paul.".into()));
+        // T06: another text in its place once followed: nothing learned,
+        // only what was pasted is kept.
+        let other = "Tout autre texte sans rapport avec la dictée";
+        let (mut w, t) = watch("merci Paul.", "", "");
+        assert_eq!(w.read(t(250), Some("merci Paul.")), None);
+        assert_eq!(w.read(t(550), Some(other)), None);
+        let (_, kept) = w.kept(End::Window, Some(other));
+        assert_eq!(kept, Some("merci Paul.".into()));
+        assert!(!worth_judging("merci Paul.", kept.as_deref().unwrap()));
+        // Never found: ends without learning.
+        let (mut w, t) = watch("merci Paul.", "", "");
+        assert_eq!(w.read(t(250), Some(other)), None);
+        assert_eq!(w.read(t(3_100), Some(other)), Some(End::NotFound));
+        assert_eq!(w.kept(End::NotFound, None), (End::NotFound, None));
+    }
+
+    /// A mail typed after a short dictation never becomes what it kept.
+    #[test]
+    fn a_mail_typed_after_the_dictation_is_not_kept() {
+        let (mut w, t) = watch("Je veux.", "", "");
+        w.read(t(250), Some("Je veux."));
+        // A mail typed after it: the dictation is still its start.
+        let mail = format!("Je veux. {}", "Bonjour à tous, ".repeat(35));
+        assert_eq!(w.read(t(550), Some(&mail)), None);
+        assert_eq!(w.kept(End::Window, Some(&mail)).1, Some("Je veux.".into()));
+        // The field now holds only another text: the last plausible reading.
+        assert_eq!(
+            w.kept(End::Window, Some("a")),
+            (End::Window, Some("Je veux.".into()))
         );
     }
 
@@ -2150,7 +3120,9 @@ mod tests {
         // at the first space of the field.
         let pasted = "Concernant le benchmark, est-il meilleur entre Gemma et Quen ?";
         let field = format!("{pasted} ");
-        let (b, a) = locate(&field, pasted, 0).unwrap();
+        let Located::Found(b, a) = locate(&field, pasted, "", "") else {
+            panic!("not found")
+        };
         assert_eq!(region(&field, &b, &a), Some(pasted));
         let fixed = "Concernant le benchmark, est-il meilleur entre Gemma et Qwen ? ";
         let r = region(fixed, &b, &a).unwrap();
@@ -2161,18 +3133,25 @@ mod tests {
         // Text typed outside the dictation ends the tracking.
         assert_eq!(region("Bonjour, autre chose", "Bonjour, ", " Merci"), None);
         // A placeholder read at release doesn't matter: the field is searched.
-        let (b, a) = locate("Salut Quinn.", "Salut Quinn.", 22).unwrap();
-        assert_eq!((b.as_str(), a.as_str()), ("", ""));
-        // Two copies: the one nearest the caret read at release.
-        let (b, _) = locate("ok. ok. ok.", "ok.", 4).unwrap();
-        assert_eq!(b, "ok. ");
+        assert_eq!(
+            locate("Salut Quinn.", "Salut Quinn.", "Écrire…", ""),
+            Located::Found(String::new(), String::new())
+        );
+        // Two copies: the one between the anchors read at release.
+        assert_eq!(
+            locate("ok. ok. ok.", "ok.", "ok. ", " ok."),
+            Located::Found("ok. ".into(), " ok.".into())
+        );
     }
 
     #[test]
     fn finds_the_pasted_text_despite_a_narrow_no_break_space() {
         let pasted = unify("est-il meilleur entre Gemma et Quen\u{202f}?");
         let field = unify("Concernant le benchmark, est-il meilleur entre Gemma et Quen ?");
-        assert!(locate(&field, &pasted, 0).is_some());
+        assert!(matches!(
+            locate(&field, &pasted, "", ""),
+            Located::Found(..)
+        ));
         assert_eq!(unify("l\u{2019}apprentissage"), "l'apprentissage");
     }
 
@@ -2196,7 +3175,9 @@ mod tests {
     fn explains_a_mismatch_without_the_text() {
         let m = mismatch("Bonjour Adrien, ça va", "Bonjour Adryen, ça va");
         assert!(m.contains("same for 11 chars"), "{m}");
-        assert!(m.contains("U+0079") && m.contains("U+0069"), "{m}");
+        // The kinds of the two chars, never the chars (Codex review of task 4).
+        assert!(m.contains("pasted letter vs field letter"), "{m}");
+        assert!(!m.contains("U+"), "{m}");
         assert!(!m.contains("Bonjour"));
     }
 
@@ -2409,18 +3390,593 @@ footer",
 
     #[test]
     fn the_terminal_dictation_must_appear_once_in_the_tail() {
-        let (b, a) = locate_tail("out\n> merci Jeff", "merci Jeff").unwrap();
-        assert_eq!((b.as_str(), a.as_str()), ("out\n> ", ""));
+        assert_eq!(
+            locate_tail("out\n> merci Jeff", "merci Jeff"),
+            Located::Found("out\n> ".into(), String::new())
+        );
         // Twice (scrollback, or output printed after the paste): abandon, spec R6.
         assert_eq!(
             locate_tail("> merci Jeff\nok\n> merci Jeff", "merci Jeff"),
-            None
+            Located::Ambiguous
         );
         // Anchors keep at most 200 chars on each side.
         let long = format!("{}> merci Jeff", "x".repeat(500));
+        let Located::Found(b, _) = locate_tail(&long, "merci Jeff") else {
+            panic!("not found")
+        };
+        assert_eq!(b.chars().count(), 200);
+    }
+
+    /// Plan 3, task 3: the terminal wraps a long line on screen.
+    #[test]
+    fn a_wrapped_terminal_line_is_found() {
+        let pasted = "je veux que tu fasses le plan correctement";
+        let tail = "PS> claude\n> je veux que tu fasses le plan\n  correctement\n? for shortcuts";
         assert_eq!(
-            locate_tail(&long, "merci Jeff").unwrap().0.chars().count(),
-            200
+            locate_tail(tail, pasted),
+            Located::Found("PS> claude\n> ".into(), "\n? for shortcuts".into())
+        );
+    }
+
+    #[test]
+    fn a_wrapped_terminal_line_is_kept_whole() {
+        let tail = "out\n> je veux le plan\n  correctement\nCompiling handy";
+        assert_eq!(
+            region_near(tail, "out\n> ", "", 2),
+            Some("je veux le plan\n  correctement")
+        );
+        // A fix that shortens it never pulls the output below into it.
+        assert_eq!(
+            region_near("out\n> merci Jef\nCompiling handy", "out\n> ", "", 1),
+            Some("merci Jef")
+        );
+    }
+
+    /// N° 411: claude.ai drops the pasted new lines, with no space left.
+    #[test]
+    fn claude_ai_drops_the_newlines_and_the_text_is_found() {
+        let pasted = "Bonjour Paul,\nMerci pour ton retour.";
+        let field = "Bonjour Paul,Merci pour ton retour.";
+        assert_eq!(
+            locate(field, pasted, "", ""),
+            Located::Found(String::new(), String::new())
+        );
+        let (mut w, t) = watch(pasted, "", "");
+        assert_eq!(w.read(t(250), Some(field)), None);
+        assert_eq!(w.kept(End::Window, Some(field)).1, Some(field.into()));
+        // Blanks only: the texts read differently, but nothing was corrected.
+        assert!(!worth_judging(
+            pasted,
+            "Bonjour Paul,\n\nMerci pour ton retour."
+        ));
+    }
+
+    #[test]
+    fn blanks_are_ignored_to_find_a_text_but_kept_in_it() {
+        let text = "a\n  b c";
+        assert_eq!(find_ignoring_blanks(text, "a b c"), vec![0..text.len()]);
+        assert_eq!(find_ignoring_blanks("x ab y ab", "a b"), vec![2..4, 7..9]);
+        assert_eq!(find_ignoring_blanks("é è", "éè"), vec![0.."é è".len()]);
+        assert!(find_ignoring_blanks("abc", "  ").is_empty());
+    }
+
+    /// Claude Code's input box: the prompt and the frame stay out of the region.
+    #[test]
+    fn the_agent_prompt_is_not_the_dictation() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let screen = "╭──────────────╮\n│ > merci Jev  │\n╰──────────────╯\n  ? for shortcuts";
+        let fixed = "╭──────────────╮\n│ > merci Jeff │\n╰──────────────╯\n  ? for shortcuts";
+        let mut w = Watch::new("merci Jev", true, "", "", t0);
+        assert_eq!(w.read(at(250), Some(screen)), None);
+        assert_eq!(w.read(at(550), Some(fixed)), None);
+        assert_eq!(
+            w.kept(End::Window, Some(fixed)).1,
+            Some("merci Jeff".into())
+        );
+    }
+
+    /// Codex review of task 2: between two intact anchors, the region is the
+    /// dictation's place; a long fix or a real rewrite is kept whole.
+    #[test]
+    fn bounded_regions_keep_real_rewrites() {
+        let (mut w, t) = watch("Merci de contacter Jef.", "Bonjour,\n", "\nCordialement");
+        w.read(
+            t(250),
+            Some("Bonjour,\nMerci de contacter Jef.\nCordialement"),
+        );
+        let fixed = "Bonjour,\nMerci de contacter Jeff de la Cruz Junior.\nCordialement";
+        assert_eq!(
+            w.kept(End::Window, Some(fixed)).1,
+            Some("Merci de contacter Jeff de la Cruz Junior.".into())
+        );
+        let (mut w, t) = watch("Envoie ça à Jean.", "Note : ", " Fin.");
+        w.read(t(250), Some("Note : Envoie ça à Jean. Fin."));
+        let rewritten = "Note : Transmets ceci à Stéphane. Fin.";
+        assert_eq!(
+            w.kept(End::Window, Some(rewritten)).1,
+            Some("Transmets ceci à Stéphane.".into())
+        );
+    }
+
+    /// Codex review of task 2: an open region is bounded from the dictation's
+    /// start, not from a later copy of the same words.
+    #[test]
+    fn an_open_region_is_bounded_from_the_dictation_start() {
+        let (mut w, t) = watch("Bonjour Paul.", "", "");
+        w.read(t(250), Some("Bonjour Paul."));
+        assert_eq!(
+            w.kept(End::Window, Some("Bonjour Paul.\nBonjour Paul.")).1,
+            Some("Bonjour Paul.".into())
+        );
+    }
+
+    /// Codex review of task 2: bounding runs at every reading.
+    #[test]
+    fn bounding_a_huge_region_stays_cheap() {
+        let (a, b) = ("mot ".repeat(500), "autre ".repeat(24_000));
+        let started = Instant::now();
+        assert_eq!(bound(&b, &a), b.as_str());
+        assert!(
+            started.elapsed() < Duration::from_millis(200),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Codex review of task 2: a terminal region can miss the dictation.
+    #[test]
+    fn a_region_that_never_looked_like_the_dictation_is_other_text() {
+        let t0 = Instant::now();
+        let mut w = Watch::new("Alpha Beta Omega", true, "", "", t0);
+        let screen = "> Alpha Beta Omega Beta";
+        assert_eq!(w.read(t0 + Duration::from_millis(250), Some(screen)), None);
+        assert_eq!(w.kept(End::Window, Some(screen)), (End::OtherText, None));
+    }
+
+    /// Codex review of task 2: rule 7 reads up to 50 000 chars.
+    #[test]
+    fn a_field_of_exactly_the_limit_is_read() {
+        let (mut w, t) = watch("Salut", "", "");
+        let full = format!("Salut{}", "x".repeat(crate::context::WATCH_CHARS - 5));
+        assert_eq!(w.read(t(250), Some(&full)), None);
+        assert_eq!(
+            w.read(t(550), Some(&format!("{full}x"))),
+            Some(End::TooLong)
+        );
+    }
+
+    fn lesson(at: i64, n: usize) -> Lesson {
+        Lesson {
+            inserted: format!("Salut Jev {n}"),
+            kept: format!("Salut Jeff {n}"),
+            app: "code".into(),
+            at,
+            tries: 0,
+            history_id: None,
+        }
+    }
+
+    #[test]
+    fn an_old_memory_loads_without_lessons() {
+        let m = parse_memory(br#"{"words":[],"rules":[]}"#).unwrap();
+        assert!(m.lessons.is_empty());
+    }
+
+    #[test]
+    fn lessons_expire_after_7_days_and_cap_at_50() {
+        let mut m = Memory::default();
+        for n in 0..60 {
+            keep_lesson(&mut m, lesson(n as i64, n), n as i64);
+        }
+        assert_eq!(m.lessons.len(), 50);
+        assert_eq!(m.lessons[0].kept, "Salut Jeff 10", "the oldest leave");
+        prune(&mut m, 8 * 86_400);
+        assert!(m.lessons.is_empty());
+        // Too long to send to the judge: never kept.
+        let mut long = lesson(0, 0);
+        long.kept = "x".repeat(4_001);
+        keep_lesson(&mut m, long, 0);
+        assert!(m.lessons.is_empty());
+    }
+
+    #[test]
+    fn a_lesson_leaves_once_answered() {
+        let mut m = Memory::default();
+        keep_lesson(&mut m, lesson(0, 1), 0);
+        // The same lesson tried again after a restart.
+        keep_lesson(&mut m, lesson(5, 1), 5);
+        assert_eq!((m.lessons.len(), m.lessons[0].tries), (1, 1));
+        keep_lesson(&mut m, lesson(0, 2), 0);
+        assert!(answered(&mut m, &lesson(9, 1)));
+        assert!(!answered(&mut m, &lesson(9, 1)), "already gone");
+        assert_eq!(m.lessons.len(), 1);
+        assert_eq!(m.lessons[0].kept, "Salut Jeff 2");
+    }
+
+    /// Codex review of task 4: the same words dictated twice are two lessons,
+    /// each closing its own history entry.
+    #[test]
+    fn two_same_dictations_keep_a_lesson_each() {
+        let mut m = Memory::default();
+        let (mut a, mut b) = (lesson(0, 1), lesson(0, 1));
+        a.history_id = Some(1);
+        b.history_id = Some(2);
+        keep_lesson(&mut m, a.clone(), 0);
+        keep_lesson(&mut m, b.clone(), 0);
+        assert_eq!(m.lessons.len(), 2);
+        assert!(answered(&mut m, &a));
+        assert_eq!(m.lessons, vec![b]);
+    }
+
+    /// Final review: a deleted dictation is never sent again.
+    #[test]
+    fn deleting_a_dictation_drops_its_lessons() {
+        let mut m = Memory::default();
+        let (mut a, mut b) = (lesson(0, 1), lesson(0, 2));
+        a.history_id = Some(1);
+        b.history_id = Some(2);
+        keep_lesson(&mut m, a, 0);
+        keep_lesson(&mut m, b.clone(), 0);
+        drop_lessons_of(&mut m, 1);
+        assert_eq!(m.lessons, vec![b]);
+    }
+
+    #[test]
+    fn clearing_rules_clears_lessons() {
+        let mut m = Memory::default();
+        keep_lesson(&mut m, lesson(0, 1), 0);
+        clear_rules(&mut m);
+        assert!(m.lessons.is_empty() && m.rules.is_empty());
+    }
+
+    /// Plan 3 (J C8): a burst of lessons at start would hit Groq's quota.
+    #[test]
+    fn lessons_resume_one_at_a_time() {
+        assert_eq!(lesson_delay(0), Duration::from_secs(10));
+        assert_eq!(lesson_delay(3), Duration::from_secs(40));
+    }
+
+    /// Plan 3, rule 9: each dictation says how its watch ended, without text.
+    #[test]
+    fn every_end_has_a_reason() {
+        for (end, why) in [
+            (End::NotFound, "not_found"),
+            (End::Ambiguous, "ambiguous"),
+            (End::TooLong, "too_long"),
+            (End::OtherText, "other_text"),
+            (End::AroundChanged, "other_text"),
+            (End::Unreadable, "unreadable"),
+            (End::Window, "unreadable"),
+            (End::NextDictation, "unreadable"),
+            (End::Sent, "nothing"),
+            (End::Emptied, "nothing"),
+            (End::NotWatched("focus"), "focus"),
+            (End::NotWatched("field"), "unreadable"),
+        ] {
+            assert_eq!(motif(end, false, false), why, "{end:?}");
+        }
+        assert_eq!(motif(End::Sent, true, true), "pending");
+        assert_eq!(motif(End::Window, true, false), "nothing");
+    }
+
+    /// Codex review of task 3: a copy found only with blanks ignored must sit
+    /// between the anchors read at release ("therapist" is no "the rapist").
+    #[test]
+    fn a_copy_found_without_blanks_needs_its_anchors() {
+        let (before, after) = ("Note: therapist / ", " fin.");
+        assert_eq!(
+            locate("Note: therapist /  fin.", "the rapist", before, after),
+            Located::Missing
+        );
+        assert!(matches!(
+            locate(
+                "Note: therapist / the rapist fin.",
+                "the rapist",
+                before,
+                after
+            ),
+            Located::Found(..)
+        ));
+    }
+
+    /// Codex review of task 3: every copy counts, as is or wrapped, overlapping.
+    #[test]
+    fn every_copy_counts_in_a_terminal() {
+        // A copy as pasted comes first, as before plan 3 (final review).
+        assert_eq!(
+            locate_tail("Open AI\n> OpenAI", "OpenAI"),
+            Located::Found("Open AI\n> ".into(), String::new())
+        );
+        assert_eq!(
+            locate_tail("> merci\n  Paul\nok\n> merci\n  Paul", "merci Paul"),
+            Located::Ambiguous
+        );
+        assert_eq!(
+            find_ignoring_blanks("go\ngo\ngo", "go go"),
+            vec![0..5, 3..8]
+        );
+    }
+
+    /// Codex review of task 3: the text after the dictation is matched as is
+    /// first; a word of the dictation never passes for it.
+    #[test]
+    fn the_after_anchor_never_cuts_the_dictation() {
+        assert_eq!(
+            region_near("> Alpha Beta Omega\nBeta", "> ", "\nBeta", 1),
+            Some("Alpha Beta Omega")
+        );
+    }
+
+    /// Codex review of task 3: the lines a wrapped dictation took when found.
+    #[test]
+    fn a_wrapped_dictation_keeps_the_lines_it_took() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = Watch::new("Merci beaucoup Paul", true, "", "", t0);
+        assert_eq!(w.read(at(250), Some("out\n> Merci beaucoup\n  Paul")), None);
+        assert_eq!(
+            w.kept(End::Window, Some("out\n> Merci beaucoup\n  Paul")).1,
+            Some("Merci beaucoup\n  Paul".into())
+        );
+        // A fix that shortens it: the output printed below stays out.
+        let mut w = Watch::new("merci Paul pour cette longue réponse", true, "", "", t0);
+        w.read(at(250), Some("> merci Paul pour cette longue réponse"));
+        let fixed = "> merci Paul pour votre aide\nCompiling handy";
+        assert_eq!(
+            w.kept(End::Window, Some(fixed)).1,
+            Some("merci Paul pour votre aide".into())
+        );
+    }
+
+    /// Codex review of task 3: claude.ai's dropped new line is no correction.
+    #[test]
+    fn a_dropped_new_line_is_no_correction() {
+        assert!(!worth_judging(
+            "Bonjour Paul,\nMerci pour ton retour.",
+            "Bonjour Paul,Merci pour ton retour."
+        ));
+    }
+
+    /// Codex review of task 3: past the alignment cap, an unchanged dictation
+    /// is still bounded at its end.
+    #[test]
+    fn an_unchanged_long_dictation_is_bounded_past_the_cap() {
+        let a = "un ".repeat(1_000);
+        let region = format!("{}\nRésultats du nouveau test.", a.trim_end());
+        assert_eq!(bound(&region, &a), a.trim_end());
+    }
+
+    /// Codex review of task 3: a failure end stays a failure end.
+    #[test]
+    fn other_text_never_hides_a_failure() {
+        let t0 = Instant::now();
+        let mut w = Watch::new("Alpha Beta Omega", true, "", "", t0);
+        w.read(
+            t0 + Duration::from_millis(250),
+            Some("> Alpha Beta Omega Beta"),
+        );
+        assert_eq!(w.kept(End::Unreadable, None), (End::Unreadable, None));
+    }
+
+    /// Codex review of task 3: after Enter, the field is read at once.
+    #[test]
+    fn after_enter_the_field_is_read_at_once() {
+        let (mut w, t) = watch("Grok", "", "");
+        w.read(t(250), Some("Grok"));
+        // Long after the paste, reading every 2 s: Enter brings it to 300 ms,
+        // so the emptied field is seen before a new draft can be typed.
+        w.read(t(60_000), Some("Grok"));
+        w.enter(t(61_000));
+        assert_eq!(w.wait(t(61_000)), Duration::from_millis(300));
+        assert_eq!(w.read(t(61_300), Some("")), Some(End::Sent));
+        assert_eq!(
+            w.kept(End::Sent, Some("")),
+            (End::Sent, Some("Grok".into()))
+        );
+    }
+
+    /// Codex review of the fixes: a fix, then Enter for a new line in a
+    /// mail, is still the fix.
+    #[test]
+    fn a_fix_then_enter_in_a_mail_is_kept() {
+        let (mut w, t) = watch("À bientôt, Jev.", "", "");
+        w.read(t(250), Some("À bientôt, Jev."));
+        w.enter(t(400));
+        assert_eq!(w.read(t(600), Some("À bientôt, Jeff.\n")), None);
+        assert_eq!(
+            w.kept(End::Window, Some("À bientôt, Jeff.\n")).1,
+            Some("À bientôt, Jeff.".into())
+        );
+    }
+
+    /// Codex review of the fixes: one anchor changed during the rewrite, the
+    /// other still there, and claude.ai dropped the new line.
+    #[test]
+    fn one_anchor_still_there_finds_a_copy_without_blanks() {
+        let field = "Note finale. Bonjour Paul,Merci pour ton retour. Fin du brouillon.";
+        assert!(matches!(
+            locate(
+                field,
+                "Bonjour Paul,\nMerci pour ton retour.",
+                "Note initiale. ",
+                " Fin du brouillon."
+            ),
+            Located::Found(..)
+        ));
+    }
+
+    /// Codex review of the fixes: a before-anchor ending on a new line.
+    #[test]
+    fn a_terminal_anchor_ending_on_a_new_line_keeps_the_dictation() {
+        assert_eq!(
+            region_near("out\n>\nmerci Jev", "out\n>\n", "", 1),
+            Some("merci Jev")
+        );
+    }
+
+    /// Codex review of the fixes: a field of one repeated char stays cheap.
+    #[test]
+    fn a_repetitive_field_is_searched_fast() {
+        let (field, pasted) = ("a".repeat(50_000), "a".repeat(25_000));
+        let started = Instant::now();
+        assert!(find_ignoring_blanks(&field, &pasted).len() > 1);
+        assert!(
+            started.elapsed() < Duration::from_millis(300),
+            "{:?}",
+            started.elapsed()
+        );
+    }
+
+    /// Codex review of the fixes: a final reading cut at the limit is no text.
+    #[test]
+    fn a_final_reading_past_the_limit_keeps_nothing() {
+        let (mut w, t) = watch("Merci Jev.", "", "");
+        w.read(t(250), Some("Merci Jev."));
+        let long = format!("Merci Jev. {}", "x".repeat(crate::context::WATCH_CHARS));
+        assert_eq!(w.kept(End::Window, Some(&long)), (End::Window, None));
+    }
+
+    /// claude.ai, 29/11 at 14:46: Enter sends and the page replaces the input;
+    /// the watched field no longer reads. That is a send (plan 3, part E).
+    #[test]
+    fn enter_then_a_field_gone_is_sent() {
+        let (mut w, t) = watch("Alors oui, bonjour à Paul.", "", "");
+        w.read(t(250), Some("Alors oui, bonjour à Paul."));
+        w.read(t(550), Some("Alors oui, bonjour à Paul Didi."));
+        w.enter(t(700));
+        assert_eq!(w.gone(t(720)), Some(End::Sent));
+        assert_eq!(
+            w.kept(End::Sent, None),
+            (End::Sent, Some("Alors oui, bonjour à Paul Didi.".into()))
+        );
+        // Still there just after Enter, gone a moment later: still a send.
+        let (mut w, t) = watch("Salut Paul.", "", "");
+        w.read(t(250), Some("Salut Paul."));
+        w.enter(t(400));
+        w.read(t(410), Some("Salut Paul."));
+        assert_eq!(w.gone(t(700)), Some(End::Sent));
+        // Gone without Enter: a failed reading, not a send.
+        let (mut w, t) = watch("Salut Paul.", "", "");
+        w.read(t(250), Some("Salut Paul."));
+        assert_eq!(w.gone(t(550)), None);
+    }
+
+    /// Codex review: readings that time out after Enter (a new line in a
+    /// mail) are no send; the field answers again and is followed.
+    #[test]
+    fn slow_readings_after_enter_are_no_send() {
+        let (mut w, t) = watch("À bientôt, Jev.", "", "");
+        w.read(t(250), Some("À bientôt, Jev."));
+        w.enter(t(400));
+        assert_eq!(w.read(t(420), None), None);
+        assert_eq!(w.read(t(1_420), None), None);
+        assert_eq!(w.read(t(1_500), Some("À bientôt, Jeff.\n")), None);
+    }
+
+    /// Codex review: a dictation pasted in the middle of a text, then erased:
+    /// the two halves of that text coming back are no emptying.
+    #[test]
+    fn an_erased_dictation_in_the_middle_of_a_text_is_not_emptied() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = Watch::new("Merci Jev.", false, "Objet : ", "\nSignature", t0);
+        assert_eq!(w.read(at(250), Some("Objet : Merci Jev.\nSignature")), None);
+        assert_ne!(
+            w.read(at(550), Some("Objet : \nSignature")),
+            Some(End::Emptied)
+        );
+    }
+
+    /// claude.ai, 29/11 at 14:43: sent with the mouse, the field shows again
+    /// what it showed before the paste (its prompt): emptied, the text kept.
+    #[test]
+    fn the_field_back_to_its_look_before_the_paste_is_emptied() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = Watch::new("Salut Paul.", false, "", "Reply to Claude…", t0);
+        assert_eq!(w.read(at(250), Some("Salut Paul.\n")), None);
+        assert_eq!(
+            w.read(at(550), Some("Reply to Claude…")),
+            Some(End::Emptied)
+        );
+        assert_eq!(
+            w.kept(End::Emptied, Some("Reply to Claude…")),
+            (End::Emptied, Some("Salut Paul.".into()))
+        );
+    }
+
+    /// Codex review of the claude.ai fix: one failed reading after Enter (a
+    /// new line in a mail) is no send; the next reading goes on.
+    #[test]
+    fn one_failed_reading_after_enter_is_no_send() {
+        let (mut w, t) = watch("À bientôt, Jev.", "", "");
+        w.read(t(250), Some("À bientôt, Jev."));
+        w.enter(t(400));
+        assert_eq!(w.read(t(420), None), None);
+        assert_eq!(w.read(t(720), Some("À bientôt, Jeff.\n")), None);
+        assert_eq!(
+            w.kept(End::Window, Some("À bientôt, Jeff.\n")).1,
+            Some("À bientôt, Jeff.".into())
+        );
+    }
+
+    /// Codex review of the claude.ai fix: the text a field held before the
+    /// paste coming back is no emptying (the dictation erased by hand).
+    #[test]
+    fn a_prefilled_field_back_to_its_text_is_not_emptied() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = Watch::new("Salut Paul.", false, "Texte existant ", "", t0);
+        assert_eq!(w.read(at(250), Some("Texte existant Salut Paul.")), None);
+        assert_ne!(w.read(at(550), Some("Texte existant ")), Some(End::Emptied));
+    }
+
+    /// Codex review of the claude.ai fix, rule R7: sent, then unreadable, the
+    /// last reading is kept for the history; it teaches only if it was stable.
+    #[test]
+    fn a_send_never_read_again_is_kept_but_never_teaches() {
+        let (mut w, t) = watch("Merci Jev.", "", "");
+        w.read(t(250), Some("Merci Jev."));
+        w.read(t(550), Some("Merci Jeff."));
+        w.read(t(850), Some("Merci Jeff."));
+        w.enter(t(900));
+        assert_eq!(w.gone(t(920)), Some(End::Sent));
+        assert_eq!(w.kept(End::Sent, None).1, Some("Merci Jeff.".into()));
+        assert!(!w.may_learn(End::Sent, None), "R7: never read again");
+        // Emptied by a reading, the final one failed: kept, not taught.
+        let (mut w, t) = watch("Salut Paul.", "", "");
+        w.read(t(250), Some("Salut Paul."));
+        w.read(t(550), Some(""));
+        assert!(!w.may_learn(End::Emptied, None));
+        assert!(w.may_learn(End::Emptied, Some("")));
+    }
+
+    /// Codex review of the claude.ai fix: emptied by a successful reading, a
+    /// failed final reading loses nothing.
+    #[test]
+    fn emptied_then_a_failed_final_reading_keeps_the_text() {
+        let (mut w, t) = watch("Salut Paul.", "", "");
+        w.read(t(250), Some("Salut Paul."));
+        assert_eq!(w.read(t(550), Some("")), Some(End::Emptied));
+        assert_eq!(
+            w.kept(End::Emptied, None),
+            (End::Emptied, Some("Salut Paul.".into()))
+        );
+    }
+
+    /// Third review: the dictation erased between two texts still there, then
+    /// the next dictation: nothing kept, not the fix read before.
+    #[test]
+    fn a_dictation_erased_between_its_anchors_keeps_nothing() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = Watch::new("Merci Jev.", false, "Objet : ", "\nSignature", t0);
+        w.read(at(250), Some("Objet : Merci Jev.\nSignature"));
+        w.read(at(550), Some("Objet : Merci Jeff.\nSignature"));
+        assert_eq!(
+            w.kept(End::NextDictation, Some("Objet : \nSignature")),
+            (End::NextDictation, None)
         );
     }
 
@@ -2938,5 +4494,123 @@ footer",
             .push(word("Jev", "Jeff", 5, 0, WordKind::Term, true));
         assert!(mark_used(&mut m, "merci jeff", "Merci Jeff.", 7));
         assert_eq!((m.words[0].last_seen, m.words[0].used), (7, 0));
+    }
+
+    /// Plan 3, rule 4: the 17 wrong kept texts of 24/11 are refused, real
+    /// corrections and a largely rewritten mail are kept.
+    #[test]
+    fn plausible_keeps_corrections_and_refuses_other_texts() {
+        let mail = "Bonjour à tous, ".repeat(35);
+        for (inserted, kept, expected) in [
+            ("Je veux.", mail.as_str(), false),
+            (
+                "Et pourquoi as-tu besoin d'un workflow ?",
+                "Ask Codex to do anything",
+                false,
+            ),
+            ("Alors je vais utiliser Kubernetes.", "a", false),
+            (
+                "Je vais utiliser Langfuse pour ça.",
+                "Je vais utiliser",
+                false,
+            ),
+            ("Comment va Yonathan ?", "", false),
+            ("Cloud code", "Claude code", true),
+            ("Grok", "Groq", true),
+            (
+                "dis-moi quels modes existent",
+                "dis-moi quels mods existent",
+                true,
+            ),
+            (
+                "Bonjour Stéphane, je parle des clients et du prix.",
+                "Bonjour Stefan, je parle des clients et des tarifs élevés.",
+                true,
+            ),
+            ("Bonjour,  je viens.", "Bonjour, je viens.", true),
+            // Real kept texts (n° 316, 398): only the final dot went.
+            ("Codex.", "Codex", true),
+            (
+                "de comprendre ce qui se passe.",
+                "de comprendre ce qui se passe",
+                true,
+            ),
+            ("Je vais utiliser Langfuse pour ça.", "Je vais util", false),
+            // Final review: a short technical fix the validator knows.
+            ("point oeuvre", ".env", true),
+            ("Oui.", "Message", false),
+            // Codex review of task 1.
+            ("Hello world again", "Hello, wor", false),
+            ("Yes yes send this", "Yes please close it", false),
+            ("👍", "👍", true),
+            ("!", "!", true),
+            (
+                "well\u{2011}known facts matter here",
+                "well-known evidence helps us",
+                true,
+            ),
+        ] {
+            assert_eq!(
+                plausible(inserted, kept, false),
+                expected,
+                "{inserted:?} → {kept:?}"
+            );
+        }
+    }
+
+    /// Plan 3, rule 16: Gmail or Slack merging blank lines is no correction.
+    #[test]
+    fn whitespace_only_is_not_a_correction() {
+        assert!(!worth_judging(
+            "Bonjour,  je viens.\n\nMerci.",
+            "Bonjour, je viens.\nMerci. "
+        ));
+        assert!(worth_judging("Bonjour Stéphane.", "Bonjour Stefan."));
+        // Too long to send to the judge or the validator.
+        let long = "mot ".repeat(1_100);
+        assert!(!worth_judging(&long, &format!("{long} fin")));
+    }
+
+    /// Plan 3, rule 16: identical ends are skipped, so a long text with one
+    /// word changed aligns as before, and fast.
+    #[test]
+    fn alignment_skips_identical_ends() {
+        let head = "un mot ".repeat(2_500);
+        let a = format!("{head}Grok est là {head}");
+        let b = format!("{head}Groq est là {head}");
+        let (a, b): (Vec<&str>, Vec<&str>) = (
+            a.split_whitespace().collect(),
+            b.split_whitespace().collect(),
+        );
+        let started = Instant::now();
+        let tags = align(&a, &b);
+        assert!(
+            started.elapsed() < Duration::from_millis(300),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(tags.len(), a.len());
+        let changed: Vec<_> = tags.iter().filter(|t| t.0 != Tag::Same).collect();
+        assert_eq!(changed, vec![&(Tag::Sub, Some(5_000), Some(5_000))]);
+        // A repeated word keeps the full table's choice (Codex review of task 1).
+        assert_eq!(
+            align(&["a"], &["a", "a"]),
+            vec![(Tag::Ins, None, Some(0)), (Tag::Same, Some(0), Some(1))]
+        );
+        assert_eq!(
+            candidates("Grok Groq", "Grok Grok Grok"),
+            vec![("Grok".into(), "Groq".into())]
+        );
+        // Same result as the full alignment on a short text.
+        assert_eq!(
+            align(&["a", "Grok", "b", "a"], &["a", "Groq", "b", "c", "a"]),
+            vec![
+                (Tag::Same, Some(0), Some(0)),
+                (Tag::Sub, Some(1), Some(1)),
+                (Tag::Same, Some(2), Some(2)),
+                (Tag::Ins, None, Some(3)),
+                (Tag::Same, Some(3), Some(4)),
+            ]
+        );
     }
 }

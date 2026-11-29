@@ -555,6 +555,21 @@ interface HistoryEntryProps {
   cancelTranscription: (id: number) => Promise<void>;
 }
 
+/** Plan 3: how the watch of a dictation's pasted text ended. */
+const LEARNING_ENDS = new Set([
+  "pending",
+  "nothing",
+  "unreadable",
+  "not_found",
+  "other_text",
+  "focus",
+  "ambiguous",
+  "too_long",
+  "excluded",
+  "learning_off",
+  "no_paste",
+]);
+
 const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
   entry,
   job,
@@ -629,6 +644,15 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
   const handleDeleteEntry = () => deleteAudio(entry.id);
 
   const formattedDate = formatDateTime(String(entry.timestamp), i18n.language);
+  // Older entries and unknown ends show nothing.
+  const end = entry.learning_end ?? "";
+  const learning = end.startsWith("learned:")
+    ? t("settings.history.learning.learned", {
+        words: end.slice("learned:".length),
+      })
+    : LEARNING_ENDS.has(end)
+      ? t(`settings.history.learning.${end}`)
+      : null;
 
   let progressText = t("settings.history.transcribing");
   if (job?.state === "queued") {
@@ -756,6 +780,11 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
             </span>
           )}
           {entry.language && <span>{entry.language}</span>}
+          {learning && (
+            <span className="truncate" title={learning}>
+              {learning}
+            </span>
+          )}
           {entry.source_name && (
             <span
               className="flex items-center gap-1 min-w-0 text-sm text-ink-3"

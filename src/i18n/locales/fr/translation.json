@@ -1079,7 +1079,21 @@
       "audioError": "Impossible de trouver l'audio de cet enregistrement.",
       "openFolderError": "Impossible d'ouvrir le dossier des enregistrements.",
       "deleted": "Entrée supprimée",
-      "retention": "Conservation"
+      "retention": "Conservation",
+      "learning": {
+        "learned": "Appris : {{words}}",
+        "pending": "Leçon en attente",
+        "nothing": "Rien à apprendre",
+        "unreadable": "Pas relu : champ illisible",
+        "not_found": "Pas relu : texte introuvable",
+        "other_text": "Pas relu : autre texte dans le champ",
+        "focus": "Pas relu : fenêtre changée",
+        "ambiguous": "Pas relu : texte présent plusieurs fois",
+        "too_long": "Pas relu : champ trop long",
+        "excluded": "Non suivi : application exclue",
+        "learning_off": "Non suivi : apprentissage désactivé",
+        "no_paste": "Non suivi : rien n'a été collé"
+      }
     },
     "debug": {
       "title": "Débogage",

@@ -53,7 +53,7 @@ type Job = Box<dyn FnOnce(&IUIAutomation) + Send>;
 /// Plan 2: three UIA workers, so none waits behind another. Captures at
 /// release (and Polish) on one; the page walk at key press on its own, so a
 /// slow app can never delay the password check at release; the F80
-/// observation of the pasted field, whose element lives in a thread-local,
+/// observation of the pasted field (its element kept outside the worker),
 /// on the last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lane {
@@ -311,8 +311,9 @@ fn capture_on(
     cap.terminal = terminal;
     cap.excluded = is_excluded(&cap.process, None, apps, domains);
 
-    let base = cap.clone();
     let hwnd_raw = hwnd.0 as isize;
+    cap.window = hwnd_raw;
+    let base = cap.clone();
     let (apps, domains) = (apps.to_vec(), domains.to_vec());
     let (cap, page) = run_on(lane, DEADLINE, move |a| {
         read(
@@ -649,71 +650,156 @@ unsafe fn page_texts(a: &IUIAutomation, focused: &IUIAutomationElement) -> Vec<S
     texts
 }
 
-thread_local! {
-    /// The field under observation, kept on the UIA worker that read it.
-    static WATCHED: std::cell::RefCell<Option<IUIAutomationElement>> = const { std::cell::RefCell::new(None) };
+/// A UI Automation element read from any lane's worker: they all live in
+/// the multithreaded apartment, where UIA's proxies are agile.
+struct Agile(IUIAutomationElement);
+// SAFETY: UIA client proxies are free-threaded in the MTA every worker joins.
+unsafe impl Send for Agile {}
+
+/// The field under observation and its generation, outside the worker's
+/// thread-locals: a worker replaced after a timeout no longer loses it.
+static WATCHED: Mutex<Option<(u64, Watched)>> = Mutex::new(None);
+
+/// The watched field, with its label and help as they were when the watch
+/// began (plan 3, rule 12): a placeholder back in it after a send reads empty.
+struct Watched {
+    el: Agile,
+    name: String,
+    help: String,
 }
 
-/// Longest field text read during an observation (PAR §7.1: 15 000).
-const WATCH_CHARS: i32 = 15_000;
+/// What `slot` holds for observation `generation`: never a newer one's field.
+fn for_generation<T>(slot: &Option<(u64, T)>, generation: u64) -> Option<&T> {
+    slot.as_ref()
+        .filter(|(g, _)| *g == generation)
+        .map(|(_, t)| t)
+}
 
-pub fn watch_focused() -> bool {
-    run(DEADLINE, |a| {
-        // SAFETY: live COM interfaces on the worker thread.
+/// Puts observation `generation`'s field in `slot` unless a newer one is
+/// there (a start answering after its deadline); hands back what leaves,
+/// the old field or this one, to release once the lock is gone.
+fn publish<T>(slot: &mut Option<(u64, T)>, generation: u64, item: T) -> Option<(u64, T)> {
+    if slot.as_ref().is_some_and(|(g, _)| *g > generation) {
+        return Some((generation, item));
+    }
+    slot.replace((generation, item))
+}
+
+/// One more than the limit: a field of exactly 50 000 chars is read whole.
+const READ_CHARS: i32 = super::WATCH_CHARS as i32 + 1;
+
+pub fn watch_focused(generation: u64, window: isize) -> Result<(), &'static str> {
+    run(DEADLINE, move |a| {
+        // Checked where the element is taken, so it is that window's.
+        // SAFETY: a plain Win32 query, then live COM interfaces on the worker.
+        let elsewhere = || window != 0 && unsafe { GetForegroundWindow() }.0 as isize != window;
+        if elsewhere() {
+            return Err("focus");
+        }
         let el = unsafe { a.GetFocusedElement().ok() }
-            .filter(|f| unsafe { !f.CurrentIsPassword().is_ok_and(|b| b.as_bool()) });
-        let ok = el.is_some();
-        WATCHED.with(|w| *w.borrow_mut() = el);
-        ok
+            .filter(|f| unsafe { !f.CurrentIsPassword().is_ok_and(|b| b.as_bool()) })
+            .ok_or("field")?;
+        // Alt-Tab between the two calls: the element must be that window's.
+        if elsewhere() {
+            return Err("focus");
+        }
+        let (name, help) = unsafe { (bstr(el.CurrentName()), bstr(el.CurrentHelpText())) };
+        let gone = publish(
+            &mut WATCHED.lock().unwrap_or_else(|e| e.into_inner()),
+            generation,
+            Watched {
+                el: Agile(el),
+                name,
+                help,
+            },
+        );
+        drop(gone);
+        Ok(())
     })
+    .unwrap_or(Err("field"))
+}
+
+/// `tail`: the last `READ_CHARS` instead of the first (a terminal's
+/// dictation sits at the bottom of its scrollback). A field longer than
+/// that comes back cut: the observation ends it as too long.
+pub fn read_watched(generation: u64, tail: bool) -> Option<String> {
+    run(DEADLINE, move |_| {
+        let (el, name, help) = {
+            let slot = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+            let w = for_generation(&slot, generation)?;
+            (w.el.0.clone(), w.name.clone(), w.help.clone())
+        };
+        // SAFETY: live COM interfaces on the worker thread.
+        // TextPattern first, as the capture whose anchors are matched here
+        // (and as Wispr); ValuePattern only when there's none.
+        unsafe {
+            let tail_of = |r: IUIAutomationTextRange| -> Option<IUIAutomationTextRange> {
+                if tail {
+                    r.MoveEndpointByRange(
+                        TextPatternRangeEndpoint_Start,
+                        &r,
+                        TextPatternRangeEndpoint_End,
+                    )
+                    .ok()?;
+                    r.MoveEndpointByUnit(
+                        TextPatternRangeEndpoint_Start,
+                        TextUnit_Character,
+                        -READ_CHARS,
+                    )
+                    .ok()?;
+                }
+                Some(r)
+            };
+            let text = match el
+                .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+                .ok()
+                .and_then(|tp| tp.DocumentRange().ok())
+                .and_then(tail_of)
+                .and_then(|r| r.GetText(READ_CHARS).ok())
+            {
+                Some(text) => text.to_string(),
+                None => el
+                    .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                    .ok()?
+                    .CurrentValue()
+                    .ok()?
+                    .to_string(),
+            };
+            // Plan 3 (J A2): a field back to its placeholder after a send is empty.
+            Some(if super::is_placeholder(&text, &name, &help) {
+                String::new()
+            } else {
+                normalize_newlines(&text)
+            })
+        }
+    })
+    .flatten()
+}
+
+/// UI Automation's "element not available": the element left its page.
+const ELEMENT_NOT_AVAILABLE: u32 = 0x8004_0201;
+
+/// The watched field of `generation` no longer exists (claude.ai replaces
+/// its input when it sends), unlike a reading that timed out.
+pub fn watched_gone(generation: u64) -> bool {
+    run(DEADLINE, move |_| {
+        let el = {
+            let slot = WATCHED.lock().unwrap_or_else(|e| e.into_inner());
+            for_generation(&slot, generation)?.el.0.clone()
+        };
+        // SAFETY: a live COM interface on the worker thread.
+        let probe = unsafe { el.CurrentProcessId() };
+        Some(probe.is_err_and(|e| e.code().0 as u32 == ELEMENT_NOT_AVAILABLE))
+    })
+    .flatten()
     .unwrap_or(false)
 }
 
-/// `tail`: the last `WATCH_CHARS` instead of the first (a terminal's
-/// dictation sits at the bottom of its scrollback).
-pub fn read_watched(tail: bool) -> Option<String> {
-    run(DEADLINE, move |_| {
-        WATCHED.with(|w| {
-            let el = w.borrow().clone()?;
-            // SAFETY: live COM interfaces on the worker thread.
-            // TextPattern first, as the capture whose anchors are matched here
-            // (and as Wispr); ValuePattern only when there's none.
-            unsafe {
-                let tail_of = |r: IUIAutomationTextRange| -> Option<IUIAutomationTextRange> {
-                    if tail {
-                        r.MoveEndpointByRange(
-                            TextPatternRangeEndpoint_Start,
-                            &r,
-                            TextPatternRangeEndpoint_End,
-                        )
-                        .ok()?;
-                        r.MoveEndpointByUnit(
-                            TextPatternRangeEndpoint_Start,
-                            TextUnit_Character,
-                            -WATCH_CHARS,
-                        )
-                        .ok()?;
-                    }
-                    Some(r)
-                };
-                if let Some(text) = el
-                    .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
-                    .ok()
-                    .and_then(|tp| tp.DocumentRange().ok())
-                    .and_then(tail_of)
-                    .and_then(|r| r.GetText(WATCH_CHARS).ok())
-                {
-                    return Some(normalize_newlines(&text.to_string()));
-                }
-                let v = el
-                    .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
-                    .ok()?;
-                let s = v.CurrentValue().ok()?.to_string();
-                (s.chars().count() <= WATCH_CHARS as usize).then(|| normalize_newlines(&s))
-            }
-        })
-    })
-    .flatten()
+/// Enter is held down now: its high bit, the only reliable one (plan 3, J C6).
+pub fn enter_down() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_RETURN};
+    // SAFETY: a plain Win32 query.
+    unsafe { GetAsyncKeyState(VK_RETURN.0 as i32) as u16 & 0x8000 != 0 }
 }
 
 #[cfg(test)]
@@ -736,6 +822,28 @@ mod tests {
             assert_eq!(stuck, None);
             assert_eq!(run_on(lane, Duration::from_millis(1_000), |_| 2), Some(2));
         }
+    }
+
+    /// Codex review of task 2: a start that answers late never replaces a
+    /// newer observation's field; what is replaced or refused is handed back.
+    #[test]
+    fn a_late_start_never_replaces_a_newer_watch() {
+        let mut slot = Some((2u64, "B"));
+        assert_eq!(super::publish(&mut slot, 1, "A"), Some((1, "A")));
+        assert_eq!(slot, Some((2, "B")));
+        assert_eq!(super::publish(&mut slot, 3, "C"), Some((2, "B")));
+        assert_eq!(slot, Some((3, "C")));
+        let mut empty = None;
+        assert_eq!(super::publish(&mut empty, 1, "A"), None);
+    }
+
+    /// Plan 3: an older observation never reads the field a newer one watches.
+    #[test]
+    fn an_old_watch_never_reads_the_new_field() {
+        let slot = Some((2u64, "new field"));
+        assert_eq!(super::for_generation(&slot, 1), None);
+        assert_eq!(super::for_generation(&slot, 2), Some(&"new field"));
+        assert_eq!(super::for_generation::<&str>(&None, 2), None);
     }
 
     /// Plan 2: a stuck key press reading never holds up the release check.

@@ -130,9 +130,8 @@ pub(crate) fn judge_schema(
     (groq_gpt_oss || p.supports_structured_output).then_some(schema)
 }
 
-/// Seconds between the tries of a style lesson: nobody waits for it.
-/// shortcut: tries live in memory, quitting drops them; store the lesson if
-/// lost ones still show in the log.
+/// Seconds between the tries of a style lesson: nobody waits for it. A lesson
+/// they don't get answered stays in memory for the next start (plan 3).
 const STYLE_RETRIES: &[u64] = &[5, 30, 120, 600, 3_600, 14_400];
 /// A word is short: past these the validator's local fallback decides.
 pub(crate) const WORD_RETRIES: &[u64] = &[5, 30];
@@ -179,6 +178,8 @@ where
 
 /// Asks the learning model in the background, with retries (the validator and
 /// the judge). Settings are read at each try: switching learning off stops it.
+/// `still`: checked before each try; false stops (a deleted dictation's
+/// lesson is never sent again).
 pub(crate) async fn ask(
     app: &AppHandle,
     who: &str,
@@ -186,6 +187,7 @@ pub(crate) async fn ask(
     message: &str,
     schema: serde_json::Value,
     delays: &[u64],
+    still: &(dyn Fn() -> bool + Sync),
 ) -> Option<String> {
     let list = schema["required"][0]
         .as_str()
@@ -194,6 +196,10 @@ pub(crate) async fn ask(
     let reply = with_retries(delays, |strict| {
         let (schema, list) = (schema.clone(), list.clone());
         async move {
+            if !still() {
+                log::debug!("Learning: {who} skipped (no longer wanted)");
+                return Try::Stop;
+            }
             let settings = crate::settings::get_settings(app);
             // The user's switch for LLM learning, and context sending, both hold.
             if !judge_allowed(&settings) {
@@ -261,17 +267,26 @@ fn json_body(reply: &str) -> Option<&str> {
         .then_some(json)
 }
 
-pub async fn run(app: AppHandle, inserted: String, kept: String, app_name: String) {
+/// Asks the judge about `lesson`, already kept in memory: a lesson cleared
+/// since is never brought back.
+pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
+    let crate::learning::Lesson {
+        inserted,
+        kept,
+        app: app_name,
+        history_id,
+        ..
+    } = &lesson;
     let rules = crate::learning::all_rules(&app);
     let past = {
         use tauri::Manager;
         let now = chrono::Utc::now().timestamp();
         app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>()
             .past_dictations(now - 30 * 86_400)
-            .map(|p| crate::recall::similar_dictations(&p, &kept, &app_name, now))
+            .map(|p| crate::recall::similar_dictations(&p, kept, app_name, now))
             .unwrap_or_default()
     };
-    let message = judge_message(&inserted, &kept, &app_name, &rules, &past);
+    let message = judge_message(inserted, kept, app_name, &rules, &past);
     let Some(reply) = ask(
         &app,
         "judge",
@@ -279,6 +294,7 @@ pub async fn run(app: AppHandle, inserted: String, kept: String, app_name: Strin
         &message,
         schema(),
         STYLE_RETRIES,
+        &|| crate::learning::lesson_kept(&app, &lesson),
     )
     .await
     else {
@@ -286,12 +302,41 @@ pub async fn run(app: AppHandle, inserted: String, kept: String, app_name: Strin
     };
     let verdicts = parse_verdicts(&reply);
     log::debug!("Learning: judge returned {} item(s)", verdicts.len());
-    crate::learning::record_verdicts(&app, &verdicts, &rules);
+    if no_answer(&reply, &verdicts) {
+        log::warn!("Learning: judge items unreadable, the lesson stays");
+        return;
+    }
+    let Some(news) = crate::learning::record_verdicts(&app, &lesson, &verdicts, &rules) else {
+        return;
+    };
+    crate::learning::mark_end(
+        &app,
+        *history_id,
+        &crate::learning::learned_end(&news),
+        Some("pending"),
+    );
+}
+
+/// Items came back but none could be read: no answer, the lesson stays.
+fn no_answer(reply: &str, verdicts: &[Verdict]) -> bool {
+    verdicts.is_empty()
+        && json_body(reply)
+            .and_then(|j| serde_json::from_str::<serde_json::Value>(j).ok())
+            .is_some_and(|v| v["items"].as_array().is_some_and(|a| !a.is_empty()))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Codex review of the fixes: items none could be read are no answer.
+    #[test]
+    fn an_unreadable_answer_keeps_the_lesson() {
+        let weird = r#"{"items":[{"kind":"weird"}]}"#;
+        assert!(no_answer(weird, &parse_verdicts(weird)));
+        let none = r#"{"items":[]}"#;
+        assert!(!no_answer(none, &parse_verdicts(none)));
+    }
 
     #[test]
     fn the_judge_only_uses_what_a_provider_can_answer() {

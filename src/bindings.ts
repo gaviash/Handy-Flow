@@ -1782,7 +1782,12 @@ language_source: LanguageSource | null;
 /**
  * Handy Adaptive (F109): the app (and site) the dictation went to.
  */
-app: string | null }
+app: string | null; 
+/**
+ * How the watch of the pasted text ended (plan 3): "learned:<words>",
+ * "pending", "nothing", or why nothing was read ("unreadable"…).
+ */
+learning_end: string | null }
 export type HistoryUpdatePayload = { action: "added"; entry: HistoryEntry } | { action: "updated"; entry: HistoryEntry } | { action: "deleted"; id: number } | { action: "toggled"; id: number }
 /**
  * Result of changing keyboard implementation
