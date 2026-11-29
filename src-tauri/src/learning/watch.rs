@@ -4,7 +4,7 @@
 
 use std::time::{Duration, Instant};
 
-use super::{
+use super::text::{
     align, copies, locate, locate_tail, mismatch, plausible, region, region_near, unify, Located,
 };
 
