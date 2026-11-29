@@ -1013,6 +1013,82 @@ fn not_pasted(sensitive: bool, excluded: bool, learning: bool) -> Option<&'stati
     })
 }
 
+/// Plan 3: what follows a paste for learning, decided before the paste runs.
+struct WatchPlan {
+    history_id: Option<i64>,
+    /// What was pasted: it counts a use of the learned words it holds.
+    kept: String,
+    /// The field, text, history entry and app to watch; `None`: not watched.
+    observed: Option<(crate::context::Field, String, Option<i64>, String)>,
+    /// What the history says when the paste worked but isn't watched; no
+    /// field read (context off): unreadable.
+    unwatched: Option<&'static str>,
+    /// What it says when the paste was skipped (excluded app) or failed.
+    skipped_why: Option<&'static str>,
+    failed_why: Option<&'static str>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn watch_plan(
+    sensitive: bool,
+    excluded: bool,
+    unchecked: bool,
+    paste_on: bool,
+    learning: bool,
+    field: Option<crate::context::Field>,
+    final_text: &str,
+    history_id: Option<i64>,
+    observed_app: String,
+) -> WatchPlan {
+    let watch = why_unwatched(sensitive, excluded, unchecked, paste_on, learning);
+    let unwatched = match (&watch, &field) {
+        (Ok(()), Some(_)) => None,
+        (Ok(()), None) => Some("unreadable"),
+        (Err(why), _) => *why,
+    };
+    let observed = field
+        .filter(|_| watch.is_ok())
+        .map(|f| (f, final_text.to_string(), history_id, observed_app));
+    WatchPlan {
+        history_id,
+        kept: final_text.to_string(),
+        observed,
+        unwatched,
+        skipped_why: not_pasted(sensitive, true, learning),
+        failed_why: not_pasted(sensitive, false, learning),
+    }
+}
+
+/// Plan 3: after the paste, the history says why the text isn't watched; a
+/// pasted text counts a use of its learned words and is watched for the
+/// user's corrections.
+fn follow_paste(
+    app: &AppHandle,
+    pasted: &Result<utils::PasteOutcome, Option<String>>,
+    plan: &WatchPlan,
+    spoken: &str,
+    terminal: bool,
+    window: isize,
+) {
+    // Not pasted, so not watched: the history says why.
+    let not_watched = match pasted {
+        Ok(utils::PasteOutcome::Pasted) => None,
+        Err(None) => plan.skipped_why,
+        _ => plan.failed_why,
+    };
+    if let Some(why) = not_watched {
+        crate::learning::mark_end(app, plan.history_id, why, None);
+    }
+    if let Ok(utils::PasteOutcome::Pasted) = pasted {
+        crate::learning::touch_used(app, spoken, &plan.kept);
+        if let Some((f, text, id, app_name)) = &plan.observed {
+            crate::learning::observe(app, f, text, *id, app_name.clone(), terminal, window);
+        } else if let Some(why) = plan.unwatched {
+            crate::learning::mark_end(app, plan.history_id, why, None);
+        }
+    }
+}
+
 /// Only a known password field or an excluded app/site stops the rewrite:
 /// a check that couldn't be made (unknown site, unanswered password check)
 /// must not leave the dictation raw.
@@ -1869,32 +1945,18 @@ impl ShortcutAction for TranscribeAction {
                                 let hm_for_paste = Arc::clone(&hm);
                                 let wav_path_for_paste = wav_path_for_verify.clone();
                                 // F80: the pasted text is watched for the user's corrections.
-                                let watch = why_unwatched(
+                                let plan = watch_plan(
                                     sensitive,
                                     excluded,
                                     unchecked,
                                     get_settings(&ah).paste_method
                                         != crate::settings::PasteMethod::None,
                                     get_settings(&ah).learning_enabled,
+                                    field.clone(),
+                                    &final_text,
+                                    history_id,
+                                    observed_app,
                                 );
-                                let learning = get_settings(&ah).learning_enabled;
-                                let (skipped_why, failed_why) = (
-                                    not_pasted(sensitive, true, learning),
-                                    not_pasted(sensitive, false, learning),
-                                );
-                                // Plan 3: what the history says when it isn't
-                                // watched; no field read (context off): unreadable.
-                                let unwatched = match (&watch, &field) {
-                                    (Ok(()), Some(_)) => None,
-                                    (Ok(()), None) => Some("unreadable"),
-                                    (Err(why), _) => *why,
-                                };
-                                let observed = field
-                                    .clone()
-                                    .filter(|_| watch.is_ok())
-                                    .map(|f| (f, final_text.clone(), history_id, observed_app));
-                                // What was pasted counts the learned words it holds.
-                                let kept = final_text.clone();
                                 // Taken before the paste thread exists, and so
                                 // before the next session can start.
                                 let session = RECORDING_SESSION.load(Ordering::SeqCst);
@@ -1945,17 +2007,9 @@ impl ShortcutAction for TranscribeAction {
                                             set_tray_state(&ah_clone, TrayIconState::Idle);
                                             return;
                                         }
-                                        // Plan 3: not pasted, so not watched: the history says why.
-                                        let not_watched = match &pasted {
-                                            Ok(utils::PasteOutcome::Pasted) => None,
-                                            Err(None) => skipped_why,
-                                            _ => failed_why,
-                                        };
-                                        if let Some(why) = not_watched {
-                                            crate::learning::mark_end(
-                                                &ah_clone, history_id, why, None,
-                                            );
-                                        }
+                                        follow_paste(
+                                            &ah_clone, &pasted, &plan, &spoken, terminal, window,
+                                        );
                                         let (outcome, notice) = match pasted {
                                             Err(None) => (
                                                 TranscriptionOutcome::Failed,
@@ -1969,24 +2023,6 @@ impl ShortcutAction for TranscribeAction {
                                                     "Text pasted successfully in {:?}",
                                                     paste_time.elapsed()
                                                 );
-                                                crate::learning::touch_used(
-                                                    &ah_clone, &spoken, &kept,
-                                                );
-                                                if let Some((f, text, id, app)) = &observed {
-                                                    crate::learning::observe(
-                                                        &ah_clone,
-                                                        f,
-                                                        text,
-                                                        *id,
-                                                        app.clone(),
-                                                        terminal,
-                                                        window,
-                                                    );
-                                                } else if let Some(why) = unwatched {
-                                                    crate::learning::mark_end(
-                                                        &ah_clone, history_id, why, None,
-                                                    );
-                                                }
                                                 // Leave a newer session's notice alone.
                                                 if owns_ui() {
                                                     notices::clear(
@@ -2745,6 +2781,69 @@ mod tests {
         assert_eq!(
             super::merge_asr_report(None, || None, Some(true)).map(|r| r.model),
             None
+        );
+    }
+
+    /// Plan 16, task 7: what follows a paste, decided before the paste runs.
+    /// Arguments: sensitive, excluded, unchecked, paste on, learning on.
+    fn plan(flags: (bool, bool, bool, bool, bool), field: bool) -> super::WatchPlan {
+        let (sensitive, excluded, unchecked, paste_on, learning) = flags;
+        super::watch_plan(
+            sensitive,
+            excluded,
+            unchecked,
+            paste_on,
+            learning,
+            field.then(crate::context::Field::default),
+            "Merci Jev.",
+            Some(7),
+            "code".into(),
+        )
+    }
+
+    #[test]
+    fn a_password_field_is_never_watched_nor_named() {
+        let p = plan((true, false, false, true, true), true);
+        assert!(p.observed.is_none());
+        assert_eq!(
+            (p.unwatched, p.skipped_why, p.failed_why),
+            (None, None, None)
+        );
+    }
+
+    #[test]
+    fn a_pasted_dictation_in_a_readable_field_is_watched() {
+        let p = plan((false, false, false, true, true), true);
+        let (_, text, id, app) = p.observed.expect("watched");
+        assert_eq!(
+            (text.as_str(), id, app.as_str()),
+            ("Merci Jev.", Some(7), "code")
+        );
+        assert_eq!(p.unwatched, None);
+        assert_eq!(
+            (p.skipped_why, p.failed_why),
+            (Some("excluded"), Some("no_paste"))
+        );
+        assert_eq!((p.history_id, p.kept.as_str()), (Some(7), "Merci Jev."));
+    }
+
+    #[test]
+    fn an_unwatched_paste_says_why_in_the_history() {
+        for (flags, field, why) in [
+            ((false, true, false, true, true), true, "excluded"),
+            ((false, false, true, true, true), true, "unreadable"),
+            ((false, false, false, true, true), false, "unreadable"),
+            ((false, false, false, false, true), true, "no_paste"),
+            ((false, false, false, true, false), true, "learning_off"),
+        ] {
+            let p = plan(flags, field);
+            assert!(p.observed.is_none(), "{why}");
+            assert_eq!(p.unwatched, Some(why));
+        }
+        let off = plan((false, false, false, true, false), true);
+        assert_eq!(
+            (off.skipped_why, off.failed_why),
+            (Some("learning_off"), Some("learning_off"))
         );
     }
 }
