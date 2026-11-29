@@ -65,8 +65,13 @@ pub fn distance(a: &str, b: &str) -> f64 {
 /// substitution costs the normalized character distance, so "Jon" aligns
 /// with "John" instead of a deletion plus an insertion.
 pub fn align(inserted: &[&str], fin: &[&str]) -> Vec<(Tag, Option<usize>, Option<usize>)> {
-    // Identical words at both ends align as themselves: only the middle
-    // pays the n×m table (a long mail with one fix took seconds).
+    // shortcut: past 250 000 cells (a long mail), identical words at both
+    // ends align as themselves, which may break a tie between repeated words
+    // differently; the full table took seconds there. Upgrade: a linear-space
+    // alignment if long texts ever need the exact choice.
+    if inserted.len() * fin.len() <= 250_000 {
+        return align_middle(inserted, fin);
+    }
     let pre = inserted.iter().zip(fin).take_while(|(a, b)| a == b).count();
     let suf = inserted[pre..]
         .iter()
@@ -1539,15 +1544,17 @@ pub fn mismatch(text: &str, inserted: &str) -> String {
 /// Plan 3's words: split on blanks, apostrophes and hyphens, lowercased,
 /// letters and digits only.
 fn plain_words(s: &str) -> Vec<String> {
-    s.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '\u{2019}' | '-'))
-        .map(|w| {
-            w.chars()
-                .filter(|c| c.is_alphanumeric())
-                .flat_map(char::to_lowercase)
-                .collect::<String>()
-        })
-        .filter(|w| !w.is_empty())
-        .collect()
+    s.split(|c: char| {
+        c.is_whitespace() || matches!(c, '\'' | '\u{2019}' | '-' | '\u{2010}' | '\u{2011}')
+    })
+    .map(|w| {
+        w.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    })
+    .filter(|w| !w.is_empty())
+    .collect()
 }
 
 /// Plan 3, rule 4 (W5): whether `kept` can be what the user kept of the
@@ -1561,14 +1568,30 @@ pub fn plausible(inserted: &str, kept: &str) -> bool {
     if kept.is_empty() || k < n * 0.25 || k > n * 4.0 {
         return false;
     }
+    if inserted == kept {
+        return true; // "👍" has no word to compare
+    }
     let (a, b) = (plain_words(inserted), plain_words(kept));
-    // Words lost at the end, or a word cut short; a dropped final dot is no erase.
-    let erasing =
-        (b.len() < a.len() && a.starts_with(&b)) || (inserted.starts_with(kept) && a != b);
+    // Words lost at the end, the last one maybe cut short ("Hello, wor"); a
+    // dropped final dot is no erase.
+    let erasing = a != b
+        && b.split_last().is_some_and(|(cut, whole)| {
+            a.len() >= b.len() && a.starts_with(whole) && a[whole.len()].starts_with(cut.as_str())
+        });
     if erasing || a.is_empty() {
         return false;
     }
-    let shared = a.iter().filter(|w| b.contains(w)).count() as f64;
+    // Each kept word counts once: "Yes yes" → "Yes please" keeps one.
+    let mut left = b.clone();
+    let shared = a
+        .iter()
+        .filter(|w| {
+            left.iter()
+                .position(|x| x == *w)
+                .map(|i| left.swap_remove(i))
+                .is_some()
+        })
+        .count() as f64;
     shared >= a.len() as f64 * 0.35 || (a.len() <= 3 && distance(&a.join(" "), &b.join(" ")) <= 0.6)
 }
 
@@ -3049,6 +3072,16 @@ footer",
                 true,
             ),
             ("Je vais utiliser Langfuse pour ça.", "Je vais util", false),
+            // Codex review of task 1.
+            ("Hello world again", "Hello, wor", false),
+            ("Yes yes send this", "Yes please close it", false),
+            ("👍", "👍", true),
+            ("!", "!", true),
+            (
+                "well\u{2011}known facts matter here",
+                "well-known evidence helps us",
+                true,
+            ),
         ] {
             assert_eq!(
                 plausible(inserted, kept),
@@ -3092,6 +3125,15 @@ footer",
         assert_eq!(tags.len(), a.len());
         let changed: Vec<_> = tags.iter().filter(|t| t.0 != Tag::Same).collect();
         assert_eq!(changed, vec![&(Tag::Sub, Some(5_000), Some(5_000))]);
+        // A repeated word keeps the full table's choice (Codex review of task 1).
+        assert_eq!(
+            align(&["a"], &["a", "a"]),
+            vec![(Tag::Ins, None, Some(0)), (Tag::Same, Some(0), Some(1))]
+        );
+        assert_eq!(
+            candidates("Grok Groq", "Grok Grok Grok"),
+            vec![("Grok".into(), "Groq".into())]
+        );
         // Same result as the full alignment on a short text.
         assert_eq!(
             align(&["a", "Grok", "b", "a"], &["a", "Groq", "b", "c", "a"]),
