@@ -1,0 +1,566 @@
+use super::*;
+use crate::learning::test_support::word;
+use crate::learning::text::{locate, region, Located};
+use crate::learning::{memory_guard, screen_candidate};
+use std::time::{Duration, Instant};
+
+#[test]
+fn short_technical_terms_are_not_grammar() {
+    assert!(!is_grammar_change("guite", "git"));
+    assert!(!is_grammar_change("NPN", "npm"));
+    // Both common short words: still grammar.
+    assert!(is_grammar_change("et", "est"));
+    assert!(is_grammar_change("ces", "ses"));
+}
+
+#[test]
+fn a_known_word_corrected_again_is_applied_without_the_rewrite() {
+    let mut m = Memory::default();
+    let c = super::candidates("Merci Bérénisse, à demain.", "Merci Bérénice, à demain.");
+    let mut term = c[0].clone();
+    term.kind = WordKind::Term;
+    record_word(&mut m, &term, 0);
+    assert_eq!(replace_heard("Bérénisse", &m.words), "Bérénisse");
+    // Corrected again: memory knows it, but it is one more confirmation.
+    assert!(screen_candidate(&mut m, term, 1).is_err());
+    assert_eq!(replace_heard("Bérénisse", &m.words), "Bérénice");
+}
+
+#[test]
+fn undoing_an_activation_keeps_the_forms_learned_before() {
+    let c = |heard: &str| Candidate {
+        term: "Bérénice".into(),
+        heard: heard.into(),
+        kind: WordKind::Misheard,
+    };
+    let mut m = Memory::default();
+    assert_eq!(record_word(&mut m, &c("Bérénisse"), 0), None);
+    // The second correction activates the word: its news names that form.
+    let news = record_word(&mut m, &c("Bérénise"), 1);
+    let Some(LearnedNews::Word { term, heard }) = news else {
+        panic!("{news:?}");
+    };
+    // The Undo drops this pair only, and the word is pending again.
+    drop_form(&mut m, &term, &heard);
+    assert_eq!(m.words[0].heard, vec!["Bérénisse"]);
+    assert!(!m.words[0].active);
+}
+
+#[test]
+fn undoing_a_new_word_refuses_its_pairs() {
+    let mut m = Memory::default();
+    let c = super::candidates("Merci Jeff, à demain.", "Merci Jev, à demain.");
+    record_word(&mut m, &c[0], 0);
+    forget_word(&mut m, "Jev");
+    assert!(m.words.is_empty());
+    assert_eq!(memory_guard(&m, &c[0]), Some("undone"));
+}
+
+#[test]
+fn entries_say_where_they_come_from() {
+    let mut m = Memory::default();
+    record_word(
+        &mut m,
+        &super::candidates("Merci Jeff.", "Merci Jev.")[0],
+        0,
+    );
+    assert_eq!(m.words[0].source, Source::UserEdits);
+    // Older memory has no source: the user's edits.
+    let l: Learned =
+        serde_json::from_str(r#"{"term":"Qwen","heard":"Quen","count":1,"last_seen":0}"#).unwrap();
+    assert_eq!(l.source, Source::UserEdits);
+}
+
+#[test]
+fn tracks_the_dictation_with_wispr_anchors() {
+    // Notepad: a space joined after the pasted text used to cut the region
+    // at the first space of the field.
+    let pasted = "Concernant le benchmark, est-il meilleur entre Gemma et Quen ?";
+    let field = format!("{pasted} ");
+    let Located::Found(b, a) = locate(&field, pasted, "", "") else {
+        panic!("not found")
+    };
+    assert_eq!(region(&field, &b, &a), Some(pasted));
+    let fixed = "Concernant le benchmark, est-il meilleur entre Gemma et Qwen ? ";
+    let r = region(fixed, &b, &a).unwrap();
+    assert_eq!(
+        candidates(pasted, r.trim()),
+        vec![("Qwen".into(), "Quen".into())]
+    );
+    // Text typed outside the dictation ends the tracking.
+    assert_eq!(region("Bonjour, autre chose", "Bonjour, ", " Merci"), None);
+    // A placeholder read at release doesn't matter: the field is searched.
+    assert_eq!(
+        locate("Salut Quinn.", "Salut Quinn.", "Écrire…", ""),
+        Located::Found(String::new(), String::new())
+    );
+    // Two copies: the one between the anchors read at release.
+    assert_eq!(
+        locate("ok. ok. ok.", "ok.", "ok. ", " ok."),
+        Located::Found("ok. ".into(), " ok.".into())
+    );
+}
+
+#[test]
+fn learns_the_users_vs_code_corrections() {
+    assert_eq!(
+        candidates(
+            "Tu regarderas, j'ai écrit Gma, GPT, OSS, etc.",
+            "Tu regarderas, j'ai écrit Gemma, GPT, OSS, etc."
+        ),
+        vec![("Gemma".into(), "Gma".into())]
+    );
+    // A lowercase correction of a name the ASR capitalized.
+    assert_eq!(
+        candidates(
+            "Alors au final, Coen est meilleur que GPT OSS ou pas ?",
+            "Alors au final, qwen est meilleur que GPT OSS ou pas ?"
+        ),
+        vec![("qwen".into(), "Coen".into())]
+    );
+    // One heard word split in two.
+    assert_eq!(
+        candidates(
+            "Est-ce que GPTOC c'est mieux ou c'est GEMA le meilleur ?",
+            "Est-ce que GPT OSS c'est mieux ou c'est gemma le meilleur ?"
+        ),
+        vec![
+            ("GPT OSS".into(), "GPTOC".into()),
+            ("gemma".into(), "GEMA".into())
+        ]
+    );
+    // Two neighbouring fixes in a list stay two terms.
+    assert_eq!(
+        candidates(
+            "Donc, au niveau du benchmark, entre Quen, GEMA et GPT OSS, c'est quoi le meilleur ?",
+            "donc, au niveau du benchmark, entre Qwen, gemma et GPT OSS, c'est quoi le meilleur ?"
+        ),
+        vec![
+            ("Qwen".into(), "Quen".into()),
+            ("gemma".into(), "GEMA".into())
+        ]
+    );
+    // Still nothing for a lowercase fix of a common word, or a sentence start.
+    assert!(candidates("Je mange une pome ce soir.", "Je mange une pomme ce soir.").is_empty());
+    assert!(candidates("Rapport prêt pour demain.", "Rappel prêt pour demain.").is_empty());
+}
+
+#[test]
+fn learns_names_and_terms_a01_to_a06() {
+    assert_eq!(
+        candidates(
+            "Nous installons Corvanti ce soir.",
+            "Nous installons Quorvantis ce soir."
+        ),
+        vec![("Quorvantis".into(), "Corvanti".into())]
+    );
+    assert_eq!(
+        candidates(
+            "Je travaille avec Kazimierz Bignowski sur le projet.",
+            "Je travaille avec Kasimir Zbignowski sur le projet."
+        ),
+        vec![("Kasimir Zbignowski".into(), "Kazimierz Bignowski".into())]
+    );
+    assert_eq!(
+        candidates(
+            "Le dossier est suivi par Aurélie Kenen.",
+            "Le dossier est suivi par Aurélie Quennehen."
+        ),
+        vec![("Quennehen".into(), "Kenen".into())]
+    );
+    assert!(candidates("Je pars à Paris demain.", "Je pars à PARIS demain.").is_empty()); // A04
+    assert!(candidates(
+        "Nous devons absolument terminer le rapport avant la réunion de jeudi prochain avec Paul.",
+        "Merci de m'envoyer les chiffres dès que possible, on en reparle ensemble."
+    )
+    .is_empty()); // A05
+    assert!(candidates("Rien ne change ici.", "Rien ne change ici.").is_empty());
+    // A06
+}
+
+#[test]
+fn rejects_meaning_grammar_and_truncation() {
+    assert!(candidates("La réunion est mardi matin.", "La réunion est jeudi matin.").is_empty()); // L04
+    assert!(candidates("Le projet avance bien.", "Le projets avance bien.").is_empty()); // L05
+    assert!(candidates(
+        "Quelle heure est-il maintenant ?",
+        "Kelmorine heure est-il maintenant ?"
+    )
+    .is_empty()); // L07
+    assert!(candidates("Salut Maximilien, ça va ?", "Salut Max, ça va ?").is_empty()); // S42
+    assert!(candidates("Projet avance bien.", "Projets avance bien.").is_empty());
+    assert!(candidates("Merci Jean. Projet validé.", "Merci Jean. Projets validé.").is_empty());
+    assert_eq!(
+        candidates(
+            "on migre la base postgéré demain",
+            "on migre la base PostgreSQL demain"
+        ),
+        vec![("PostgreSQL".into(), "postgéré".into())]
+    ); // L03
+}
+
+/// The name/term layer as the tests above knew it: misheard common words
+/// (pending until seen twice) are covered by their own tests below.
+fn candidates(inserted: &str, fin: &str) -> Vec<(String, String)> {
+    super::candidates(inserted, fin)
+        .into_iter()
+        .filter(|c| c.kind == WordKind::Term)
+        .map(|c| (c.term, c.heard))
+        .collect()
+}
+
+#[test]
+fn a_confirmed_term_replaces_a_heard_form_that_is_no_real_word() {
+    let words = [word("Handy Flow", "RandyFlow", 2, 0, WordKind::Term, true)];
+    assert_eq!(
+        replace_heard("Ouvre RandyFlow.", &words),
+        "Ouvre Handy Flow."
+    );
+    assert_eq!(replace_heard("ouvre randyflow", &words), "ouvre Handy Flow");
+}
+
+#[test]
+fn a_heard_form_that_is_a_real_word_is_never_replaced_blindly() {
+    // Without the LLM there is no context check: "cloud", "Jeff" stay.
+    let words = [
+        word("Claude", "Cloud", 5, 0, WordKind::Term, true),
+        word("Jev", "Jeff", 5, 0, WordKind::Term, true),
+    ];
+    assert_eq!(
+        replace_heard("On héberge ça dans le cloud. Merci Jeff.", &words),
+        "On héberge ça dans le cloud. Merci Jeff."
+    );
+}
+
+#[test]
+fn pending_misheard_or_once_seen_words_never_replace() {
+    let words = [
+        word("Handy Flow", "RandyFlow", 1, 0, WordKind::Term, true),
+        word("SuperApp", "SuprApp2", 3, 0, WordKind::Misheard, true),
+        word("Broker Name", "BrokerName", 3, 0, WordKind::Term, false),
+    ];
+    let t = "RandyFlow SuprApp2 BrokerName";
+    assert_eq!(replace_heard(t, &words), t);
+}
+
+#[test]
+fn only_whole_words_are_replaced() {
+    let words = [word("Handy Flow", "RandyFlow", 2, 0, WordKind::Term, true)];
+    assert_eq!(replace_heard("RandyFlows", &words), "RandyFlows");
+}
+
+#[test]
+fn adjacent_heard_forms_are_all_replaced() {
+    let words = [word("Handy Flow", "RandyFlow", 2, 0, WordKind::Term, true)];
+    assert_eq!(
+        replace_heard("RandyFlow RandyFlow", &words),
+        "Handy Flow Handy Flow"
+    );
+}
+
+const A05_PASTED: &str =
+    "Nous allons organiser une réunion la semaine prochaine pour parler du budget.";
+const A05_EDITED: &str =
+    "Finalement on annule tout et on reprend le dossier en janvier avec une autre equipe.";
+
+#[test]
+fn golden_alignment_cases() {
+    let pair = |t: &str, h: &str| vec![(t.to_string(), h.to_string())];
+    assert_eq!(
+        candidates(
+            "Nous installons Corvanti ce soir.",
+            "Nous installons Quorvantis ce soir."
+        ),
+        pair("Quorvantis", "Corvanti")
+    ); // A01
+    assert_eq!(
+        candidates(
+            "Le dossier est suivi par Aurélie Kenen.",
+            "Le dossier est suivi par Aurélie Quennehen."
+        ),
+        pair("Quennehen", "Kenen")
+    ); // A03
+    assert!(super::candidates("Je pars à Paris demain.", "Je pars à PARIS demain.").is_empty()); // A04
+    assert!(super::candidates(A05_PASTED, A05_EDITED).is_empty()); // A05
+}
+
+#[test]
+fn golden_a02_a_two_word_name_is_learned_as_one_phrase() {
+    // Handy keeps phrase mode on (spec §9.2.0), unlike this Wispr account.
+    assert_eq!(
+        candidates(
+            "Je travaille avec Kazimierz Bignowski sur le projet.",
+            "Je travaille avec Kasimir Zbignowski sur le projet."
+        ),
+        vec![(
+            "Kasimir Zbignowski".to_string(),
+            "Kazimierz Bignowski".to_string()
+        )]
+    );
+}
+
+#[test]
+fn a_one_word_dictation_can_be_corrected() {
+    // Internal capital: a term even at the start of the field.
+    assert_eq!(
+        candidates("Postgre", "PostgreSQL"),
+        vec![("PostgreSQL".to_string(), "Postgre".to_string())]
+    );
+}
+
+#[test]
+fn typing_after_the_dictation_is_not_a_rewrite() {
+    assert_eq!(
+        candidates(
+            "Merci Jeff.",
+            "Merci Jev. Et voici une longue suite tapée ensuite au clavier"
+        ),
+        vec![("Jev".to_string(), "Jeff".to_string())]
+    );
+}
+
+#[test]
+fn a_name_may_extend_what_was_heard_but_not_truncate_it() {
+    // L01 (E218): Wispr learns Jordane←Jordan. E227: a truncated name is refused.
+    assert_eq!(
+        candidates("Merci Jordan, à demain.", "Merci Jordane, à demain."),
+        vec![("Jordane".to_string(), "Jordan".to_string())]
+    );
+    assert!(super::candidates("Merci Jordane, à demain.", "Merci Jordan, à demain.").is_empty());
+    // A common word keeps the plural/conjugation guard (L05).
+    assert!(super::candidates("Le projet avance bien.", "Le projets avance bien.").is_empty());
+}
+
+#[test]
+fn grammar_changes_are_never_misheard() {
+    for (a, b) in [
+        ("Il et parti hier soir.", "Il est parti hier soir."),
+        ("Il a pris ces affaires.", "Il a pris ses affaires."),
+        ("Je vais le voir demain.", "Je vais la voir demain."),
+        ("On se voit ce soir.", "On se voit se soir."),
+        ("Je l'ai envoyer hier.", "Je l'ai envoyé hier."),
+        ("I think their right.", "I think they're right."),
+        ("It was better then that.", "It was better than that."),
+    ] {
+        assert!(super::candidates(a, b).is_empty(), "{a} -> {b}");
+    }
+    // A misheard common word of 4+ letters still counts.
+    assert_eq!(
+        super::candidates("ouvre le fichier conflig", "ouvre le fichier config").len(),
+        1
+    );
+    // Accepted trade-off: words under 4 letters are no longer learned.
+    assert!(super::candidates("regarde le gag du serveur", "regarde le log du serveur").is_empty());
+}
+
+#[test]
+fn saying_a_heard_form_keeps_the_word() {
+    let mut m = Memory::default();
+    m.words.push(Learned {
+        term: "Qwen".into(),
+        heard: vec!["Quen".into()],
+        count: 1,
+        last_seen: 0,
+        kind: WordKind::Term,
+        active: true,
+        used: 0,
+        source: Default::default(),
+    });
+    assert!(mark_used(&mut m, "on compare quen et gemma", "", 500));
+    assert_eq!(m.words[0].last_seen, 500);
+    assert!(!mark_used(&mut m, "on compare queneau", "", 900)); // not a whole word
+    assert_eq!(m.words[0].last_seen, 500);
+}
+
+#[test]
+fn undo_a_new_form_keeps_the_word() {
+    let c = |heard: &str| Candidate {
+        term: "Qwen".into(),
+        heard: heard.into(),
+        kind: WordKind::Term,
+    };
+    let mut m = Memory::default();
+    let word = LearnedNews::Word {
+        term: "Qwen".into(),
+        heard: "Quen".into(),
+    };
+    assert_eq!(record_word(&mut m, &c("Quen"), 0), Some(word));
+    let form = LearnedNews::Form {
+        term: "Qwen".into(),
+        heard: "Quinn".into(),
+    };
+    assert_eq!(record_word(&mut m, &c("Quinn"), 1), Some(form));
+    drop_form(&mut m, "Qwen", "Quinn");
+    assert_eq!(m.words[0].heard, vec!["Quen"]);
+    drop_form(&mut m, "qwen", "quen");
+    assert!(m.words.is_empty());
+}
+
+#[test]
+fn only_a_plural_or_a_shortened_name_is_guarded_as_an_affix() {
+    // A plural stays local (L05); a name is never shortened (E227).
+    assert!(super::candidates("Le projet avance bien.", "Le projets avance bien.").is_empty());
+    assert!(super::candidates("Merci Jordane, à demain.", "Merci Jordan, à demain.").is_empty());
+    // Another shortened common word goes to the validator.
+    let c = super::candidates("C'est du slope pur.", "C'est du slop pur.");
+    assert_eq!(c.len(), 1);
+    assert_eq!((c[0].heard.as_str(), c[0].term.as_str()), ("slope", "slop"));
+}
+
+#[test]
+fn a_short_technical_word_is_a_term_candidate() {
+    // "vu" → "Vue": short, but a term for the validator, never a grammar fix.
+    let c = super::candidates("on code en vu", "on code en Vue");
+    assert_eq!(c.len(), 1);
+    assert_eq!(c[0].kind, WordKind::Term);
+}
+
+#[test]
+fn misheard_common_word_is_learned_after_two_corrections() {
+    let c = super::candidates(
+        "regarde le conflig du serveur",
+        "regarde le config du serveur",
+    );
+    assert_eq!(
+        c,
+        vec![Candidate {
+            term: "config".into(),
+            heard: "conflig".into(),
+            kind: WordKind::Misheard
+        }]
+    );
+    let mut m = Memory::default();
+    assert!(record_word(&mut m, &c[0], 0).is_none());
+    assert!(!m.words[0].active);
+    assert!(record_word(&mut m, &c[0], 1).is_some());
+    assert!(m.words[0].active);
+}
+
+#[test]
+fn meaning_changes_are_never_learned() {
+    assert!(super::candidates("la réunion est mardi", "la réunion est jeudi").is_empty());
+    assert!(super::candidates("je dis oui merci", "je dis non merci").is_empty());
+    assert!(super::candidates("on part à deux", "on part à trois").is_empty());
+}
+
+#[test]
+fn a_word_fixed_twice_in_one_dictation_is_learned() {
+    // "chefo" → "jevu" is far (0.8); with "jeffu" → "jevu" it is a second sighting.
+    let c = super::candidates(
+        "le chefo est prêt et le jeffu aussi",
+        "le jevu est prêt et le jevu aussi",
+    );
+    assert_eq!(c.len(), 2, "{c:?}");
+    let mut m = Memory::default();
+    for x in &c {
+        record_word(&mut m, x, 0);
+    }
+    assert_eq!(m.words.len(), 1);
+    assert!(m.words[0].active);
+    assert_eq!(m.words[0].heard, vec!["chefo", "jeffu"]);
+    // Alone, "chefo" → "jevu" (0.8) goes to the validator; without one it waits.
+    let alone = super::candidates("le chefo est prêt", "le jevu est prêt");
+    assert_eq!(
+        crate::validator::fallback(&alone[0]),
+        crate::validator::Decision::Pending
+    );
+    // Case doesn't split a word in two.
+    record_word(
+        &mut m,
+        &Candidate {
+            term: "Jevu".into(),
+            heard: "jefu".into(),
+            kind: WordKind::Misheard,
+        },
+        1,
+    );
+    assert_eq!(m.words.len(), 1);
+}
+
+#[test]
+fn dictating_a_learned_word_restarts_its_30_days() {
+    let mut m = Memory::default();
+    m.words
+        .push(word("Qwen", "Quen", 1, 0, WordKind::Term, true));
+    m.words
+        .push(word("Node.js", "node jay s", 1, 0, WordKind::Term, true));
+    m.words
+        .push(word("config", "conflig", 1, 0, WordKind::Misheard, false));
+    m.words
+        .push(word("art", "hart", 1, 0, WordKind::Term, true));
+
+    assert!(mark_used(
+        &mut m,
+        "J'utilise qwen et Node.js, le config dit partir.",
+        "",
+        9
+    ));
+    let seen = |t: &str| m.words.iter().find(|w| w.term == t).unwrap().last_seen;
+    assert_eq!(seen("Qwen"), 9);
+    assert_eq!(seen("Node.js"), 9);
+    // Pending: dictating it proves nothing. Inside "partir": not the word.
+    assert_eq!(seen("config"), 0);
+    assert_eq!(seen("art"), 0);
+    assert!(!mark_used(&mut m, "rien ici", "", 10));
+}
+
+#[test]
+fn the_term_in_the_pasted_text_counts_one_use() {
+    let mut m = Memory::default();
+    m.words
+        .push(word("Jev", "Jeff", 5, 0, WordKind::Term, true));
+    assert!(mark_used(&mut m, "merci jeff", "Merci Jev.", 7));
+    assert_eq!(m.words[0].used, 1);
+}
+
+#[test]
+fn a_heard_form_alone_refreshes_but_does_not_count() {
+    let mut m = Memory::default();
+    m.words
+        .push(word("Jev", "Jeff", 5, 0, WordKind::Term, true));
+    assert!(mark_used(&mut m, "merci jeff", "Merci Jeff.", 7));
+    assert_eq!((m.words[0].last_seen, m.words[0].used), (7, 0));
+}
+
+/// Plan 3, rule 16: identical ends are skipped, so a long text with one
+/// word changed aligns as before, and fast.
+#[test]
+fn alignment_skips_identical_ends() {
+    let head = "un mot ".repeat(2_500);
+    let a = format!("{head}Grok est là {head}");
+    let b = format!("{head}Groq est là {head}");
+    let (a, b): (Vec<&str>, Vec<&str>) = (
+        a.split_whitespace().collect(),
+        b.split_whitespace().collect(),
+    );
+    let started = Instant::now();
+    let tags = align(&a, &b);
+    assert!(
+        started.elapsed() < Duration::from_millis(300),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(tags.len(), a.len());
+    let changed: Vec<_> = tags.iter().filter(|t| t.0 != Tag::Same).collect();
+    assert_eq!(changed, vec![&(Tag::Sub, Some(5_000), Some(5_000))]);
+    // A repeated word keeps the full table's choice (Codex review of task 1).
+    assert_eq!(
+        align(&["a"], &["a", "a"]),
+        vec![(Tag::Ins, None, Some(0)), (Tag::Same, Some(0), Some(1))]
+    );
+    assert_eq!(
+        candidates("Grok Groq", "Grok Grok Grok"),
+        vec![("Grok".into(), "Groq".into())]
+    );
+    // Same result as the full alignment on a short text.
+    assert_eq!(
+        align(&["a", "Grok", "b", "a"], &["a", "Groq", "b", "c", "a"]),
+        vec![
+            (Tag::Same, Some(0), Some(0)),
+            (Tag::Sub, Some(1), Some(1)),
+            (Tag::Same, Some(2), Some(2)),
+            (Tag::Ins, None, Some(3)),
+            (Tag::Same, Some(3), Some(4)),
+        ]
+    );
+}
