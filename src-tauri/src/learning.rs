@@ -217,6 +217,102 @@ pub struct Memory {
     /// What learning decided over the last 30 days (EX-7.2).
     #[serde(default)]
     pub events: Vec<Event>,
+    /// Style lessons the judge hasn't answered yet (plan 3, K0).
+    #[serde(default)]
+    pub lessons: Vec<Lesson>,
+}
+
+/// A correction sent to the judge and not answered yet: kept (encrypted, as
+/// the rest of memory) so a refusal or a restart doesn't lose it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Lesson {
+    pub inserted: String,
+    pub kept: String,
+    pub app: String,
+    /// Unix seconds.
+    pub at: i64,
+    /// Times it was asked again after the first.
+    #[serde(default)]
+    pub tries: u32,
+    #[serde(default)]
+    pub history_id: Option<i64>,
+}
+
+/// Lessons kept this long, at most this many (plan 3, rule 11).
+const LESSON_DAYS: i64 = 7;
+const LESSONS_MAX: usize = 50;
+
+/// Keeps `l` until the judge answers it; the same correction again counts
+/// one more try. One too long for the judge is not kept.
+pub(crate) fn keep_lesson(m: &mut Memory, l: Lesson, now: i64) {
+    if l.inserted.chars().count() > JUDGED_CHARS || l.kept.chars().count() > JUDGED_CHARS {
+        return;
+    }
+    match m
+        .lessons
+        .iter_mut()
+        .find(|x| x.inserted == l.inserted && x.kept == l.kept)
+    {
+        Some(x) => x.tries += 1,
+        None => m.lessons.push(l),
+    }
+    prune_lessons(m, now);
+}
+
+/// The judge answered: the lesson leaves.
+pub(crate) fn answered(m: &mut Memory, inserted: &str, kept: &str) {
+    m.lessons
+        .retain(|l| !(l.inserted == inserted && l.kept == kept));
+}
+
+fn prune_lessons(m: &mut Memory, now: i64) {
+    m.lessons.retain(|l| l.at >= now - LESSON_DAYS * 86_400);
+    let over = m.lessons.len().saturating_sub(LESSONS_MAX);
+    m.lessons.drain(..over);
+}
+
+/// The style rules go, and with them the lessons that would bring them back.
+fn clear_rules(m: &mut Memory) {
+    m.rules.clear();
+    m.lessons.clear();
+}
+
+/// When the `i`-th lesson kept is asked again at start: one every 10 s, so
+/// they never come as a burst against the provider's quota (J C8).
+fn lesson_delay(i: usize) -> Duration {
+    Duration::from_secs(10 * (i as u64 + 1))
+}
+
+/// At start: the lessons kept go back to the judge, one by one.
+pub fn resume_lessons(app: &AppHandle) {
+    let lessons = with_memory(app, |m| m.lessons.clone());
+    if !lessons.is_empty() {
+        log::debug!("Learning: {} lesson(s) asked again", lessons.len());
+    }
+    for (i, l) in lessons.into_iter().enumerate() {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(lesson_delay(i)).await;
+            crate::judge::run(app, l.inserted, l.kept, l.app, l.history_id).await;
+        });
+    }
+}
+
+/// [`keep_lesson`], saved.
+pub(crate) fn store_lesson(app: &AppHandle, l: Lesson) {
+    let now = chrono::Utc::now().timestamp();
+    with_memory(app, |m| {
+        keep_lesson(m, l, now);
+        let _ = save(app, m);
+    });
+}
+
+/// [`answered`], saved.
+pub(crate) fn lesson_answered(app: &AppHandle, inserted: &str, kept: &str) {
+    with_memory(app, |m| {
+        answered(m, inserted, kept);
+        let _ = save(app, m);
+    });
 }
 
 /// One learning decision, kept 30 days for the counters.
@@ -297,8 +393,7 @@ fn parse_memory(json: &[u8]) -> Result<Memory, serde_json::Error> {
             words,
             rules: Vec::new(),
             revalidated_at: 0,
-            refused: Vec::new(),
-            events: Vec::new(),
+            ..Memory::default()
         })
     })
 }
@@ -316,6 +411,7 @@ pub(crate) fn prune(m: &mut Memory, now: i64) {
     m.words
         .retain(|w| (w.active || w.last_seen >= expired) && !w.heard.is_empty());
     m.rules.retain(|r| r.active || r.last_seen >= expired);
+    prune_lessons(m, now);
     if m.words.len() > WORDS_MAX {
         m.words.sort_by(|a, b| {
             b.used
@@ -1262,7 +1358,10 @@ pub async fn revalidate_pending(app: AppHandle) {
 
 /// Stores the decided candidates and announces what became usable (F95:
 /// once, grouped, with an undo).
-fn record_decisions(app: &AppHandle, decided: Vec<(Candidate, crate::validator::Decision)>) {
+fn record_decisions(
+    app: &AppHandle,
+    decided: Vec<(Candidate, crate::validator::Decision)>,
+) -> Vec<LearnedNews> {
     let now = chrono::Utc::now().timestamp();
     let news: Vec<LearnedNews> = with_memory(app, |m| {
         let news = decided
@@ -1288,6 +1387,7 @@ fn record_decisions(app: &AppHandle, decided: Vec<(Candidate, crate::validator::
         let _ = app.emit("learned-words", &news);
         announce(app, &news);
     }
+    news
 }
 
 /// What memory alone decides about a candidate: a pair the user undid, or a
@@ -1453,7 +1553,7 @@ pub fn clear_learned_words(app: AppHandle) -> Result<(), String> {
 #[specta::specta]
 pub fn clear_style_rules(app: AppHandle) -> Result<(), String> {
     with_memory(&app, |m| {
-        m.rules.clear();
+        clear_rules(m);
         save(&app, m)
     })
 }
@@ -1801,6 +1901,45 @@ pub enum End {
     NotWatched(&'static str),
 }
 
+impl End {
+    /// The history's reason when nothing was kept (plan 3, H7); never text.
+    pub fn reason(self) -> &'static str {
+        match self {
+            End::NotFound => "not_found",
+            End::Ambiguous => "ambiguous",
+            End::TooLong => "too_long",
+            End::OtherText | End::AroundChanged => "other_text",
+            End::Sent | End::Emptied => "nothing",
+            End::NotWatched("field") => "unreadable",
+            End::NotWatched(why) => why,
+            End::Window | End::NextDictation | End::Unreadable => "unreadable",
+        }
+    }
+}
+
+/// What the history says of an observation (plan 3, rule 9): its correction
+/// went to the learning models, nothing to learn, or why nothing was read.
+fn motif(end: End, kept: bool, sent_to_learn: bool) -> &'static str {
+    match (kept, sent_to_learn) {
+        (true, true) => "pending",
+        (true, false) => "nothing",
+        _ => end.reason(),
+    }
+}
+
+/// Records how dictation `id`'s watch ended; with `only_if`, only over that
+/// value (a late answer never replaces what was decided since).
+pub(crate) fn mark_end(app: &AppHandle, id: Option<i64>, end: &str, only_if: Option<&str>) {
+    use tauri::Manager;
+    let Some(id) = id else {
+        return;
+    };
+    let hm = app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>();
+    if let Err(e) = hm.set_learning_end(id, end, only_if) {
+        log::warn!("Learning: couldn't record how the watch ended: {e}");
+    }
+}
+
 /// Plan 3, rule 2: first reading once the paste had time to land, every
 /// 300 ms for 10 s and for 10 s after each change, then every 2 s.
 const FIRST_READ: Duration = Duration::from_millis(250);
@@ -2066,10 +2205,12 @@ pub fn observe(
     window: isize,
 ) {
     if !crate::settings::get_settings(app).learning_enabled {
+        mark_end(app, history_id, "learning_off", None);
         return;
     }
     if !can_observe(field.caret_known, terminal) {
         log::debug!("Learning: not observing, the field's caret position is unknown");
+        mark_end(app, history_id, "unreadable", None);
         return;
     }
     let started = Instant::now();
@@ -2082,6 +2223,7 @@ pub fn observe(
         .spawn(move || {
             if let Err(why) = crate::context::watch_focused(id, window) {
                 log::debug!("Learning: not observing ({:?})", End::NotWatched(why));
+                mark_end(&app, history_id, End::NotWatched(why).reason(), None);
                 return;
             }
             // Enter is polled on a thread of its own: a slow reading never
@@ -2145,7 +2287,7 @@ pub fn observe(
                     note(m, Outcome::Observed, now);
                 }
                 let mut found = Vec::new();
-                for l in locals {
+                for (n, l) in locals.into_iter().enumerate() {
                     let reason = match l {
                         Local::Guarded(reason) => Err(reason),
                         Local::Candidate(c) => screen_candidate(m, c, now),
@@ -2153,7 +2295,8 @@ pub fn observe(
                     match reason {
                         Ok(c) => found.push(c),
                         Err(reason) => {
-                            log::debug!("Learning: candidate → guarded ({reason})");
+                            // A number, never the word (K): links a refusal to its reason.
+                            log::debug!("Learning: candidate {n} → guarded ({reason})");
                             note(m, Outcome::Rejected(reason), now);
                         }
                     }
@@ -2171,6 +2314,14 @@ pub fn observe(
                 edited.is_some(),
                 found.len()
             );
+            let judged = edited.is_some()
+                && crate::judge::judge_allowed(&crate::settings::get_settings(&app));
+            mark_end(
+                &app,
+                history_id,
+                motif(end, last.is_some(), judged || !found.is_empty()),
+                None,
+            );
             if let Some(fin) = edited {
                 // EX-2: the validator decides each candidate in the background.
                 if !found.is_empty() {
@@ -2179,18 +2330,31 @@ pub fn observe(
                         let decided =
                             crate::validator::validate(&app, &inserted, &fin, found).await;
                         // Switched off while the validator was retried.
-                        if crate::settings::get_settings(&app).learning_enabled {
-                            record_decisions(&app, decided);
+                        if !crate::settings::get_settings(&app).learning_enabled {
+                            return;
+                        }
+                        let news = record_decisions(&app, decided);
+                        if !news.is_empty() {
+                            let words: Vec<&str> = news.iter().map(LearnedNews::label).collect();
+                            mark_end(
+                                &app,
+                                history_id,
+                                &format!("learned:{}", words.join(", ")),
+                                None,
+                            );
+                        } else if !judged {
+                            mark_end(&app, history_id, "nothing", Some("pending"));
                         }
                     });
                 }
                 // The judge reads the correction for style rules and fillers.
-                if crate::judge::judge_allowed(&crate::settings::get_settings(&app)) {
+                if judged {
                     tauri::async_runtime::spawn(crate::judge::run(
                         app.clone(),
                         inserted.clone(),
                         fin.clone(),
                         app_name.clone(),
+                        history_id,
                     ));
                 }
             }
@@ -3181,6 +3345,91 @@ footer",
             w.read(t(550), Some(&format!("{full}x"))),
             Some(End::TooLong)
         );
+    }
+
+    fn lesson(at: i64, n: usize) -> Lesson {
+        Lesson {
+            inserted: format!("Salut Jev {n}"),
+            kept: format!("Salut Jeff {n}"),
+            app: "code".into(),
+            at,
+            tries: 0,
+            history_id: None,
+        }
+    }
+
+    #[test]
+    fn an_old_memory_loads_without_lessons() {
+        let m = parse_memory(br#"{"words":[],"rules":[]}"#).unwrap();
+        assert!(m.lessons.is_empty());
+    }
+
+    #[test]
+    fn lessons_expire_after_7_days_and_cap_at_50() {
+        let mut m = Memory::default();
+        for n in 0..60 {
+            keep_lesson(&mut m, lesson(n as i64, n), n as i64);
+        }
+        assert_eq!(m.lessons.len(), 50);
+        assert_eq!(m.lessons[0].kept, "Salut Jeff 10", "the oldest leave");
+        prune(&mut m, 8 * 86_400);
+        assert!(m.lessons.is_empty());
+        // Too long to send to the judge: never kept.
+        let mut long = lesson(0, 0);
+        long.kept = "x".repeat(4_001);
+        keep_lesson(&mut m, long, 0);
+        assert!(m.lessons.is_empty());
+    }
+
+    #[test]
+    fn a_lesson_leaves_once_answered() {
+        let mut m = Memory::default();
+        keep_lesson(&mut m, lesson(0, 1), 0);
+        // The same lesson tried again after a restart.
+        keep_lesson(&mut m, lesson(5, 1), 5);
+        assert_eq!((m.lessons.len(), m.lessons[0].tries), (1, 1));
+        keep_lesson(&mut m, lesson(0, 2), 0);
+        answered(&mut m, "Salut Jev 1", "Salut Jeff 1");
+        assert_eq!(m.lessons.len(), 1);
+        assert_eq!(m.lessons[0].kept, "Salut Jeff 2");
+    }
+
+    #[test]
+    fn clearing_rules_clears_lessons() {
+        let mut m = Memory::default();
+        keep_lesson(&mut m, lesson(0, 1), 0);
+        clear_rules(&mut m);
+        assert!(m.lessons.is_empty() && m.rules.is_empty());
+    }
+
+    /// Plan 3 (J C8): a burst of lessons at start would hit Groq's quota.
+    #[test]
+    fn lessons_resume_one_at_a_time() {
+        assert_eq!(lesson_delay(0), Duration::from_secs(10));
+        assert_eq!(lesson_delay(3), Duration::from_secs(40));
+    }
+
+    /// Plan 3, rule 9: each dictation says how its watch ended, without text.
+    #[test]
+    fn every_end_has_a_reason() {
+        for (end, why) in [
+            (End::NotFound, "not_found"),
+            (End::Ambiguous, "ambiguous"),
+            (End::TooLong, "too_long"),
+            (End::OtherText, "other_text"),
+            (End::AroundChanged, "other_text"),
+            (End::Unreadable, "unreadable"),
+            (End::Window, "unreadable"),
+            (End::NextDictation, "unreadable"),
+            (End::Sent, "nothing"),
+            (End::Emptied, "nothing"),
+            (End::NotWatched("focus"), "focus"),
+            (End::NotWatched("field"), "unreadable"),
+        ] {
+            assert_eq!(motif(end, false, false), why, "{end:?}");
+        }
+        assert_eq!(motif(End::Sent, true, true), "pending");
+        assert_eq!(motif(End::Window, true, false), "nothing");
     }
 
     #[test]
