@@ -178,6 +178,8 @@ where
 
 /// Asks the learning model in the background, with retries (the validator and
 /// the judge). Settings are read at each try: switching learning off stops it.
+/// `still`: checked before each try; false stops (a deleted dictation's
+/// lesson is never sent again).
 pub(crate) async fn ask(
     app: &AppHandle,
     who: &str,
@@ -185,6 +187,7 @@ pub(crate) async fn ask(
     message: &str,
     schema: serde_json::Value,
     delays: &[u64],
+    still: &(dyn Fn() -> bool + Sync),
 ) -> Option<String> {
     let list = schema["required"][0]
         .as_str()
@@ -193,6 +196,10 @@ pub(crate) async fn ask(
     let reply = with_retries(delays, |strict| {
         let (schema, list) = (schema.clone(), list.clone());
         async move {
+            if !still() {
+                log::debug!("Learning: {who} skipped (no longer wanted)");
+                return Try::Stop;
+            }
             let settings = crate::settings::get_settings(app);
             // The user's switch for LLM learning, and context sending, both hold.
             if !judge_allowed(&settings) {
@@ -287,6 +294,7 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
         &message,
         schema(),
         STYLE_RETRIES,
+        &|| crate::learning::lesson_kept(&app, &lesson),
     )
     .await
     else {

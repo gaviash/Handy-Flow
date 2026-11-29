@@ -278,6 +278,27 @@ fn prune_lessons(m: &mut Memory, now: i64) {
     m.lessons.drain(..over);
 }
 
+/// The lessons of dictation `id`, deleted from the history: never sent again.
+pub(crate) fn drop_lessons_of(m: &mut Memory, id: i64) {
+    m.lessons.retain(|l| l.history_id != Some(id));
+}
+
+/// [`drop_lessons_of`], saved (a history entry was deleted).
+pub fn forget_lessons_of(app: &AppHandle, id: i64) {
+    with_memory(app, |m| {
+        let before = m.lessons.len();
+        drop_lessons_of(m, id);
+        if m.lessons.len() < before {
+            let _ = save(app, m);
+        }
+    });
+}
+
+/// `l` is still waiting for the judge (not answered, cleared nor deleted).
+pub(crate) fn lesson_kept(app: &AppHandle, l: &Lesson) -> bool {
+    with_memory(app, |m| m.lessons.iter().any(|x| x.is(l)))
+}
+
 /// The style rules go, and with them the lessons that would bring them back.
 fn clear_rules(m: &mut Memory) {
     m.rules.clear();
@@ -1737,7 +1758,10 @@ pub fn plausible(inserted: &str, kept: &str, bounded: bool) -> bool {
                 .is_some()
         })
         .count() as f64;
-    shared >= a.len() as f64 * 0.35 || (a.len() <= 3 && distance(&a.join(" "), &b.join(" ")) <= 0.6)
+    shared >= a.len() as f64 * 0.35
+        || (a.len() <= 3 && distance(&a.join(" "), &b.join(" ")) <= 0.6)
+        // A short technical fix ("point oeuvre" → ".env"): the validator decides.
+        || (a.len() <= 3 && b.len() <= 3 && no_real_word(kept))
 }
 
 /// Longest text sent to the judge and the validator (Willow's filter).
@@ -1805,8 +1829,23 @@ fn first_chars(s: &str, n: usize) -> &str {
 /// Wispr's anchors for the pasted text once it shows up in the field: its
 /// only copy, or the one between the text read around the caret at release
 /// (plan 3, rule 6: `before`, `after`; blanks at the joins don't count).
+/// Every copy of `wanted` as is, or else with blanks ignored: an exact copy
+/// is never hidden by a rebuilt one ("Open AI" scrolled above "OpenAI").
+fn copies(text: &str, wanted: &str) -> Vec<std::ops::Range<usize>> {
+    let exact: Vec<_> = text
+        .match_indices(wanted)
+        .filter(|_| !wanted.is_empty())
+        .map(|(i, m)| i..i + m.len())
+        .collect();
+    if exact.is_empty() {
+        find_ignoring_blanks(text, wanted)
+    } else {
+        exact
+    }
+}
+
 pub fn locate(text: &str, inserted: &str, before: &str, after: &str) -> Located {
-    let at = find_ignoring_blanks(text, inserted);
+    let at = copies(text, inserted);
     let (b, a) = (before.trim_end(), after.trim_start());
     let before_fits = |r: &std::ops::Range<usize>| text[..r.start].trim_end().ends_with(b);
     let after_fits = |r: &std::ops::Range<usize>| text[r.end..].trim_start().starts_with(a);
@@ -1877,7 +1916,7 @@ fn can_observe(caret_known: bool, terminal: bool) -> bool {
 /// chars each side of its only occurrence. Twice or more (scrollback, output
 /// printed since): ambiguous (spec R6, anchor_ambiguous).
 pub fn locate_tail(text: &str, inserted: &str) -> Located {
-    match find_ignoring_blanks(text, inserted).as_slice() {
+    match copies(text, inserted).as_slice() {
         [] => Located::Missing,
         [r] => Located::Found(
             last_chars(&text[..r.start], TERMINAL_ANCHOR).to_string(),
@@ -1982,6 +2021,9 @@ const FIRST_READ: Duration = Duration::from_millis(250);
 const FAST: Duration = Duration::from_millis(300);
 const SLOW: Duration = Duration::from_secs(2);
 const BUSY: Duration = Duration::from_secs(10);
+/// Every 300 ms for the first minute, as before plan 3: a fix made just before
+/// sending is read (final review).
+const FIRST_MINUTE: Duration = Duration::from_secs(60);
 /// Rule 3: no successful reading for this long ends the observation.
 const BLIND: Duration = Duration::from_secs(8);
 /// The paste can take this long to show up.
@@ -2001,7 +2043,7 @@ impl Drop for Stop {
 }
 
 pub fn interval(since_start: Duration, since_change: Duration) -> Duration {
-    if since_start < BUSY || since_change < BUSY {
+    if since_start < FIRST_MINUTE || since_change < BUSY {
         FAST
     } else {
         SLOW
@@ -2175,7 +2217,7 @@ impl Watch {
             match found {
                 Located::Found(b, a) => {
                     if self.terminal {
-                        if let [r] = find_ignoring_blanks(&text, &self.inserted).as_slice() {
+                        if let [r] = copies(&text, &self.inserted).as_slice() {
                             self.lines = text[r.clone()].matches('\n').count() + 1;
                         }
                     }
@@ -2328,8 +2370,10 @@ pub fn observe(
                     if OBSERVATION.load(Ordering::SeqCst) != id {
                         break 'watch End::NextDictation;
                     }
+                    // Enter: read now, while a fix before the send may still show.
                     if pressed.swap(false, Ordering::SeqCst) {
                         watch.enter(Instant::now());
+                        break;
                     }
                     std::thread::sleep(POLL.min(until.saturating_duration_since(Instant::now())));
                 }
@@ -2707,8 +2751,11 @@ mod tests {
     fn interval_is_fast_after_a_change_then_slow() {
         let s = Duration::from_secs;
         assert_eq!(interval(s(5), s(5)), Duration::from_millis(300));
-        assert_eq!(interval(s(30), s(30)), Duration::from_secs(2));
-        assert_eq!(interval(s(30), s(5)), Duration::from_millis(300));
+        // Final review: every 300 ms for the first minute, as before plan 3,
+        // so a fix made just before sending is read.
+        assert_eq!(interval(s(30), s(30)), Duration::from_millis(300));
+        assert_eq!(interval(s(70), s(70)), Duration::from_secs(2));
+        assert_eq!(interval(s(70), s(5)), Duration::from_millis(300));
         let (w, t) = watch("Salut", "", "");
         assert_eq!(w.wait(t(0)), Duration::from_millis(250), "first reading");
     }
@@ -3471,6 +3518,19 @@ footer",
         assert_eq!(m.lessons, vec![b]);
     }
 
+    /// Final review: a deleted dictation is never sent again.
+    #[test]
+    fn deleting_a_dictation_drops_its_lessons() {
+        let mut m = Memory::default();
+        let (mut a, mut b) = (lesson(0, 1), lesson(0, 2));
+        a.history_id = Some(1);
+        b.history_id = Some(2);
+        keep_lesson(&mut m, a, 0);
+        keep_lesson(&mut m, b.clone(), 0);
+        drop_lessons_of(&mut m, 1);
+        assert_eq!(m.lessons, vec![b]);
+    }
+
     #[test]
     fn clearing_rules_clears_lessons() {
         let mut m = Memory::default();
@@ -3532,8 +3592,13 @@ footer",
     /// Codex review of task 3: every copy counts, as is or wrapped, overlapping.
     #[test]
     fn every_copy_counts_in_a_terminal() {
+        // A copy as pasted comes first, as before plan 3 (final review).
         assert_eq!(
-            locate_tail("> merci Paul\nok\n> merci\n  Paul", "merci Paul"),
+            locate_tail("Open AI\n> OpenAI", "OpenAI"),
+            Located::Found("Open AI\n> ".into(), String::new())
+        );
+        assert_eq!(
+            locate_tail("> merci\n  Paul\nok\n> merci\n  Paul", "merci Paul"),
             Located::Ambiguous
         );
         assert_eq!(
@@ -4237,6 +4302,9 @@ footer",
                 true,
             ),
             ("Je vais utiliser Langfuse pour ça.", "Je vais util", false),
+            // Final review: a short technical fix the validator knows.
+            ("point oeuvre", ".env", true),
+            ("Oui.", "Message", false),
             // Codex review of task 1.
             ("Hello world again", "Hello, wor", false),
             ("Yes yes send this", "Yes please close it", false),

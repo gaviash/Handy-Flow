@@ -194,6 +194,7 @@ pub(crate) async fn ask(app: &AppHandle, message: String) -> Option<String> {
         &message,
         schema(),
         crate::judge::WORD_RETRIES,
+        &|| true,
     )
     .await
 }
