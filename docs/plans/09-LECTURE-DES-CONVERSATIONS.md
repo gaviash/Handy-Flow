@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Branchement (plan 16).** Le contexte fournit la conversation ; l'ASR et la reformulation se branchent sur leurs contrats existants. Découper les tâches par fichiers avant de paralléliser avec le plan 10.
+
 Idées : A2 (conversations), C1 (contenu), C2, W11, V7 (reportée). Dépend des plans 2 et 8. Durée : 2 j, selon la sonde. Rien n'est codé.
 **Goal :** lire le fil affiché dans l'ordre. **Architecture :** lecteur générique, recettes si la sonde le montre. **Tech Stack :** Rust, UI Automation.
 Référence : `willow_insights/SPEC_REDACTION_VOCALE.md` §4, `NATIVE_EXPLORATEURS.md`, `wispr_insights/IMPLEMENTATION_SPEC.md` §3.2.

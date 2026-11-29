@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Branchement (plan 16).** Consomme les opérations de style du plan 5 (`learning/style.rs`) ; `StyleRule.scope` dans `learning/store.rs`.
+
 Idées : A4, W9 (sans groupes), W10, W39, V21. H3 et V11 : **abandonnés** (tes réponses). Dépend du plan 5. Durée : 1 j. Rien n'est codé.
 **Goal :** écrire ses préférences et se présenter une fois. **Architecture :** les règles du plan 5, plus un profil chiffré. **Tech Stack :** Rust, DPAPI, React.
 Référence : `willow_insights/KNOWLEDGE.md` §7 (conception d'origine pour Handy).
@@ -66,7 +68,7 @@ Branche `feat/preferences`, créée depuis `main` à jour (le plan précédent y
 ## I. Tâches
 
 ### Tâche 1 : données
-**Files :** Modify `learning.rs`, `style.rs` ; Create `src-tauri/src/profile.rs`.
+**Files :** Modify `learning/store.rs` (`StyleRule.scope`), `learning/style.rs` (`set_preference`) ; Create `src-tauri/src/profile.rs`.
 **Produit :** `enum Scope { Everywhere, In(Category) }` ; `StyleRule.scope: Scope` (remplace `category`, migration) ; `pub fn set_preference(m: &mut Memory, id: Option<u64>, text: &str, scope: Scope, now: i64) -> Result<u64, PrefError>` (`Empty`, `TooLong`, `TooMany`) ; `struct Profile { sections: Vec<Section>, signature: String, samples: Vec<Sample> }` ; `Section { title, text, scope: Scope }` ; `Sample { category, text }` ; `Data/profile.bin` (DPAPI, écriture par fichier temporaire).
 - [ ] Tests : `a_preference_is_never_retired` ; `limits_are_enforced` (200, 20, 10 × 1 000, 5 × 600) ; `category_beats_everywhere_among_mine` ; `plan5_rules_migrate_to_scopes` (lots, verdicts, envoi et affichage du plan 5 lisent `scope`) ; `an_unreadable_profile_is_kept_aside`.
 - [ ] Commit `feat(profile): written preferences and who the user is`.
