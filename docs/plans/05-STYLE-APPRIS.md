@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Branchement (plan 16).** La logique du style qui lit ou modifie la mémoire va dans `learning/style.rs` (pas `src/style.rs`), en fonctions sur `&mut Memory` ; `StyleRule` et la migration dans `learning/store.rs` ; `observe` reste dans `learning.rs`. L'état d'apprentissage reste privé à `learning` : le reste de l'app passe par des opérations exposées depuis `learning.rs`.
+
 Idées : K4, S1 à S6, W6, H4, H5, W23. Dépend des plans 3 et 4. Durée : 2 j. Rien n'est codé.
 **Goal :** des règles de style générales, par catégorie, tirées de ce que tu gardes. **Architecture :** étude par lots en arrière-plan, règles avec preuves, exemples réels. **Tech Stack :** Rust, DPAPI, React.
 
@@ -39,9 +41,9 @@ Coût estimé : 10 textes de 300 caractères font environ 1 500 jetons par lot, 
 
 ## D. Découpage du code
 
-- `style.rs` (nouveau) : `StyleBatch`, `study(batch, rules) -> Verdicts { create, reinforce, retire }`, files par catégorie stockées dans `learned.bin`.
+- `learning/style.rs` (nouveau, plan 16) : `StyleBatch`, `study(batch, rules) -> Verdicts { create, reinforce, retire }`, files par catégorie stockées dans `learned.bin`.
 - `judge.rs` : garde `ask` et les essais ; l'ancien juge par correction disparaît.
-- `learning.rs` : `StyleRule { rule, category, evidence, count, active, last_seen }`, migration (anciennes règles effacées).
+- `learning/store.rs` : `StyleRule { rule, category, evidence, count, active, last_seen }`, migration (anciennes règles effacées).
 - `managers/history.rs` : `kept_examples(category, since)` ; `recall.rs` (`similar_dictations` sur ces seuls textes).
 - `HistorySettings.tsx` (apprendre, signaler), `LearningSettings.tsx`, traductions, `bindings.ts`.
 
@@ -82,7 +84,7 @@ Branche `feat/style-appris`, créée depuis `main` à jour (le plan précédent 
 ## I. Tâches
 
 ### Tâche 1 : données
-**Files :** Create `src-tauri/src/style.rs` ; Modify `learning.rs`, `recall.rs`, `managers/history.rs`, `context/mod.rs`.
+**Files :** Create `src-tauri/src/learning/style.rs` ; Modify `learning/store.rs` (`StyleRule`, `Memory`), `learning.rs` (déclarer `mod style`), `recall.rs`, `managers/history.rs`, `context/mod.rs`.
 **Produit :**
 ```rust
 pub enum Category { Email, Work, Personal, AiCode, Document, Other } // depuis Content
@@ -97,7 +99,7 @@ Colonne `category` ajoutée à l'historique (écrite à la dictée ; anciennes e
 - [ ] Commit `feat(style): rules by category, with their evidence`.
 
 ### Tâche 2 : étude par lots
-**Files :** Create `style.rs` (suite) ; Modify `judge.rs` (ancien `run` supprimé, `ask` gardé), `learning.rs` (`observe` met l'identifiant en file).
+**Files :** Create `learning/style.rs` (suite) ; Modify `judge.rs` (ancien `run` supprimé, `ask` gardé), `learning.rs` (`observe` met l'identifiant en file).
 **Produit :** `pub struct Verdicts { create: Vec<NewRule>, reinforce: Vec<Support>, retire: Vec<Support> }` ; `NewRule { rule, texts: Vec<usize> }` ; `Support { rule: u64, texts: Vec<usize> }` (identifiant stable, pas une position) ; `pub fn batch_message(...) -> String` ; `pub fn apply(m: &mut Memory, v: Verdicts, batch: &Batch, now: i64) -> Vec<LearnedNews>` ; `BATCH = 10`, `ACTIVE_AT = 3`, `RULE_CHARS = 160`, `RULES_PER_CATEGORY = 12`.
 - [ ] Tests : `three_distinct_texts_activate` ; `two_do_not` ; `near_identical_texts_count_once` ; `a_rule_deleted_during_the_call_stays_deleted` ; `a_text_deleted_during_the_call_gives_no_evidence` ; `a_reply_missing_a_list_is_asked_again` ; `a_contradicted_rule_is_retired` (3 textes contre, aucun pour dans le lot) ; `a_refused_rule_never_returns` (casse, accents, ponctuation ignorés) ; `a_rule_quoting_a_sentence_is_refused` (plus de 6 mots consécutifs d'un texte) ; `an_unknown_rule_or_text_voids_the_item` ; `by_user_rules_are_never_retired` ; `texts_are_framed_as_data`.
 - [ ] Lot lancé à 10 textes d'une catégorie, ou au bout de 7 jours s'il y en a 5 ; un seul lot en vol ; essais du plan 3. Ordre : texte gardé écrit, puis identifiant mis en file ; retiré de la file une fois étudié seulement. `ask` reçoit un contrôle de forme `fn(&str) -> bool` à la place de la première liste du schéma.
@@ -105,7 +107,7 @@ Colonne `category` ajoutée à l'historique (écrite à la dictée ; anciennes e
 - [ ] Commit `feat(style): learned in batches from what is kept`.
 
 ### Tâche 3 : usage, effacement, annonce
-**Files :** Modify `adaptive.rs`, `context/mod.rs` (`enriched_context`), `learning.rs`, `managers/history.rs`.
+**Files :** Modify `adaptive.rs`, `context/mod.rs` (`enriched_context`), `learning.rs` et `learning/style.rs`, `managers/history.rs`.
 - [ ] Reformulation : règles actives de la catégorie, 600 caractères au plus, règles de toi d'abord ; 3 exemples au plus. Transformations : pareil.
 - [ ] Tests : `only_the_category_rules_are_sent` ; `deleting_a_dictation_removes_its_support` (suppression à la main, en lot, par rétention ou totale ; sous 3 soutiens, la règle redevient inactive) ; `undo_refuses_the_rule` ; `nothing_from_a_private_field`.
 - [ ] Commit `feat(style): the category's own rules and examples`.
@@ -141,7 +143,7 @@ Colonne `category` ajoutée à l'historique (écrite à la dictée ; anciennes e
 - Taille 6 mots à 4 000 caractères ; doublon Dice ≥ 0,40 = simple filet (B3).
 
 ## K. Mise à jour du 27/11 (logs du 26–27/11)
-- **Juge trop lent** : 9 appels, 7 délais dépassés (45 s) avec Cloudflare Gemma réflexion activée. Pour Cloudflare, « High » envoie seulement `enable_thinking: true` (`llm_client.rs:117`) : c'est la réflexion sans limite qui coûte. Le juge rédige des leçons, il reste un modèle de chat : **réflexion désactivée** par défaut, ou un modèle rapide.
-- Les essais du juge ne vivent qu'en mémoire (5 s, 30 s, 2 min, 10 min, 1 h, 4 h, `judge.rs:136`) : quitter l'app perd la leçon. La file persistante du plan 3 (leçons stockées) doit couvrir aussi les leçons de style.
+- **Juge trop lent** : 9 appels, 7 délais dépassés (45 s) avec Cloudflare Gemma réflexion activée. Pour Cloudflare, « High » envoie seulement `enable_thinking: true` (`llm_client.rs`, `reasoning_params`) : c'est la réflexion sans limite qui coûte. Le juge rédige des leçons, il reste un modèle de chat : **réflexion désactivée** par défaut, ou un modèle rapide.
+- Les essais du juge ne vivent qu'en mémoire (5 s, 30 s, 2 min, 10 min, 1 h, 4 h, `STYLE_RETRIES` dans `judge.rs`) : quitter l'app perd la leçon. La file persistante du plan 3 (leçons stockées) doit couvrir aussi les leçons de style.
 - « Corriger un mot depuis l'historique » est **avancé au plan 4** (N9). Le bouton « apprendre de ça » pour le style reste ici.
 - Les signaux A et B du plan 4 (N10, N11) apprennent aussi de sorties du LLM : mêmes garde-fous contre l'apprentissage circulaire que ceux de la section J.

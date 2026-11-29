@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Branchement (plan 16).** S'appuie sur la capture et le détecteur existants (`managers/audio.rs`).
+
 Idées : W15, W16, W34, W38, W26 (essai micro), V1, V2. Dépend du plan 8. Durée : 1 à 1,5 j. Rien n'est codé.
 **Goal :** dire tout de suite qu'on n'entend pas, et pourquoi. **Architecture :** des fonctions pures sur les échantillons, branchées sur la capture. **Tech Stack :** Rust, Silero existant, React.
 
@@ -66,7 +68,7 @@ Branche `feat/audio-micro`, créée depuis `main` à jour (le plan précédent y
 - [ ] Tests : zéros 5 s et 15 s ; souffle à −60 dB → rien ; son puis 10 s de zéros → rien ; son puis 15 s → `Loud`. Commit `feat(audio): no sound is said while speaking`.
 
 ### Tâche 2 : fin de parole
-**Files :** Modify `managers/audio.rs:1250`, `settings.rs`.
+**Files :** Modify `managers/audio.rs` (`stop_recording`, `extra_recording_buffer_ms`), `settings.rs`.
 **Produit :** `pub fn tail(samples_after_release: &[f32], vad: impl FnMut(&[f32]) -> f32, max: Duration) -> Duration` ; entre 120 et 300 ms, arrêt après 120 ms continues sous 0,35. Test : 80 ms de silence puis un mot → le mot est gardé.
 - [ ] Migration : 120 ms (valeur par défaut) → automatique ; toute autre valeur gardée telle quelle.
 - [ ] Vérification sur tes enregistrements sauvegardés : durée moyenne ajoutée ; si elle dépasse 150 ms, plafond à 200 ms.

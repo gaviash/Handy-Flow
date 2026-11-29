@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Branchement (plan 16).** L'accès à la région de la dernière dictée passe par l'API de suivi de `learning.rs` ; `Watch` reste privé dans `learning/watch.rs` et la sélection UI Automation dans `context`. Dans `actions.rs`, le suivi après collage sera dans `follow_paste` (lot 2 du plan 16, à faire avant ce plan).
+
 Idées : H1 ; V6 réduite (pas de champ entier). Dépend des plans 3 et 5 (bouton d'historique). Durée : 1 j. Rien n'est codé.
 **Goal :** retoucher la dernière dictée à la voix sans la sélectionner. **Architecture :** la région du plan 3, sélectionnée par UI Automation, puis le chemin d'instruction actuel. **Tech Stack :** Rust, crate `windows`.
 
@@ -73,7 +75,7 @@ Branche `feat/retouche-vocale`, créée depuis `main` à jour (le plan précéde
 - [ ] Commit `feat(context): select a known text in its field`.
 
 ### Tâche 2 : la cible
-**Files :** Create `src-tauri/src/retouch.rs` ; Modify `learning.rs` (dernière région plausible), `actions.rs`.
+**Files :** Create `src-tauri/src/retouch.rs` ; Modify `learning.rs` (dernière région plausible, derrière l'API de suivi), `actions.rs` (`follow_paste`).
 **Produit :** `struct LastPaste { session: u64, element: Vec<i32>, before: String, after: String, text: String, at: Instant, history_id: Option<i64> }` (bornes du suivi, plan 3) (en mémoire seulement, effacé à 5 min, à la mise en veille et pour un champ privé) ; `enum Target { Selection(String), Last(LastPaste), None }` ; `struct Now { element: Vec<i32>, terminal: bool, text: String, selection: Option<String>, at: Instant }` ; `fn target(last: Option<&LastPaste>, now: &Now) -> Target` (la région actuelle vient des bornes, et doit être plausible).
 - [ ] Tests : `a_selection_wins` ; `the_last_paste_needs_the_same_field_and_five_minutes` ; `an_edited_dictation_is_the_target_when_plausible` ; `a_terminal_has_no_target` ; `two_dictations_target_the_last` ; `over_8000_chars_is_none`.
 - [ ] Commit `feat(retouch): what a spoken instruction changes`.

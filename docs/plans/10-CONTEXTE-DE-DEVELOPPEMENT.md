@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Branchement (plan 16).** Le contexte fournit les termes de projet ; l'ASR se branche dans `transcribe_take` de `actions.rs` (lot 2 du plan 16). Découper les tâches par fichiers avant de paralléliser avec le plan 9.
+
 Idées : A2 (éditeurs), C6, W12 (sans `@`), H2 (noms et branches), V19. Dépend des plans 2 et 8. Durée : 1,5 j. Rien n'est codé.
 **Goal :** les noms du projet ouvert écrits juste. **Architecture :** un index en mémoire, une recherche par le son. **Tech Stack :** Rust, git en ligne de commande.
 

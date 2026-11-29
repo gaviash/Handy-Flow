@@ -15,7 +15,7 @@ import { useSettings } from "../../../hooks/useSettings";
 import { notify } from "@/stores/noticeStore";
 import { EmptyMascot } from "../../shared/Mascot";
 
-// Mirrors learning.rs: a pending word not confirmed within 30 days is
+// Mirrors PENDING_DAYS in learning/store.rs: a pending word not confirmed within 30 days is
 // forgotten. An active word is never forgotten (Wispr keeps its dictionary).
 const FORGET_AFTER_S = 30 * 86_400;
 const now = () => Date.now() / 1000;

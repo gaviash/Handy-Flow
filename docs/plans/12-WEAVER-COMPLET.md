@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Branchement (plan 16).** Se cale sur le contrat effectivement livré par le plan 11.
+
 Idées : W13 (propositions, résumé), W32. Dépend du plan 11. Durée : 1,5 j. Rien n'est codé.
 **Goal :** des fils par conversation, retouchables. **Architecture :** un magasin chiffré et le panneau du plan 11 agrandi. **Tech Stack :** Rust, DPAPI, React.
 

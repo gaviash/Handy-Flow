@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Branchement (plan 16).** Moteur de tours testable dans `weaver/` ; contexte, SSE et collage via leurs points d'entrée.
+
 Idées : A3, W13 (brouillon, touche de collage, « déjà collé »), W28 à W31. Dépend des plans 6, 8 et 9. Durée : 3 j. Rien n'est codé.
 **Goal :** écrire à la voix un texte complet à partir de la conversation. **Architecture :** un moteur de tours pur, un panneau sans focus, le collage existant. **Tech Stack :** Rust, SSE, React.
 « Weaver » est un nom provisoire. Référence de conception : `willow_insights/SPEC_REDACTION_VOCALE.md`. Ni code, ni texte, ni habillage de Willow.

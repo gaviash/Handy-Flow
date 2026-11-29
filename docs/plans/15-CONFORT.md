@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Branchement (plan 16).** Consomme l'historique et l'overlay via leurs interfaces.
+
 Idées : A6, W20, W22, W26 (recherche), W36. **Écartées (ta réponse) : W19, W21, W37, V12.** Dépend du plan 11. Durée : 1,5 j. Rien n'est codé.
 **Goal :** une barre qui se place où tu veux, des chiffres utiles. **Architecture :** position enregistrée, calculs purs. **Tech Stack :** Rust, React.
 

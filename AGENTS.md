@@ -73,6 +73,31 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri 2.
 - `signal_handle.rs` - `send_transcription_input()` reusable function
 - `utils.rs` - Platform detection helpers
 
+### Learning module (src-tauri/src/learning/)
+
+`learning.rs` is the facade: the rest of the app calls `crate::learning::…` and never a submodule. The submodules are private, except `commands`, which `lib.rs` registers.
+
+| File                   | Owns                                                                                                                                                  |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `learning.rs`          | Entry points: `observe` (the tracking loop after a paste), `end_observation`, `mark_end`, `terms_for`, `plain_terms`, `active_rules`, `apply_learned` |
+| `learning/watch.rs`    | `Watch`, the correction-tracking state machine, and `End`, why a watch ended. No I/O                                                                  |
+| `learning/text.rs`     | Finding the pasted text in a field and telling a correction from other text (`locate`, `region`, `plausible`, `align`)                                |
+| `learning/words.rs`    | Which changes are names or terms, and the dictionary: `record_word`, `forget_word`, `touch_used`, `replace_heard`                                     |
+| `learning/verdicts.rs` | What the validator and the style judge decide, applied to the memory, and the learned-word announcement                                               |
+| `learning/store.rs`    | `Memory` and `learned.bin`: words, style rules, lessons, stats. `MEMORY` is private here; everything goes through `with_memory` and `save`            |
+| `learning/commands.rs` | The Learning settings' Tauri commands                                                                                                                 |
+
+**Where to plug in:**
+
+- Track a dictation's corrections: call `learning::observe` after a paste, as `actions.rs` does. A change to how the field is read goes in `Watch`, tested with fake readings and times.
+- Give a model the learned vocabulary: `learning::plain_terms` (ASR) or `learning::terms_for` (rewrite).
+- Add a Tauri command: put it in the module that does the work (`learning/commands.rs` for learning, `commands::transcription::get_asr_support` for the ASR), then add it to `collect_commands!` in `lib.rs`.
+- Prepare context for a model: `context/` reads the screen; learning only supplies terms and rules.
+
+**Pure core, thin I/O shell.** New learning logic is a function on `&mut Memory` and `now: i64`, tested without an `AppHandle`, like `keep_lesson`, `record_word` or `prune`. A function that takes an `AppHandle` only loads the memory, calls that function, saves and emits.
+
+Plans 4 to 15 say which module and function each of them touches: see `docs/plans/16-ARCHITECTURE-MODULAIRE.md`, part F.
+
 ### Frontend Structure (src/)
 
 - `App.tsx` - Main component with onboarding flow
