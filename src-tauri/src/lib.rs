@@ -1186,6 +1186,8 @@ pub fn run(cli_args: CliArgs) {
             initialize_core_logic(&app_handle);
             // EX-5: words still pending go to the learning validator once.
             tauri::async_runtime::spawn(learning::revalidate_pending(app_handle.clone()));
+            // Plan 3: style lessons left unanswered at the last quit.
+            learning::resume_lessons(&app_handle);
 
             // Secure Input monitor (macOS): detects stuck secure input that
             // silently blocks keyed shortcuts, warns the user, and activates
