@@ -18,7 +18,7 @@
 | **1 — Transcription propre** | **Fait et vérifié le 28/11** (essai réel : 19 dictées, 0 début pollué, 0 phrase perdue). Codé, 577 tests Rust, relu par Codex, fusionné dans `main`, publié en **0.3.0** et installé le 27/11. |
 | **Tests Rust** | **Résolu le 28/11.** Les tests démarrent de nouveau (577 réussis en 0.3.0). Explication dans `src-tauri/build.rs`. |
 | **2 — Capture dès l'appui et icône** | **Fait.** Codé, relu par Codex, essayé par toi (« ça a l'air de bien fonctionner »), fusionné dans `main`, publié en **0.3.1** et installé le 28/11. Voir « Plan 2 : ce qui a été fait ». |
-| **3 — Suivi des corrections** | **Fait.** Codé, relu par Codex à chaque étape, corrigé après ton essai dans claude.ai, fusionné dans `main` et publié en **0.3.2** le 29/11. 654 tests Rust, Playwright 108 réussis. Voir « Plan 3 : ce qui a été fait ». |
+| **3 — Suivi des corrections** | **Fait.** Codé, relu par Codex à chaque étape, corrigé après ton essai dans claude.ai, fusionné dans `main` et publié en **0.3.2** le 29/11. Deux corrections faites après la release (claude.ai, 17 h 38) sont sur `main` et installées chez toi, **pas encore publiées**. 660 tests Rust, Playwright 108 réussis. Voir « Plan 3 : ce qui a été fait ». |
 | 4 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
 Prochain : **plan 16 (architecture modulaire)** ou **plan 4**, selon l'ordre de `00-LISTE-DES-PLANS.md`. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
@@ -55,11 +55,21 @@ Branche `fix/suivi-corrections` depuis `main` (`53b370ae`). Exécuté en natif p
 
 **Nettoyage fait le 29/11** (Handy Flow fermé, une transaction, chaque texte revérifié) : `kept_text` effacé pour les 16 lignes 183, 184, 185, 186, 187, 188, 189, 190, 214, 237, 238, 254, 263, 265, 266, 267. **Question pour toi** : 6 autres lignes ont le même défaut (libellés de Claude Code gardés à la place de ta dictée) : 389, 443, 446, 457, 508 (« Queue another message… », « ctrl esc to focus… ») et 448 (message suivant). Les effacer aussi ?
 
-**Installé le 29/11 à 14 h 34** (build d'essai `fast`, version toujours 0.3.1) ; sauvegarde avant installation : `backups/handy-flow-20261129-143313/` (exe, DLL, `resources\`, `Data\` sans modèles ni cache). Retour arrière : fermer Handy Flow, recopier l'exe, les DLL et `resources\` depuis ce dossier ; `history.db` seulement en cas de besoin.
+**Installé chez toi** : build d'essai `fast` de `main` au commit `32397d07` (29/11, 18 h 35 ; il dit encore 0.3.2). Sauvegarde complète avant la première installation du plan 3 : `backups/handy-flow-20261129-143313/` (exe, DLL, `resources\`, `Data\` sans modèles ni cache) ; sauvegardes de `history.db` et `learned.bin` avant chaque réinstallation : `backups/handy-flow-20261129-*-data/`. Retour arrière vers la 0.3.1 : fermer Handy Flow, recopier l'exe, les DLL et `resources\` depuis `backups/handy-flow-20261129-143313/`.
 
 **Correctif claude.ai (29/11, après ton essai)** : un message envoyé à la souris finissait en « Pas relu : autre texte dans le champ » (l'invite de claude.ai revient dans le champ), et envoyé avec Entrée en « Pas relu : champ illisible » (claude.ai remplace son champ). Désormais : Entrée puis champ disparu dans les 2 s = envoyé ; l'invite perdue au collage qui revient = champ vidé ; un envoi jamais relu est gardé dans l'historique et n'apprend que si ta correction a été lue au moins deux fois à l'identique avant l'envoi (règle R7 : une correction vue une seule fois juste avant Entrée n'est pas sûre). Quatre corrections, chacune relue par Codex. **À confirmer en vrai** : que Chrome signale bien la disparition du champ (sinon le journal dira « gone: false »).
 
-**Release 0.3.2 (29/11)** : plan 3 et correctif claude.ai. Tag `flow-v0.3.2` sur gaviash/Handy-Flow, ZIP portable signé (procédure : `docs/release-portable.md`).
+**Release 0.3.2 (29/11, 16 h 38)** : plan 3 et correctif claude.ai. Tag `flow-v0.3.2` sur gaviash/Handy-Flow (commit `cbb8beef`), ZIP portable signé, même structure que la 0.3.1 (procédure : `docs/release-portable.md`). https://github.com/gaviash/Handy-Flow/releases/tag/flow-v0.3.2
+
+**Correctif claude.ai n° 2 (29/11, 17 h 38, après la release, non publié)** : « Raycaster » corrigé en « Raycast » finissait en « Pas relu : autre texte dans le champ ». Cause : l'éditeur de claude.ai ajoute un retour à la ligne invisible en fin de paragraphe, retenu comme repère « après la dictée » ; il disparaît quand on modifie le texte. Désormais :
+- un repère fait seulement de blancs apparus avec le collage est ignoré ; un vrai retour à la ligne ou une ligne vide déjà là au relâchement reste un repère ;
+- un dernier mot raccourci par une correction (« Raycast ») est accepté s'il a été lu deux fois à l'identique ; un fragment d'effacement lu une fois (« … pour ç ») n'est jamais gardé ;
+- Entrée pour aller à la ligne dans un brouillon n'est jamais prise pour un envoi tant que le texte ressemble à la dictée.
+Commits `4ea47c3e`, `b84372a6`, `32397d07`, chacun relu par Codex (3 tours ; arrêt quand il ne restait qu'un cas rare : effacement maintenu abandonné en plein milieu, sans effet sur l'apprentissage). À savoir : même relue, une paire comme « Raycaster → Raycast » peut ne pas devenir un mot appris, car le validateur refuse les mots raccourcis (règle d'avant le plan 3).
+
+**Vu dans le journal** : le 29/11 à 17 h 37, une dictée claude.ai envoyée avec Entrée a été lue vidée (« Sent », gardée) sans que le champ disparaisse (« gone: false »). Le cas « champ disparu » n'a pas encore été vu en vrai.
+
+**Questions ouvertes** : publier les corrections d'après la 0.3.2 dans une 0.3.3 ? Effacer aussi les 6 textes faux (lignes 389, 443, 446, 448, 457, 508) ?
 
 **À essayer par toi (partie F du plan)**
 1. Corriger un mot 3 min après une dictée (Gmail ou VS Code), puis attendre : la ligne de l'historique dit « Appris : … » ou « Leçon en attente ».
