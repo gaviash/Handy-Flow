@@ -18,10 +18,10 @@
 | **1 — Transcription propre** | **Fait et vérifié le 28/11** (essai réel : 19 dictées, 0 début pollué, 0 phrase perdue). Codé, 577 tests Rust, relu par Codex, fusionné dans `main`, publié en **0.3.0** et installé le 27/11. |
 | **Tests Rust** | **Résolu le 28/11.** Les tests démarrent de nouveau (577 réussis en 0.3.0). Explication dans `src-tauri/build.rs`. |
 | **2 — Capture dès l'appui et icône** | **Fait.** Codé, relu par Codex, essayé par toi (« ça a l'air de bien fonctionner »), fusionné dans `main`, publié en **0.3.1** et installé le 28/11. Voir « Plan 2 : ce qui a été fait ». |
-| **3 — Suivi des corrections** | **Codé, relu, installé le 29/11 (build d'essai `fast`), à essayer par toi.** Branche `fix/suivi-corrections`, **non fusionnée, non poussée**. 645 tests Rust, Playwright 108 réussis. Voir « Plan 3 : ce qui a été fait ». |
+| **3 — Suivi des corrections** | **Fait.** Codé, relu par Codex à chaque étape, corrigé après ton essai dans claude.ai, fusionné dans `main` et publié en **0.3.2** le 29/11. 654 tests Rust, Playwright 108 réussis. Voir « Plan 3 : ce qui a été fait ». |
 | 4 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
-Prochain : **ton essai du plan 3** (liste plus bas), puis fusion dans `main`. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
+Prochain : **plan 16 (architecture modulaire)** ou **plan 4**, selon l'ordre de `00-LISTE-DES-PLANS.md`. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
 
 **27/11 : analyse de l'apprentissage (logs du 26–27/11).** Plans 2, 3, 4 et 5 : nouvelle section **K** à lire aussi. Résumé : 0 mot appris en 32 suivis, car tu corriges rarement. Décisions validées :
 - validateur `clef-omni` (modèle de décision) ;
@@ -56,6 +56,10 @@ Branche `fix/suivi-corrections` depuis `main` (`53b370ae`). Exécuté en natif p
 **Nettoyage fait le 29/11** (Handy Flow fermé, une transaction, chaque texte revérifié) : `kept_text` effacé pour les 16 lignes 183, 184, 185, 186, 187, 188, 189, 190, 214, 237, 238, 254, 263, 265, 266, 267. **Question pour toi** : 6 autres lignes ont le même défaut (libellés de Claude Code gardés à la place de ta dictée) : 389, 443, 446, 457, 508 (« Queue another message… », « ctrl esc to focus… ») et 448 (message suivant). Les effacer aussi ?
 
 **Installé le 29/11 à 14 h 34** (build d'essai `fast`, version toujours 0.3.1) ; sauvegarde avant installation : `backups/handy-flow-20261129-143313/` (exe, DLL, `resources\`, `Data\` sans modèles ni cache). Retour arrière : fermer Handy Flow, recopier l'exe, les DLL et `resources\` depuis ce dossier ; `history.db` seulement en cas de besoin.
+
+**Correctif claude.ai (29/11, après ton essai)** : un message envoyé à la souris finissait en « Pas relu : autre texte dans le champ » (l'invite de claude.ai revient dans le champ), et envoyé avec Entrée en « Pas relu : champ illisible » (claude.ai remplace son champ). Désormais : Entrée puis champ disparu dans les 2 s = envoyé ; l'invite perdue au collage qui revient = champ vidé ; un envoi jamais relu est gardé dans l'historique mais n'apprend rien (règle R7). Quatre corrections, chacune relue par Codex. **À confirmer en vrai** : que Chrome signale bien la disparition du champ (sinon le journal dira « gone: false »).
+
+**Release 0.3.2 (29/11)** : plan 3 et correctif claude.ai. Tag `flow-v0.3.2` sur gaviash/Handy-Flow, ZIP portable signé (procédure : `docs/release-portable.md`).
 
 **À essayer par toi (partie F du plan)**
 1. Corriger un mot 3 min après une dictée (Gmail ou VS Code), puis attendre : la ligne de l'historique dit « Appris : … » ou « Leçon en attente ».
