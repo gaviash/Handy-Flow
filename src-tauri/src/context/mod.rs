@@ -1052,6 +1052,13 @@ pub fn read_watched(generation: u64, tail: bool) -> Option<String> {
     windows::read_watched(generation, tail)
 }
 
+/// The watched field no longer exists (its page replaced it), unlike a
+/// reading that only failed or timed out.
+#[cfg(windows)]
+pub fn watched_gone(generation: u64) -> bool {
+    windows::watched_gone(generation)
+}
+
 /// Enter is held down now (plan 3: polled during an observation only).
 #[cfg(windows)]
 pub fn enter_down() -> bool {
@@ -1066,6 +1073,11 @@ pub fn watch_focused(_generation: u64, _window: isize) -> Result<(), &'static st
 #[cfg(not(windows))]
 pub fn read_watched(_generation: u64, _tail: bool) -> Option<String> {
     None
+}
+
+#[cfg(not(windows))]
+pub fn watched_gone(_generation: u64) -> bool {
+    false
 }
 
 #[cfg(not(windows))]

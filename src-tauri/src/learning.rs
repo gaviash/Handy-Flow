@@ -2030,8 +2030,6 @@ const BLIND: Duration = Duration::from_secs(8);
 const LAND: Duration = Duration::from_secs(3);
 /// Enter, then the field emptied or replaced within this: sent.
 const SENT: Duration = Duration::from_secs(2);
-/// Enter, then no reading for this long: the field is gone, sent (claude.ai).
-const GONE: Duration = Duration::from_secs(1);
 /// Enter is polled this often during an observation.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -2127,12 +2125,10 @@ pub struct Watch {
     /// Last region read, and last one that was plausible (rule 15).
     prev: Option<String>,
     plausible: Option<String>,
-    /// The last region read twice in a row.
-    stable: bool,
     /// What the field showed before the paste and lost when the paste
     /// landed: its prompt (claude.ai), which coming back means emptied.
     ghost: Option<String>,
-    /// Sent, then never read again: kept, but taught only if stable (R7).
+    /// Sent, then never read again: kept, never taught (R7).
     sent_unread: bool,
     /// Chars of the last reading, for the log.
     last_len: Option<usize>,
@@ -2154,7 +2150,6 @@ impl Watch {
             lines: 1,
             prev: None,
             plausible: None,
-            stable: false,
             ghost: None,
             sent_unread: false,
             last_len: None,
@@ -2168,6 +2163,21 @@ impl Watch {
         } else {
             interval(now - self.started, now - self.changed)
         }
+    }
+
+    /// The field no longer exists. After Enter, claude.ai replaced its input
+    /// on sending (plan 3, part E); otherwise, one more failed reading.
+    pub fn gone(&mut self, now: Instant) -> Option<End> {
+        let sent = self
+            .enter
+            .is_some_and(|e| now.saturating_duration_since(e) <= SENT);
+        if self.anchors.is_some() && sent {
+            self.reads += 1;
+            self.last_len = None;
+            self.sent_unread = true;
+            return Some(End::Sent);
+        }
+        self.read(now, None)
     }
 
     /// Enter went down.
@@ -2203,23 +2213,25 @@ impl Watch {
         shown_empty(text) || self.ghost.as_deref() == Some(text.trim())
     }
 
-    /// Whether what was kept may teach: not after a send whose last reading
-    /// was seen once only (R7, uncertain).
-    pub fn may_learn(&self) -> bool {
-        !self.sent_unread || self.stable
+    /// Whether what was kept may teach (R7): not when the field was never
+    /// read again after a send, nor when the final reading after an emptying
+    /// failed; it is kept for the history only.
+    pub fn may_learn(&self, end: End, final_read: Option<&str>) -> bool {
+        !self.sent_unread && !(end == End::Emptied && final_read.is_none())
     }
 
     /// For the log, never the text: how the field looked at the end.
     pub fn diagnosis(&self, final_read: Option<&str>) -> String {
         let fin = final_read.map(unify);
         format!(
-            "field at the end: {}, as before the paste: {}, Enter seen: {}, anchors {}/{} chars",
+            "field at the end: {}, looks empty: {}, Enter seen: {}, gone: {}, anchors {}/{} chars",
             fin.as_ref()
                 .map(|t| t.chars().count())
                 .or(self.last_len)
                 .map_or("unread".to_string(), |n| format!("{n} chars")),
             fin.as_ref().is_some_and(|t| self.looks_empty(t)),
             self.enter.is_some(),
+            self.sent_unread,
             self.anchors.as_ref().map_or(0, |a| a.0.chars().count()),
             self.anchors.as_ref().map_or(0, |a| a.1.chars().count()),
         )
@@ -2236,15 +2248,6 @@ impl Watch {
         self.reads += 1;
         self.last_len = text.map(|t| t.chars().count());
         let Some(text) = text.map(unify) else {
-            // Enter, then a field that never reads again: claude.ai replaces
-            // its input on sending (plan 3, part E). One failure is no send.
-            let gone = self
-                .enter
-                .is_some_and(|e| self.ok <= e && now.saturating_duration_since(e) >= GONE);
-            if self.anchors.is_some() && gone {
-                self.sent_unread = true;
-                return Some(End::Sent);
-            }
             return (now - self.ok >= BLIND).then_some(End::Unreadable);
         };
         self.ok = now;
@@ -2270,10 +2273,16 @@ impl Watch {
             };
             match found {
                 Located::Found(b, a) => {
-                    let before_paste = format!("{}{}", self.before, self.after);
-                    let before_paste = before_paste.trim();
-                    if !before_paste.is_empty() && !text.contains(before_paste) {
-                        self.ghost = Some(before_paste.to_string());
+                    // Nothing of what the field showed before is left: it was
+                    // a prompt, not text (claude.ai's "Reply to Claude…").
+                    let (was_before, was_after) = (self.before.trim(), self.after.trim());
+                    let left = |s: &str| !s.is_empty() && text.contains(s);
+                    if !(was_before.is_empty() && was_after.is_empty())
+                        && !left(was_before)
+                        && !left(was_after)
+                    {
+                        self.ghost =
+                            Some(format!("{}{}", self.before, self.after).trim().to_string());
                     }
                     if self.terminal {
                         if let [r] = copies(&text, &self.inserted).as_slice() {
@@ -2300,8 +2309,7 @@ impl Watch {
         if sent && !ok {
             return Some(End::Sent);
         }
-        self.stable = self.prev.as_ref() == Some(&r);
-        if !self.stable {
+        if self.prev.as_ref() != Some(&r) {
             self.changed = now;
         }
         if ok {
@@ -2444,7 +2452,12 @@ pub fn observe(
                 if pressed.swap(false, Ordering::SeqCst) {
                     watch.enter(Instant::now());
                 }
-                if let Some(end) = watch.read(Instant::now(), text.as_deref()) {
+                let ended = if text.is_none() && crate::context::watched_gone(id) {
+                    watch.gone(Instant::now())
+                } else {
+                    watch.read(Instant::now(), text.as_deref())
+                };
+                if let Some(end) = ended {
                     break end;
                 }
             };
@@ -2457,9 +2470,9 @@ pub fn observe(
             };
             log::debug!("Learning: {}", watch.diagnosis(final_read.as_deref()));
             let (end, last) = watch.kept(end, final_read.as_deref());
-            let edited = last
-                .as_ref()
-                .filter(|fin| watch.may_learn() && worth_judging(&inserted, fin));
+            let edited = last.as_ref().filter(|fin| {
+                watch.may_learn(end, final_read.as_deref()) && worth_judging(&inserted, fin)
+            });
             let locals = edited
                 .map(|fin| local_candidates(&inserted, fin))
                 .unwrap_or_default();
@@ -3814,22 +3827,52 @@ footer",
     /// claude.ai, 29/11 at 14:46: Enter sends and the page replaces the input;
     /// the watched field no longer reads. That is a send (plan 3, part E).
     #[test]
-    fn enter_then_an_unreadable_field_is_sent() {
+    fn enter_then_a_field_gone_is_sent() {
         let (mut w, t) = watch("Alors oui, bonjour à Paul.", "", "");
         w.read(t(250), Some("Alors oui, bonjour à Paul."));
         w.read(t(550), Some("Alors oui, bonjour à Paul Didi."));
         w.enter(t(700));
-        // One failed reading may be a slow app: gone for a second, it was sent.
-        assert_eq!(w.read(t(720), None), None);
-        assert_eq!(w.read(t(1_750), None), Some(End::Sent));
+        assert_eq!(w.gone(t(720)), Some(End::Sent));
         assert_eq!(
             w.kept(End::Sent, None),
             (End::Sent, Some("Alors oui, bonjour à Paul Didi.".into()))
         );
-        // Without Enter, a field that stops answering is still unreadable.
+        // Still there just after Enter, gone a moment later: still a send.
         let (mut w, t) = watch("Salut Paul.", "", "");
         w.read(t(250), Some("Salut Paul."));
-        assert_eq!(w.read(t(550), None), None);
+        w.enter(t(400));
+        w.read(t(410), Some("Salut Paul."));
+        assert_eq!(w.gone(t(700)), Some(End::Sent));
+        // Gone without Enter: a failed reading, not a send.
+        let (mut w, t) = watch("Salut Paul.", "", "");
+        w.read(t(250), Some("Salut Paul."));
+        assert_eq!(w.gone(t(550)), None);
+    }
+
+    /// Codex review: readings that time out after Enter (a new line in a
+    /// mail) are no send; the field answers again and is followed.
+    #[test]
+    fn slow_readings_after_enter_are_no_send() {
+        let (mut w, t) = watch("À bientôt, Jev.", "", "");
+        w.read(t(250), Some("À bientôt, Jev."));
+        w.enter(t(400));
+        assert_eq!(w.read(t(420), None), None);
+        assert_eq!(w.read(t(1_420), None), None);
+        assert_eq!(w.read(t(1_500), Some("À bientôt, Jeff.\n")), None);
+    }
+
+    /// Codex review: a dictation pasted in the middle of a text, then erased:
+    /// the two halves of that text coming back are no emptying.
+    #[test]
+    fn an_erased_dictation_in_the_middle_of_a_text_is_not_emptied() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = Watch::new("Merci Jev.", false, "Objet : ", "\nSignature", t0);
+        assert_eq!(w.read(at(250), Some("Objet : Merci Jev.\nSignature")), None);
+        assert_ne!(
+            w.read(at(550), Some("Objet : \nSignature")),
+            Some(End::Emptied)
+        );
     }
 
     /// claude.ai, 29/11 at 14:43: sent with the mouse, the field shows again
@@ -3879,23 +3922,21 @@ footer",
     /// Codex review of the claude.ai fix, rule R7: sent, then unreadable, the
     /// last reading is kept for the history; it teaches only if it was stable.
     #[test]
-    fn a_send_read_unreadable_teaches_only_a_stable_reading() {
-        let (mut w, t) = watch("Merci Jev.", "", "");
-        w.read(t(250), Some("Merci Jev."));
-        w.read(t(550), Some("Merci Jeff."));
-        w.enter(t(600));
-        assert_eq!(w.read(t(620), None), None);
-        assert_eq!(w.read(t(1_700), None), Some(End::Sent));
-        assert_eq!(w.kept(End::Sent, None).1, Some("Merci Jeff.".into()));
-        assert!(!w.may_learn(), "read once: not certain");
+    fn a_send_never_read_again_is_kept_but_never_teaches() {
         let (mut w, t) = watch("Merci Jev.", "", "");
         w.read(t(250), Some("Merci Jev."));
         w.read(t(550), Some("Merci Jeff."));
         w.read(t(850), Some("Merci Jeff."));
         w.enter(t(900));
-        w.read(t(920), None);
-        assert_eq!(w.read(t(2_000), None), Some(End::Sent));
-        assert!(w.may_learn(), "the same twice: stable");
+        assert_eq!(w.gone(t(920)), Some(End::Sent));
+        assert_eq!(w.kept(End::Sent, None).1, Some("Merci Jeff.".into()));
+        assert!(!w.may_learn(End::Sent, None), "R7: never read again");
+        // Emptied by a reading, the final one failed: kept, not taught.
+        let (mut w, t) = watch("Salut Paul.", "", "");
+        w.read(t(250), Some("Salut Paul."));
+        w.read(t(550), Some(""));
+        assert!(!w.may_learn(End::Emptied, None));
+        assert!(w.may_learn(End::Emptied, Some("")));
     }
 
     /// Codex review of the claude.ai fix: emptied by a successful reading, a
