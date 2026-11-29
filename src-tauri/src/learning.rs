@@ -2128,8 +2128,10 @@ pub struct Watch {
     /// What the field showed before the paste and lost when the paste
     /// landed: its prompt (claude.ai), which coming back means emptied.
     ghost: Option<String>,
-    /// Sent, then never read again: kept, never taught (R7).
+    /// Sent, then never read again: kept, taught only if stable (R7).
     sent_unread: bool,
+    /// The last region read was the same as the one before it.
+    stable: bool,
     /// Chars of the last reading, for the log.
     last_len: Option<usize>,
 }
@@ -2152,6 +2154,7 @@ impl Watch {
             plausible: None,
             ghost: None,
             sent_unread: false,
+            stable: false,
             last_len: None,
         }
     }
@@ -2220,11 +2223,13 @@ impl Watch {
         shown_empty(text) || self.ghost.as_deref() == Some(text.trim())
     }
 
-    /// Whether what was kept may teach (R7): not when the field was never
-    /// read again after a send, nor when the final reading after an emptying
-    /// failed; it is kept for the history only.
+    /// Whether what was kept may teach (R7). When the field was never read
+    /// again after a send, or the final reading after an emptying failed,
+    /// only a last reading seen twice the same is certain enough: a fix
+    /// read again and again before Enter in claude.ai still teaches.
     pub fn may_learn(&self, end: End, final_read: Option<&str>) -> bool {
-        !self.sent_unread && !(end == End::Emptied && final_read.is_none())
+        let unconfirmed = self.sent_unread || (end == End::Emptied && final_read.is_none());
+        !unconfirmed || self.stable
     }
 
     /// For the log, never the text: how the field looked at the end.
@@ -2316,7 +2321,8 @@ impl Watch {
         if sent && !ok {
             return Some(End::Sent);
         }
-        if self.prev.as_ref() != Some(&r) {
+        self.stable = self.prev.as_ref() == Some(&r);
+        if !self.stable {
             self.changed = now;
         }
         if ok {
@@ -3935,21 +3941,37 @@ footer",
     /// Codex review of the claude.ai fix, rule R7: sent, then unreadable, the
     /// last reading is kept for the history; it teaches only if it was stable.
     #[test]
-    fn a_send_never_read_again_is_kept_but_never_teaches() {
+    fn a_send_never_read_again_teaches_a_fix_read_twice() {
+        // claude.ai: "Grok" fixed to "Groq", read again and again, then Enter
+        // and the input replaced. The fix is certain: it teaches.
+        let (mut w, t) = watch("Merci Grok.", "", "");
+        w.read(t(250), Some("Merci Grok."));
+        w.read(t(550), Some("Merci Groq."));
+        w.read(t(850), Some("Merci Groq."));
+        w.enter(t(10_000));
+        assert_eq!(w.gone(t(10_020)), Some(End::Sent));
+        assert_eq!(w.kept(End::Sent, None).1, Some("Merci Groq.".into()));
+        assert!(w.may_learn(End::Sent, None), "read twice the same: certain");
+        // Read once only before the send: kept, but not taught (R7).
         let (mut w, t) = watch("Merci Jev.", "", "");
         w.read(t(250), Some("Merci Jev."));
         w.read(t(550), Some("Merci Jeff."));
-        w.read(t(850), Some("Merci Jeff."));
-        w.enter(t(900));
-        assert_eq!(w.gone(t(920)), Some(End::Sent));
-        assert_eq!(w.kept(End::Sent, None).1, Some("Merci Jeff.".into()));
-        assert!(!w.may_learn(End::Sent, None), "R7: never read again");
-        // Emptied by a reading, the final one failed: kept, not taught.
+        w.enter(t(600));
+        assert_eq!(w.gone(t(620)), Some(End::Sent));
+        assert!(!w.may_learn(End::Sent, None), "R7: seen once, never again");
+        // Emptied by a reading, the final one failed: the same rule.
         let (mut w, t) = watch("Salut Paul.", "", "");
         w.read(t(250), Some("Salut Paul."));
-        w.read(t(550), Some(""));
+        w.read(t(550), Some("Salut Paule."));
+        w.read(t(850), Some(""));
         assert!(!w.may_learn(End::Emptied, None));
         assert!(w.may_learn(End::Emptied, Some("")));
+        let (mut w, t) = watch("Salut Paul.", "", "");
+        w.read(t(250), Some("Salut Paul."));
+        w.read(t(550), Some("Salut Paule."));
+        w.read(t(850), Some("Salut Paule."));
+        w.read(t(1_150), Some(""));
+        assert!(w.may_learn(End::Emptied, None), "read twice: certain");
     }
 
     /// Codex review of the claude.ai fix: emptied by a successful reading, a
