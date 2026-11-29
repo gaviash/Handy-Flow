@@ -65,6 +65,27 @@ pub fn distance(a: &str, b: &str) -> f64 {
 /// substitution costs the normalized character distance, so "Jon" aligns
 /// with "John" instead of a deletion plus an insertion.
 pub fn align(inserted: &[&str], fin: &[&str]) -> Vec<(Tag, Option<usize>, Option<usize>)> {
+    // Identical words at both ends align as themselves: only the middle
+    // pays the n×m table (a long mail with one fix took seconds).
+    let pre = inserted.iter().zip(fin).take_while(|(a, b)| a == b).count();
+    let suf = inserted[pre..]
+        .iter()
+        .rev()
+        .zip(fin[pre..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (n, m) = (inserted.len(), fin.len());
+    let mut out: Vec<_> = (0..pre).map(|i| (Tag::Same, Some(i), Some(i))).collect();
+    out.extend(
+        align_middle(&inserted[pre..n - suf], &fin[pre..m - suf])
+            .into_iter()
+            .map(|(t, i, j)| (t, i.map(|i| i + pre), j.map(|j| j + pre))),
+    );
+    out.extend((0..suf).map(|k| (Tag::Same, Some(n - suf + k), Some(m - suf + k))));
+    out
+}
+
+fn align_middle(inserted: &[&str], fin: &[&str]) -> Vec<(Tag, Option<usize>, Option<usize>)> {
     let (n, m) = (inserted.len(), fin.len());
     let ki: Vec<String> = inserted.iter().map(|w| key(w)).collect();
     let kf: Vec<String> = fin.iter().map(|w| key(w)).collect();
@@ -1515,6 +1536,54 @@ pub fn mismatch(text: &str, inserted: &str) -> String {
     )
 }
 
+/// Plan 3's words: split on blanks, apostrophes and hyphens, lowercased,
+/// letters and digits only.
+fn plain_words(s: &str) -> Vec<String> {
+    s.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '\u{2019}' | '-'))
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric())
+                .flat_map(char::to_lowercase)
+                .collect::<String>()
+        })
+        .filter(|w| !w.is_empty())
+        .collect()
+}
+
+/// Plan 3, rule 4 (W5): whether `kept` can be what the user kept of the
+/// pasted `inserted`, not another text (a placeholder, a whole mail, an
+/// erase in progress). Its length is 0.25 to 4 times the pasted one, it is
+/// not just its start, and it holds 35 % of its words; a dictation of 3
+/// words or fewer may instead be close in characters ("Grok" → "Groq").
+pub fn plausible(inserted: &str, kept: &str) -> bool {
+    let (inserted, kept) = (inserted.trim(), kept.trim());
+    let (n, k) = (inserted.chars().count() as f64, kept.chars().count() as f64);
+    if kept.is_empty() || k < n * 0.25 || k > n * 4.0 {
+        return false;
+    }
+    let (a, b) = (plain_words(inserted), plain_words(kept));
+    // Words lost at the end, or a word cut short; a dropped final dot is no erase.
+    let erasing =
+        (b.len() < a.len() && a.starts_with(&b)) || (inserted.starts_with(kept) && a != b);
+    if erasing || a.is_empty() {
+        return false;
+    }
+    let shared = a.iter().filter(|w| b.contains(w)).count() as f64;
+    shared >= a.len() as f64 * 0.35 || (a.len() <= 3 && distance(&a.join(" "), &b.join(" ")) <= 0.6)
+}
+
+/// Longest text sent to the judge and the validator (Willow's filter).
+const JUDGED_CHARS: usize = 4_000;
+
+/// Plan 3, rule 16: a kept text worth a judge's or validator's call. Blanks
+/// alone are no correction (Gmail merging blank lines), and a text longer
+/// than [`JUDGED_CHARS`] is not sent.
+pub fn worth_judging(inserted: &str, kept: &str) -> bool {
+    !inserted.split_whitespace().eq(kept.split_whitespace())
+        && inserted.chars().count() <= JUDGED_CHARS
+        && kept.chars().count() <= JUDGED_CHARS
+}
+
 /// Wispr's anchors for the pasted text once it shows up in the field: the
 /// whole text before and after it. With several copies, the one nearest the
 /// caret read at release (in chars).
@@ -2938,5 +3007,101 @@ footer",
             .push(word("Jev", "Jeff", 5, 0, WordKind::Term, true));
         assert!(mark_used(&mut m, "merci jeff", "Merci Jeff.", 7));
         assert_eq!((m.words[0].last_seen, m.words[0].used), (7, 0));
+    }
+
+    /// Plan 3, rule 4: the 17 wrong kept texts of 24/11 are refused, real
+    /// corrections and a largely rewritten mail are kept.
+    #[test]
+    fn plausible_keeps_corrections_and_refuses_other_texts() {
+        let mail = "Bonjour à tous, ".repeat(35);
+        for (inserted, kept, expected) in [
+            ("Je veux.", mail.as_str(), false),
+            (
+                "Et pourquoi as-tu besoin d'un workflow ?",
+                "Ask Codex to do anything",
+                false,
+            ),
+            ("Alors je vais utiliser Kubernetes.", "a", false),
+            (
+                "Je vais utiliser Langfuse pour ça.",
+                "Je vais utiliser",
+                false,
+            ),
+            ("Comment va Yonathan ?", "", false),
+            ("Cloud code", "Claude code", true),
+            ("Grok", "Groq", true),
+            (
+                "dis-moi quels modes existent",
+                "dis-moi quels mods existent",
+                true,
+            ),
+            (
+                "Bonjour Stéphane, je parle des clients et du prix.",
+                "Bonjour Stefan, je parle des clients et des tarifs élevés.",
+                true,
+            ),
+            ("Bonjour,  je viens.", "Bonjour, je viens.", true),
+            // Real kept texts (n° 316, 398): only the final dot went.
+            ("Codex.", "Codex", true),
+            (
+                "de comprendre ce qui se passe.",
+                "de comprendre ce qui se passe",
+                true,
+            ),
+            ("Je vais utiliser Langfuse pour ça.", "Je vais util", false),
+        ] {
+            assert_eq!(
+                plausible(inserted, kept),
+                expected,
+                "{inserted:?} → {kept:?}"
+            );
+        }
+    }
+
+    /// Plan 3, rule 16: Gmail or Slack merging blank lines is no correction.
+    #[test]
+    fn whitespace_only_is_not_a_correction() {
+        assert!(!worth_judging(
+            "Bonjour,  je viens.\n\nMerci.",
+            "Bonjour, je viens.\nMerci. "
+        ));
+        assert!(worth_judging("Bonjour Stéphane.", "Bonjour Stefan."));
+        // Too long to send to the judge or the validator.
+        let long = "mot ".repeat(1_100);
+        assert!(!worth_judging(&long, &format!("{long} fin")));
+    }
+
+    /// Plan 3, rule 16: identical ends are skipped, so a long text with one
+    /// word changed aligns as before, and fast.
+    #[test]
+    fn alignment_skips_identical_ends() {
+        let head = "un mot ".repeat(2_500);
+        let a = format!("{head}Grok est là {head}");
+        let b = format!("{head}Groq est là {head}");
+        let (a, b): (Vec<&str>, Vec<&str>) = (
+            a.split_whitespace().collect(),
+            b.split_whitespace().collect(),
+        );
+        let started = Instant::now();
+        let tags = align(&a, &b);
+        assert!(
+            started.elapsed() < Duration::from_millis(300),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(tags.len(), a.len());
+        let changed: Vec<_> = tags.iter().filter(|t| t.0 != Tag::Same).collect();
+        assert_eq!(changed, vec![&(Tag::Sub, Some(5_000), Some(5_000))]);
+        // Same result as the full alignment on a short text.
+        assert_eq!(
+            align(&["a", "Grok", "b", "a"], &["a", "Groq", "b", "c", "a"]),
+            vec![
+                (Tag::Same, Some(0), Some(0)),
+                (Tag::Sub, Some(1), Some(1)),
+                (Tag::Same, Some(2), Some(2)),
+                (Tag::Ins, None, Some(3)),
+                (Tag::Same, Some(3), Some(4)),
+            ]
+        );
     }
 }
