@@ -485,8 +485,8 @@ fn save_memory(path: &std::path::Path, m: &mut Memory) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::learning::test_support::word;
+    use crate::learning::verdicts::{memory_guard, record_decision};
     use crate::learning::words::{drop_form, record_word, Candidate};
-    use crate::learning::{memory_guard, record_decision};
 
     #[test]
     fn save_memory_reports_write_failure() {
