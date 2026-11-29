@@ -2180,6 +2180,13 @@ impl Watch {
         self.read(now, None)
     }
 
+    /// Enter went down within the send delay: only then is it worth asking
+    /// whether the field left its page.
+    pub fn just_entered(&self, now: Instant) -> bool {
+        self.enter
+            .is_some_and(|e| now.saturating_duration_since(e) <= SENT)
+    }
+
     /// Enter went down.
     pub fn enter(&mut self, now: Instant) {
         self.enter = Some(now);
@@ -2359,6 +2366,8 @@ impl Watch {
                     (end, last)
                 } else {
                     match self.cut(&text) {
+                        // Erased whole, the text around it still there.
+                        Some(r) if r.is_empty() => (end, None),
                         Some(r) if self.fits(&r) => (end, Some(r)),
                         Some(_) => (end, last),
                         // Wispr anchor_mismatch_transcript_intact.
@@ -2452,7 +2461,11 @@ pub fn observe(
                 if pressed.swap(false, Ordering::SeqCst) {
                     watch.enter(Instant::now());
                 }
-                let ended = if text.is_none() && crate::context::watched_gone(id) {
+                // Asked only just after Enter: a second UIA wait costs nothing else.
+                let ended = if text.is_none()
+                    && watch.just_entered(Instant::now())
+                    && crate::context::watched_gone(id)
+                {
                     watch.gone(Instant::now())
                 } else {
                     watch.read(Instant::now(), text.as_deref())
@@ -3949,6 +3962,21 @@ footer",
         assert_eq!(
             w.kept(End::Emptied, None),
             (End::Emptied, Some("Salut Paul.".into()))
+        );
+    }
+
+    /// Third review: the dictation erased between two texts still there, then
+    /// the next dictation: nothing kept, not the fix read before.
+    #[test]
+    fn a_dictation_erased_between_its_anchors_keeps_nothing() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = Watch::new("Merci Jev.", false, "Objet : ", "\nSignature", t0);
+        w.read(at(250), Some("Objet : Merci Jev.\nSignature"));
+        w.read(at(550), Some("Objet : Merci Jeff.\nSignature"));
+        assert_eq!(
+            w.kept(End::NextDictation, Some("Objet : \nSignature")),
+            (End::NextDictation, None)
         );
     }
 
