@@ -667,41 +667,52 @@ fn for_generation<T>(slot: &Option<(u64, T)>, generation: u64) -> Option<&T> {
         .map(|(_, t)| t)
 }
 
-const WATCH_CHARS: i32 = super::WATCH_CHARS as i32;
-
-pub fn watch_focused(generation: u64, window: isize) -> Result<(), &'static str> {
-    // SAFETY: a plain Win32 query.
-    let foreground = unsafe { GetForegroundWindow() }.0 as isize;
-    if window != 0 && foreground != window {
-        return Err("focus");
+/// Puts observation `generation`'s field in `slot` unless a newer one is
+/// there (a start answering after its deadline); hands back what leaves,
+/// the old field or this one, to release once the lock is gone.
+fn publish<T>(slot: &mut Option<(u64, T)>, generation: u64, item: T) -> Option<(u64, T)> {
+    if slot.as_ref().is_some_and(|(g, _)| *g > generation) {
+        return Some((generation, item));
     }
-    run(DEADLINE, move |a| {
-        // SAFETY: live COM interfaces on the worker thread.
-        let el = unsafe { a.GetFocusedElement().ok() }
-            .filter(|f| unsafe { !f.CurrentIsPassword().is_ok_and(|b| b.as_bool()) });
-        let ok = el.is_some();
-        *WATCHED.lock().unwrap_or_else(|e| e.into_inner()) = el.map(|el| (generation, Agile(el)));
-        ok
-    })
-    .filter(|ok| *ok)
-    .map(|_| ())
-    .ok_or("field")
+    slot.replace((generation, item))
 }
 
-/// `tail`: the last `WATCH_CHARS` instead of the first (a terminal's
+/// One more than the limit: a field of exactly 50 000 chars is read whole.
+const READ_CHARS: i32 = super::WATCH_CHARS as i32 + 1;
+
+pub fn watch_focused(generation: u64, window: isize) -> Result<(), &'static str> {
+    run(DEADLINE, move |a| {
+        // Checked where the element is taken, so it is that window's.
+        // SAFETY: a plain Win32 query, then live COM interfaces on the worker.
+        let foreground = unsafe { GetForegroundWindow() }.0 as isize;
+        if window != 0 && foreground != window {
+            return Err("focus");
+        }
+        let el = unsafe { a.GetFocusedElement().ok() }
+            .filter(|f| unsafe { !f.CurrentIsPassword().is_ok_and(|b| b.as_bool()) })
+            .ok_or("field")?;
+        let gone = publish(
+            &mut WATCHED.lock().unwrap_or_else(|e| e.into_inner()),
+            generation,
+            Agile(el),
+        );
+        drop(gone);
+        Ok(())
+    })
+    .unwrap_or(Err("field"))
+}
+
+/// `tail`: the last `READ_CHARS` instead of the first (a terminal's
 /// dictation sits at the bottom of its scrollback). A field longer than
 /// that comes back cut: the observation ends it as too long.
 pub fn read_watched(generation: u64, tail: bool) -> Option<String> {
-    let el = for_generation(
-        &WATCHED.lock().unwrap_or_else(|e| e.into_inner()),
-        generation,
-    )?
-    .0
-    .clone();
-    let el = Agile(el);
     run(DEADLINE, move |_| {
-        // The whole wrapper moves in, not just its !Send field.
-        let Agile(el) = { el };
+        let el = for_generation(
+            &WATCHED.lock().unwrap_or_else(|e| e.into_inner()),
+            generation,
+        )?
+        .0
+        .clone();
         // SAFETY: live COM interfaces on the worker thread.
         // TextPattern first, as the capture whose anchors are matched here
         // (and as Wispr); ValuePattern only when there's none.
@@ -717,7 +728,7 @@ pub fn read_watched(generation: u64, tail: bool) -> Option<String> {
                     r.MoveEndpointByUnit(
                         TextPatternRangeEndpoint_Start,
                         TextUnit_Character,
-                        -WATCH_CHARS,
+                        -READ_CHARS,
                     )
                     .ok()?;
                 }
@@ -728,7 +739,7 @@ pub fn read_watched(generation: u64, tail: bool) -> Option<String> {
                 .ok()
                 .and_then(|tp| tp.DocumentRange().ok())
                 .and_then(tail_of)
-                .and_then(|r| r.GetText(WATCH_CHARS).ok())
+                .and_then(|r| r.GetText(READ_CHARS).ok())
             {
                 Some(text) => text.to_string(),
                 None => el
@@ -778,6 +789,19 @@ mod tests {
             assert_eq!(stuck, None);
             assert_eq!(run_on(lane, Duration::from_millis(1_000), |_| 2), Some(2));
         }
+    }
+
+    /// Codex review of task 2: a start that answers late never replaces a
+    /// newer observation's field; what is replaced or refused is handed back.
+    #[test]
+    fn a_late_start_never_replaces_a_newer_watch() {
+        let mut slot = Some((2u64, "B"));
+        assert_eq!(super::publish(&mut slot, 1, "A"), Some((1, "A")));
+        assert_eq!(slot, Some((2, "B")));
+        assert_eq!(super::publish(&mut slot, 3, "C"), Some((2, "B")));
+        assert_eq!(slot, Some((3, "C")));
+        let mut empty = None;
+        assert_eq!(super::publish(&mut empty, 1, "A"), None);
     }
 
     /// Plan 3: an older observation never reads the field a newer one watches.
