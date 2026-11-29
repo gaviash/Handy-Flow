@@ -1,0 +1,546 @@
+//! Words learned from corrections: which changes are names or terms (not
+//! meaning or grammar), and how the dictionary records, uses and forgets them.
+
+use serde::Serialize;
+use specta::Type;
+use tauri::AppHandle;
+
+use super::store::{add_heard, save, with_memory, Learned, Memory, Source, WordKind};
+use super::text::{align, distance, letters, no_real_word, unify, Tag};
+
+/// Corrections worth learning (F85–F87, EX-2.1): runs of 1 to 4 substituted
+/// words between unchanged words. Each run is either a [`Candidate`] for the
+/// validator, however far it sounds (`.env` ← « point oeuvre »), or
+/// [`Local::Guarded`] by a rule that decides alone: rewrite, case only,
+/// truncation or plural, possessive or contraction, meaning word, grammar.
+/// Candidates that look like names come first, at most 4 per dictation.
+pub fn local_candidates(inserted: &str, fin: &str) -> Vec<Local> {
+    let a: Vec<&str> = inserted.split_whitespace().collect();
+    let b: Vec<&str> = fin.split_whitespace().collect();
+    let tags = align(&a, &b);
+    // Dictated words that changed; text typed after the dictation (Ins) is
+    // no rewrite of it.
+    let edited = tags
+        .iter()
+        .filter(|t| matches!(t.0, Tag::Sub | Tag::Del))
+        .count();
+    // A rewrite, not a correction (spec §8.7: > 30 words; or most of a
+    // dictation long enough to tell).
+    if edited > 30 || (a.len() >= 4 && edited * 2 > a.len()) {
+        return vec![Local::Guarded("rewrite")];
+    }
+    // A leading dot stays: `.env` is a file name.
+    let trim = |w: &str| {
+        let w = w
+            .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')
+            .trim_start_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '.');
+        if w.chars().any(char::is_alphanumeric) {
+            w.to_string()
+        } else {
+            String::new()
+        }
+    };
+    let mut out = Vec::new();
+    let mut k = 0;
+    let changed = |t: &(Tag, Option<usize>, Option<usize>)| !matches!(t.0, Tag::Same | Tag::Case);
+    // Punctuation after a word ends a term: "Quen, GEMA" → "Qwen, gemma" is two.
+    let ends_item = |t: &(Tag, Option<usize>, Option<usize>)| {
+        let w = t.2.map(|j| b[j]).or(t.1.map(|i| a[i])).unwrap_or("");
+        w.ends_with([',', ';', ':', '.', '!', '?'])
+    };
+    while k < tags.len() {
+        if !changed(&tags[k]) {
+            k += 1;
+            continue;
+        }
+        let start = k;
+        while k < tags.len() && changed(&tags[k]) {
+            k += 1;
+            if ends_item(&tags[k - 1]) {
+                break;
+            }
+        }
+        let run = &tags[start..k];
+        // A split or merge ("GPTOC" → "GPT OSS") still holds a substitution.
+        if !run.iter().any(|t| t.0 == Tag::Sub) {
+            out.push(Local::Guarded("no_substitution"));
+            continue;
+        }
+        let bounded = |t: Option<&(Tag, Option<usize>, Option<usize>)>| {
+            t.is_none_or(|t| matches!(t.0, Tag::Same | Tag::Case))
+        };
+        let after_item = start.checked_sub(1).is_some_and(|s| ends_item(&tags[s]));
+        if run.len() > 4 {
+            out.push(Local::Guarded("too_long"));
+            continue;
+        }
+        if !(after_item || bounded(start.checked_sub(1).and_then(|s| tags.get(s))))
+            || !(ends_item(&tags[k - 1]) || bounded(tags.get(k)))
+        {
+            out.push(Local::Guarded("unbounded"));
+            continue;
+        }
+        let heard = run
+            .iter()
+            .filter_map(|t| t.1)
+            .map(|i| trim(a[i]))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let term = run
+            .iter()
+            .filter_map(|t| t.2)
+            .map(|j| trim(b[j]))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let (hk, tk) = (heard.to_lowercase(), term.to_lowercase());
+        // A capital only marks a name when it doesn't just open a sentence.
+        let opens = |first: Option<usize>, words: &[&str]| {
+            first.is_none_or(|j| j == 0 || words[j - 1].ends_with(['.', '!', '?']))
+        };
+        let capital = |s: &str, opens: bool| {
+            s.split(' ').enumerate().any(|(n, w)| {
+                w.chars()
+                    .enumerate()
+                    .any(|(i, c)| c.is_uppercase() && (i > 0 || n > 0 || !opens))
+            })
+        };
+        let term_opens = opens(run.iter().find_map(|t| t.2), &b);
+        let heard_opens = opens(run.iter().find_map(|t| t.1), &a);
+        // A name the ASR capitalized mid-sentence stays one when the user
+        // writes it in lowercase ("Coen" → "qwen").
+        let looks_like_term = capital(&term, term_opens)
+            || capital(&heard, heard_opens)
+            || term.chars().any(|c| c.is_ascii_digit() || c == '_')
+            || term.starts_with('.');
+        // A name may lengthen what was heard (Jordan → Jordane, E218), never
+        // shorten it (E227). A common word's plural is grammar; another affix
+        // (slope → slop, prêt → prête) is the validator's call.
+        let affix = if looks_like_term {
+            hk.starts_with(&tk) || hk.ends_with(&tk)
+        } else {
+            is_plural(&hk, &tk) || is_plural(&tk, &hk)
+        };
+        // EX-4 (L07): a name far from a single common word replaces that
+        // word, it is not what the recognizer heard ("quelle" → "Kelmorine").
+        let common_source = looks_like_term
+            && !hk.contains(' ')
+            && crate::lexicon::is_common(&hk)
+            && distance(&hk, &tk) > 0.6;
+        let guard = if term.is_empty() || heard.is_empty() {
+            Some("no_substitution")
+        } else if common_source {
+            Some("common_source")
+        } else if is_possessive_or_contraction(&hk, &tk) {
+            Some("possessive")
+        } else if affix {
+            Some("affix")
+        } else if looks_like_term {
+            None
+        } else if run.len() > 3 {
+            Some("too_long")
+        } else if has_meaning_word(&hk) || has_meaning_word(&tk) {
+            Some("meaning_word")
+        } else if is_grammar_change(&hk, &tk) {
+            Some("grammar")
+        } else {
+            None
+        };
+        out.push(match guard {
+            Some(reason) => Local::Guarded(reason),
+            None => Local::Candidate(Candidate {
+                term,
+                heard,
+                kind: if looks_like_term {
+                    WordKind::Term
+                } else {
+                    WordKind::Misheard
+                },
+            }),
+        });
+    }
+    // Names first (Wispr E76), 4 candidates at most.
+    let (mut names, rest): (Vec<Local>, Vec<Local>) = out
+        .into_iter()
+        .partition(|l| matches!(l, Local::Candidate(c) if c.kind == WordKind::Term));
+    names.extend(rest);
+    let mut sent = 0;
+    names.retain(|l| match l {
+        Local::Candidate(_) => {
+            sent += 1;
+            sent <= 4
+        }
+        Local::Guarded(_) => true,
+    });
+    names
+}
+
+/// The candidates alone, guards logged by reason (never with their text).
+#[cfg(test)]
+pub fn candidates(inserted: &str, fin: &str) -> Vec<Candidate> {
+    local_candidates(inserted, fin)
+        .into_iter()
+        .filter_map(|l| match l {
+            Local::Candidate(c) => Some(c),
+            Local::Guarded(reason) => {
+                log::debug!("Learning: guarded ({reason})");
+                None
+            }
+        })
+        .collect()
+}
+
+/// A local verdict on one changed run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Local {
+    Candidate(Candidate),
+    Guarded(&'static str),
+}
+
+/// `long` is `short` with a plural ending.
+fn is_plural(short: &str, long: &str) -> bool {
+    long.strip_prefix(short)
+        .is_some_and(|d| matches!(d, "s" | "x" | "es"))
+}
+
+/// "John" → "John's", "do not" → "don't": not a word to learn (Wispr §9.2).
+fn is_possessive_or_contraction(heard: &str, term: &str) -> bool {
+    let (h, t) = (heard.replace('’', "'"), term.replace('’', "'"));
+    let possessive = |a: &str, b: &str| b.strip_suffix("'s").or(b.strip_suffix('\'')) == Some(a);
+    let words = |s: &str| s.split(' ').count();
+    possessive(&h, &t)
+        || possessive(&t, &h)
+        || (h.contains('\'') != t.contains('\'') && words(&h) != words(&t))
+}
+
+/// A correction the layer may learn (F85–F87).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Candidate {
+    pub term: String,
+    pub heard: String,
+    pub kind: WordKind,
+}
+
+/// Words whose swap changes the meaning ("mardi" → "jeudi", "oui" → "non"):
+/// never learned as misheard, however close they sound.
+const MEANING_WORDS: &[&str] = &[
+    // numbers
+    "zéro",
+    "zero",
+    "un",
+    "une",
+    "deux",
+    "trois",
+    "quatre",
+    "cinq",
+    "six",
+    "sept",
+    "huit",
+    "neuf",
+    "dix",
+    "onze",
+    "douze",
+    "treize",
+    "quatorze",
+    "quinze",
+    "seize",
+    "vingt",
+    "trente",
+    "cent",
+    "mille",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "twenty",
+    "hundred",
+    "thousand",
+    // yes / no / negation
+    "oui",
+    "non",
+    "si",
+    "yes",
+    "no",
+    "ne",
+    "pas",
+    "jamais",
+    "rien",
+    "plus",
+    "not",
+    "never",
+    // personal pronouns
+    "je",
+    "tu",
+    "il",
+    "elle",
+    "on",
+    "nous",
+    "vous",
+    "ils",
+    "elles",
+    "moi",
+    "toi",
+    "lui",
+    "eux",
+    "i",
+    "you",
+    "he",
+    "she",
+    "we",
+    "they",
+    "me",
+    "him",
+    "her",
+    "us",
+    "them",
+    // English days and months (French ones come from adaptive)
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
+/// Pairs a user fixes for grammar, not because the recognizer misheard.
+const GRAMMAR_PAIRS: &[(&str, &str)] = &[
+    ("their", "they're"),
+    ("there", "their"),
+    ("there", "they're"),
+    ("then", "than"),
+    ("your", "you're"),
+    ("were", "where"),
+    ("quand", "quant"),
+    ("peut", "peux"),
+    ("voie", "voix"),
+    ("près", "prêt"),
+    ("leur", "leurs"),
+    ("quel", "quelle"),
+];
+
+/// French verb endings, longest first: "envoyer" and "envoyé" share "envoy".
+const VERB_ENDINGS: &[&str] = &[
+    "aient", "ées", "ais", "ait", "ant", "ée", "és", "er", "ez", "ai", "é",
+];
+
+/// A grammar fix, never a misheard word: two common words, one under 4 letters
+/// (et/est, ces/ses, le/la; not guite/git or npn/npm), the same verb with
+/// another ending, or a known pair.
+pub(super) fn is_grammar_change(heard: &str, term: &str) -> bool {
+    let (h, t) = (heard.to_lowercase(), term.to_lowercase());
+    let stem = |w: &str| {
+        VERB_ENDINGS
+            .iter()
+            .find_map(|e| w.strip_suffix(e).filter(|s| !s.is_empty()))
+            .unwrap_or(w)
+            .to_string()
+    };
+    let short = |w: &str| letters(w).chars().count() < 4;
+    ((short(&h) || short(&t)) && crate::lexicon::is_common(&h) && crate::lexicon::is_common(&t))
+        || stem(&h) == stem(&t)
+        || GRAMMAR_PAIRS
+            .iter()
+            .any(|&(a, b)| (h == a && t == b) || (h == b && t == a))
+}
+
+fn has_meaning_word(s: &str) -> bool {
+    s.split_whitespace()
+        .any(|w| MEANING_WORDS.contains(&w) || crate::adaptive::FR_COMMON_NAMES.contains(&w))
+}
+
+/// Whether `text` holds `word` as a whole word; both already lowercased.
+pub(crate) fn contains_word(text: &str, word: &str) -> bool {
+    !word.is_empty()
+        && text.match_indices(word).any(|(i, _)| {
+            let before = text[..i].chars().next_back();
+            let after = text[i + word.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+}
+
+/// Restarts the 30 days of every active word the user said: its term or one
+/// of its heard forms, as a whole word in `spoken` (the raw transcription).
+/// Counts one use of each term written in `kept`, the pasted text (Wispr
+/// `frequencyUsed`, E78). Pending words still need a second correction.
+/// `true` when a word changed.
+pub(crate) fn mark_used(m: &mut Memory, spoken: &str, kept: &str, now: i64) -> bool {
+    let text = unify(spoken).to_lowercase();
+    let kept = unify(kept).to_lowercase();
+    let mut changed = false;
+    for w in m.words.iter_mut().filter(|w| w.active) {
+        let said = std::iter::once(&w.term)
+            .chain(&w.heard)
+            .any(|f| contains_word(&text, &unify(f).to_lowercase()));
+        if said {
+            w.last_seen = now;
+            changed = true;
+        }
+        if contains_word(&kept, &unify(&w.term).to_lowercase()) {
+            w.used += 1;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// After a dictation: keeps the learned words the user said for 30 more
+/// days and counts the ones the pasted text holds. `spoken` is the raw
+/// transcription: a word the rewrite writes on its own must not keep itself
+/// alive.
+pub fn touch_used(app: &AppHandle, spoken: &str, kept: &str) {
+    with_memory(app, |m| {
+        if mark_used(m, spoken, kept, chrono::Utc::now().timestamp()) {
+            let _ = save(app, m);
+        }
+    });
+}
+
+pub(super) fn same_term(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
+/// What just became usable, as announced to the user and undone exactly by
+/// the notification's Undo: a new word, a new heard form of a known word, or
+/// a style rule.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum LearnedNews {
+    Word { term: String, heard: String },
+    Form { term: String, heard: String },
+    Rule { rule: String },
+}
+
+impl LearnedNews {
+    /// The text shown on the pill and in the notification.
+    pub fn label(&self) -> &str {
+        match self {
+            Self::Word { term, .. } | Self::Form { term, .. } => term,
+            Self::Rule { rule } => rule,
+        }
+    }
+}
+
+/// Records a sighting; the news when the word becomes usable or a usable
+/// word gains a form. A misheard word is pending until seen twice.
+pub(crate) fn record_word(m: &mut Memory, c: &Candidate, now: i64) -> Option<LearnedNews> {
+    match m.words.iter_mut().find(|l| same_term(&l.term, &c.term)) {
+        Some(l) => {
+            l.count += 1;
+            l.last_seen = now;
+            if c.kind == WordKind::Term {
+                l.kind = WordKind::Term;
+            }
+            let new_form = add_heard(l, c.heard.clone());
+            let activated = !l.active && l.count >= 2;
+            l.active |= activated;
+            if activated {
+                Some(LearnedNews::Word {
+                    term: l.term.clone(),
+                    heard: c.heard.clone(),
+                })
+            } else {
+                (l.active && new_form).then(|| LearnedNews::Form {
+                    term: l.term.clone(),
+                    heard: c.heard.clone(),
+                })
+            }
+        }
+        None => {
+            let active = c.kind == WordKind::Term;
+            m.words.push(Learned {
+                term: c.term.clone(),
+                heard: vec![c.heard.clone()],
+                count: 1,
+                last_seen: now,
+                kind: c.kind,
+                active,
+                used: 0,
+                source: Source::UserEdits,
+            });
+            active.then(|| LearnedNews::Word {
+                term: c.term.clone(),
+                heard: c.heard.clone(),
+            })
+        }
+    }
+}
+
+/// Undoes one heard form; a word left with none goes. The pair is refused
+/// from now on.
+pub(crate) fn drop_form(m: &mut Memory, term: &str, heard: &str) {
+    refuse(m, heard, term);
+    for w in m.words.iter_mut().filter(|w| same_term(&w.term, term)) {
+        w.heard.retain(|h| !same_term(h, heard));
+        // Its confirmation goes too: a word this one activated is pending again.
+        w.count = w.count.saturating_sub(1);
+        w.active = w.kind == WordKind::Term || w.count >= 2;
+    }
+    m.words.retain(|w| !w.heard.is_empty());
+}
+
+/// Deletes a word (the Undo of a new word, or the list's delete); its pairs are
+/// refused so the same correction doesn't learn it back.
+pub(crate) fn forget_word(m: &mut Memory, term: &str) {
+    let heard: Vec<String> = m
+        .words
+        .iter()
+        .filter(|w| w.term == term)
+        .flat_map(|w| w.heard.clone())
+        .collect();
+    for h in heard {
+        refuse(m, &h, term);
+    }
+    m.words.retain(|w| w.term != term);
+}
+
+fn refuse(m: &mut Memory, heard: &str, term: &str) {
+    let pair = (heard.to_lowercase(), term.to_lowercase());
+    if !m.refused.contains(&pair) {
+        m.refused.push(pair);
+    }
+}
+
+// ---------------------------------------------------------------- memory
+
+/// Spec §6 rule 5, §9.4: when no rewrite ran, a confirmed name replaces its
+/// heard forms, as whole words, case-insensitively.
+/// Only forms that can't be a real word are replaced ("cloud" is left to the
+/// rewrite's context check).
+pub(crate) fn replace_heard(text: &str, words: &[Learned]) -> String {
+    let mut out = text.to_string();
+    for w in words
+        .iter()
+        .filter(|w| w.active && w.kind == WordKind::Term && w.count + w.used >= 2)
+    {
+        for h in w.heard.iter().filter(|h| no_real_word(h)) {
+            // `\b` does not consume the separator: "RandyFlow RandyFlow" both match.
+            let re = regex::Regex::new(&format!(r"(?i)\b{}\b", regex::escape(h)));
+            if let Ok(re) = re {
+                out = re.replace_all(&out, regex::NoExpand(&w.term)).into_owned();
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;
