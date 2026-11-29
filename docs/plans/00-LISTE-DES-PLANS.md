@@ -1,7 +1,7 @@
-# Liste des plans, version 3 (15 plans rédigés le 2026-11-25)
+# Liste des plans, version 4 (16 plans, mise à jour le 2026-11-29)
 
 Source des idées : `../PLAN_LOTS.md` (diagnostic T, D, M, S, C ; lots K, A ; idées W de Willow ; H de tes données) et les idées V de Wispr (plus bas).
-Ordre d'implémentation. Les 15 plans sont rédigés et relus par Terra ; aucun n'est codé. Estimations : développement, hors essais réels.
+Ordre d’implémentation proposé. Voir [le suivi](00-SUIVI.md) pour l’état de chaque plan. Les estimations couvrent le développement, hors essais réels.
 **Weaver** = nom provisoire de la fonction de rédaction vocale.
 
 **Mise à jour du 26/11** : passe 2 Willow + Wispr (`willow/00-PASSE-2.md`). Chaque plan a une section **J** (corrections du plan, améliorations retenues, questions). Plan 5 à revoir avant de coder. Le plan 0 passe avant le plan 1.
@@ -12,7 +12,8 @@ Ordre d'implémentation. Les 15 plans sont rédigés et relus par Terra ; aucun 
 | 1 | Transcription propre — **fait le 27/11, release 0.3.0, voir `00-SUIVI.md`** | K1, T1 à T6 | — | 3–4 h |
 | 2 | Capture dès l'appui et icône — **fait le 28/11, release 0.3.1, voir `00-SUIVI.md`** | K5, A1, C1 (boutons), C3 à C5, C7, C8, W1 à W3, W40, V9 | 1 | 2 j |
 | 3 | Suivi des corrections (plan rédigé ; sections J et K intégrées le 29/11) | K0 (reste), K2, D1 à D8, W4, W5, H7, V10 | 2 | 2–2,5 j |
-| 4 | Mots et dictionnaire (plan rédigé ; section K du 27/11 : clef-omni, vocabulaire hybride, apprentissage sans correction, modèles de décision) | K3, M1 à M5, W7, W8, W33, H8, V8 | 3 | 3–3,5 j |
+| 16 | [Architecture modulaire](16-ARCHITECTURE-MODULAIRE.md) — lot 1 avant le 4, lot 2 avant le 7 | `learning.rs` découpé par responsabilité, commandes ASR, deux blocs de `stop()` extraits, carte et règle du cœur pur pour les agents | 3 | 6–9 h hors compilation à froid |
+| 4 | Mots et dictionnaire (plan rédigé ; section K du 27/11 : clef-omni, vocabulaire hybride, apprentissage sans correction, modèles de décision) | K3, M1 à M5, W7, W8, W33, H8, V8 | 3, lots du 16 selon l’ordre proposé | 3–3,5 j |
 | 5 | Style appris et apprentissage depuis l'historique (plan rédigé) | K4, S1 à S6, W6, H5, H4, W23 | 3, 4 | 2 j |
 | 6 | Préférences et À propos de moi (plan rédigé) | A4, W9, W10, W39, V21 (H3 abandonné) | 5 | 1 j |
 | 7 | Retouche vocale (plan rédigé) | H1, V6 | 3, 5 | 1 j |
