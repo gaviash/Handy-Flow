@@ -143,8 +143,6 @@ fn rewrite_timeout(setting_secs: u64, transcription: &str) -> Duration {
         .min(POST_PROCESS_TIMEOUT)
 }
 
-/// Bumped per recording session, so a late paste from an earlier session
-/// doesn't reset the tray or hide the overlay of a newer one.
 /// F114: the report of what the speech model was given, for Settings →
 /// Context. `local` takes the local model's report; it is read only when the
 /// speech API wasn't used or failed.
@@ -300,6 +298,8 @@ async fn transcribe_take(
     }
 }
 
+/// Bumped per recording session, so a late paste from an earlier session
+/// doesn't reset the tray or hide the overlay of a newer one.
 static RECORDING_SESSION: AtomicU64 = AtomicU64::new(0);
 
 /// Drop guard that finishes the transcription pipeline, including immediate
@@ -1059,6 +1059,18 @@ fn watch_plan(
     }
 }
 
+/// Not pasted, so not watched: what the history says (plan 3).
+fn not_watched_reason(
+    pasted: &Result<utils::PasteOutcome, Option<String>>,
+    plan: &WatchPlan,
+) -> Option<&'static str> {
+    match pasted {
+        Ok(utils::PasteOutcome::Pasted) => None,
+        Err(None) => plan.skipped_why,
+        _ => plan.failed_why,
+    }
+}
+
 /// Plan 3: after the paste, the history says why the text isn't watched; a
 /// pasted text counts a use of its learned words and is watched for the
 /// user's corrections.
@@ -1070,13 +1082,7 @@ fn follow_paste(
     terminal: bool,
     window: isize,
 ) {
-    // Not pasted, so not watched: the history says why.
-    let not_watched = match pasted {
-        Ok(utils::PasteOutcome::Pasted) => None,
-        Err(None) => plan.skipped_why,
-        _ => plan.failed_why,
-    };
-    if let Some(why) = not_watched {
+    if let Some(why) = not_watched_reason(pasted, plan) {
         crate::learning::mark_end(app, plan.history_id, why, None);
     }
     if let Ok(utils::PasteOutcome::Pasted) = pasted {
@@ -2007,6 +2013,8 @@ impl ShortcutAction for TranscribeAction {
                                             set_tray_state(&ah_clone, TrayIconState::Idle);
                                             return;
                                         }
+                                        // Measured before the learning follow-up.
+                                        let pasted_in = paste_time.elapsed();
                                         follow_paste(
                                             &ah_clone, &pasted, &plan, &spoken, terminal, window,
                                         );
@@ -2021,7 +2029,7 @@ impl ShortcutAction for TranscribeAction {
                                             Ok(utils::PasteOutcome::Pasted) => {
                                                 debug!(
                                                     "Text pasted successfully in {:?}",
-                                                    paste_time.elapsed()
+                                                    pasted_in
                                                 );
                                                 // Leave a newer session's notice alone.
                                                 if owns_ui() {
@@ -2845,5 +2853,18 @@ mod tests {
             (off.skipped_why, off.failed_why),
             (Some("learning_off"), Some("learning_off"))
         );
+    }
+
+    /// Codex review of lot 2: a skipped paste (excluded app) and a failed or
+    /// blocked one say different things in the history; a paste says nothing.
+    #[test]
+    fn a_paste_that_did_not_land_says_why() {
+        use crate::utils::PasteOutcome;
+        let p = plan((false, false, false, true, true), true);
+        let reason = |r: Result<PasteOutcome, Option<String>>| super::not_watched_reason(&r, &p);
+        assert_eq!(reason(Err(None)), Some("excluded"));
+        assert_eq!(reason(Err(Some("clipboard busy".into()))), Some("no_paste"));
+        assert_eq!(reason(Ok(PasteOutcome::Blocked)), Some("no_paste"));
+        assert_eq!(reason(Ok(PasteOutcome::Pasted)), None);
     }
 }

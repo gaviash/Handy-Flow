@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Branchement (plan 16).** Collage dans `paste_tx`, un propriétaire unique pour l'audio annulé. Les points d'annulation sont ceux de `stop()`, de `transcribe_take` et du fil de collage (plan 16, lot 2). `transcribe_take` prend `samples` par valeur : pour rétablir une dictée annulée pendant l'appel API, garder une copie avant l'appel ou la rendre dans `Take`.
+**Branchement (plan 16).** Collage dans `paste_tx`, un propriétaire unique pour l'audio annulé. Les points d'annulation sont ceux de `stop()`, de `transcribe_take` et du fil de collage (plan 16, lot 2). `transcribe_take` prend `samples` par valeur : pour rétablir une dictée annulée pendant l'appel API, rendre ce tampon dans `Take` (pas de copie en plus, un seul propriétaire), sous les contrôles de confidentialité de ce plan.
 
 Idées : A5 (reste), W14, W25, W41, W42, V3. **Écartées : W35 et W17 (tes réponses), W18 second essai (doublon impossible à exclure : après une lecture, Windows garde le texte dans le presse-papiers).** Dépend des plans 8 et 13. Durée : 1 j. Rien n'est codé.
 **Goal :** ne pas perdre une dictée. **Architecture :** une annulation réversible en mémoire, un raccourci surveillé. **Tech Stack :** Rust, `handy-keys`.
