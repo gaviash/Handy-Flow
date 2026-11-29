@@ -80,7 +80,7 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri 2.
 | File                   | Owns                                                                                                                                                  |
 | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `learning.rs`          | Entry points: `observe` (the tracking loop after a paste), `end_observation`, `mark_end`, `terms_for`, `plain_terms`, `active_rules`, `apply_learned` |
-| `learning/watch.rs`    | `Watch`, the correction-tracking state machine, and `End`, why a watch ended. No I/O                                                                  |
+| `learning/watch.rs`    | `Watch`, the correction-tracking state machine, and `End`, why a watch ended. No field I/O                                                            |
 | `learning/text.rs`     | Finding the pasted text in a field and telling a correction from other text (`locate`, `region`, `plausible`, `align`)                                |
 | `learning/words.rs`    | Which changes are names or terms, and the dictionary: `record_word`, `forget_word`, `touch_used`, `replace_heard`                                     |
 | `learning/verdicts.rs` | What the validator and the style judge decide, applied to the memory, and the learned-word announcement                                               |
@@ -89,7 +89,7 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri 2.
 
 **Where to plug in:**
 
-- Track a dictation's corrections: call `learning::observe` after a paste, as `actions.rs` does. A change to how the field is read goes in `Watch`, tested with fake readings and times.
+- Track a dictation's corrections: call `learning::observe` after a paste, as `actions.rs` does. Reading the field is `context` (`read_watched`), the polling loop is `observe`, and what a reading means is `Watch`, tested with fake readings and times.
 - Give a model the learned vocabulary: `learning::plain_terms` (ASR) or `learning::terms_for` (rewrite).
 - Add a Tauri command: put it in the module that does the work (`learning/commands.rs` for learning, `commands::transcription::get_asr_support` for the ASR), then add it to `collect_commands!` in `lib.rs`.
 - Prepare context for a model: `context/` reads the screen; learning only supplies terms and rules.
