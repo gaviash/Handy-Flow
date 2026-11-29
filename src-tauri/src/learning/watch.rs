@@ -362,15 +362,15 @@ impl Watch {
         (now - self.started >= WINDOW).then_some(End::Window)
     }
 
-    /// What the user kept once the observation ended, and the end to record.
-    /// `final_read` is the field read once more at the end (`None`: it
-    /// failed, so nothing is certain, R7). Sent keeps the last plausible
-    /// reading; emptied by hand, only a plausible last one (rule 15).
     /// How many readings the field took, for the observation's log.
     pub fn reads(&self) -> u32 {
         self.reads
     }
 
+    /// What the user kept once the observation ended, and the end to record.
+    /// `final_read` is the field read once more at the end (`None`: it
+    /// failed, so nothing is certain, R7). Sent keeps the last plausible
+    /// reading; emptied by hand, only a plausible last one (rule 15).
     pub fn kept(&self, end: End, final_read: Option<&str>) -> (End, Option<String>) {
         match self.keep(end, final_read) {
             // Rule 15: read, but never like the dictation (a terminal region
