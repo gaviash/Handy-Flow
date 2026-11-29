@@ -232,9 +232,16 @@ pub fn plausible(inserted: &str, kept: &str, bounded: bool) -> bool {
     let (a, b) = (plain_words(inserted), plain_words(kept));
     // Words lost at the end, the last one maybe cut short ("Hello, wor"); a
     // dropped final dot is no erase.
+    // A last word shortened by a fix ("Raycaster" → "Raycast") keeps over
+    // half its letters; an erase in progress loses words or most of one.
     let erasing = a != b
         && b.split_last().is_some_and(|(cut, whole)| {
-            a.len() >= b.len() && a.starts_with(whole) && a[whole.len()].starts_with(cut.as_str())
+            a.len() >= b.len()
+                && a.starts_with(whole)
+                && a.get(whole.len()).is_some_and(|word| {
+                    word.starts_with(cut.as_str())
+                        && (a.len() > b.len() || cut.chars().count() * 2 < word.chars().count())
+                })
         });
     if erasing || a.is_empty() {
         return false;
@@ -257,6 +264,15 @@ pub fn plausible(inserted: &str, kept: &str, bounded: bool) -> bool {
         || (a.len() <= 3 && distance(&a.join(" "), &b.join(" ")) <= 0.6)
         // A short technical fix ("point oeuvre" → ".env"): the validator decides.
         || (a.len() <= 3 && b.len() <= 3 && no_real_word(kept))
+}
+
+/// The same words as `inserted` but the last one cut short ("Raycast").
+pub fn cut_short(inserted: &str, kept: &str) -> bool {
+    let (a, b) = (plain_words(inserted), plain_words(kept));
+    match (a.split_last(), b.split_last()) {
+        (Some((x, a)), Some((y, b))) => a == b && x != y && x.starts_with(y.as_str()),
+        _ => false,
+    }
 }
 
 /// Longest text sent to the judge and the validator (Willow's filter).
@@ -703,6 +719,19 @@ footer",
             ("Oui.", "Message", false),
             // Codex review of task 1.
             ("Hello world again", "Hello, wor", false),
+            // 29/11, claude.ai: a word shortened by a fix is no erase.
+            (
+                "un outil qui s'appelle Raycaster.",
+                "un outil qui s'appelle Raycast.",
+                true,
+            ),
+            (
+                "Je vais utiliser Langfuse pour ça.",
+                "Je vais utiliser Langfuse pour ç",
+                true,
+            ),
+            ("Je vais utiliser Langfuse.", "Je vais utiliser La", false),
+            ("👍", "ok", false),
             ("Yes yes send this", "Yes please close it", false),
             ("👍", "👍", true),
             ("!", "!", true),

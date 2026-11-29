@@ -5,7 +5,8 @@
 use std::time::{Duration, Instant};
 
 use super::text::{
-    align, copies, locate, locate_tail, mismatch, plausible, region, region_near, unify, Located,
+    align, copies, cut_short, locate, locate_tail, mismatch, plausible, region, region_near, unify,
+    Located,
 };
 
 /// Plan 3 (W4): a fix made up to 5 min after the paste is still read.
@@ -241,9 +242,12 @@ impl Watch {
         .map(|r| r.trim().to_string())
     }
 
-    /// Rule 4, relaxed between two anchors still there.
+    /// Rule 4, relaxed between two anchors still there. A last word cut
+    /// short ("Raycaster" → "Raycast") counts only once read twice the same:
+    /// a held erase passes through such fragments once each.
     fn fits(&self, region: &str) -> bool {
         plausible(&self.inserted, region, self.bounded())
+            && (!cut_short(&self.inserted, region) || self.prev.as_deref() == Some(region))
     }
 
     /// Empty, a known placeholder, or the prompt the field showed before the
@@ -331,6 +335,24 @@ impl Watch {
                             self.lines = text[r.clone()].matches('\n').count() + 1;
                         }
                     }
+                    // Blanks that came with the paste tell nothing, and an
+                    // editor drops them as the text is edited (claude.ai ends
+                    // a paragraph with a new line). Blanks already there at
+                    // release stay anchors; a terminal keeps all (its R6 guard).
+                    let came = |s: &str, at_release: &str| {
+                        let blank_side = !at_release.is_empty() && at_release.trim().is_empty();
+                        !self.terminal && s.trim().is_empty() && s != at_release && !blank_side
+                    };
+                    let b = if came(&b, &self.before) {
+                        String::new()
+                    } else {
+                        b
+                    };
+                    let a = if came(&a, &self.after) {
+                        String::new()
+                    } else {
+                        a
+                    };
                     self.anchors = Some((b, a));
                 }
                 _ if now - self.started < LAND => return None,
@@ -347,8 +369,9 @@ impl Watch {
         };
         let ok = self.fits(&r);
         // Enter, then another text in its place: the next message. A fix
-        // then Enter for a new line (a mail) is still followed.
-        if sent && !ok {
+        // then Enter for a new line (a mail) is still followed, even one not
+        // read twice yet.
+        if sent && !plausible(&self.inserted, &r, self.bounded()) {
             return Some(End::Sent);
         }
         self.stable = self.prev.as_ref() == Some(&r);
@@ -397,7 +420,12 @@ impl Watch {
                 else {
                     return (end, None);
                 };
-                let last = self.prev.clone().filter(|p| self.fits(p));
+                // The last reading counts only if the watch took it (a cut
+                // word read once is not).
+                let last = self
+                    .prev
+                    .clone()
+                    .filter(|p| self.plausible.as_deref() == Some(p.as_str()));
                 let last = if end == End::Emptied {
                     last
                 } else {
