@@ -1,4 +1,4 @@
-# Suivi des plans (mis à jour le 2026-11-28, soir)
+# Suivi des plans (mis à jour le 2026-11-29)
 
 ## Règles pour tous les plans (à lire avant de coder)
 
@@ -18,9 +18,10 @@
 | **1 — Transcription propre** | **Fait et vérifié le 28/11** (essai réel : 19 dictées, 0 début pollué, 0 phrase perdue). Codé, 577 tests Rust, relu par Codex, fusionné dans `main`, publié en **0.3.0** et installé le 27/11. |
 | **Tests Rust** | **Résolu le 28/11.** Les tests démarrent de nouveau (577 réussis en 0.3.0). Explication dans `src-tauri/build.rs`. |
 | **2 — Capture dès l'appui et icône** | **Fait.** Codé, relu par Codex, essayé par toi (« ça a l'air de bien fonctionner »), fusionné dans `main`, publié en **0.3.1** et installé le 28/11. Voir « Plan 2 : ce qui a été fait ». |
-| 3 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
+| **3 — Suivi des corrections** | **Codé, relu, installé le 29/11 (build d'essai `fast`), à essayer par toi.** Branche `fix/suivi-corrections`, **non fusionnée, non poussée**. 645 tests Rust, Playwright 108 réussis. Voir « Plan 3 : ce qui a été fait ». |
+| 4 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
-Prochain : **plan 3 (suivi des corrections)**. Le 29/11, ses sections J et K ont été intégrées aux parties C, D et I (relues dans le code d'après le plan 2) ; estimation 2 à 2,5 j. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
+Prochain : **ton essai du plan 3** (liste plus bas), puis fusion dans `main`. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
 
 **27/11 : analyse de l'apprentissage (logs du 26–27/11).** Plans 2, 3, 4 et 5 : nouvelle section **K** à lire aussi. Résumé : 0 mot appris en 32 suivis, car tu corriges rarement. Décisions validées :
 - validateur `clef-omni` (modèle de décision) ;
@@ -34,6 +35,37 @@ Le plan 4 passe à 3–3,5 j. Banc d'essai : 40 corrections, script hors dépôt
 **Incident du 27/11** : le banc d'essai a épuisé le quota gratuit Cloudflare du jour (10 000 neurons), donc la reformulation Cloudflare était coupée jusqu'à 01 h.
 
 **Release 0.3.0 (27/11)** : plans 0 et 1. Tag `flow-v0.3.0` sur gaviash/Handy-Flow, ZIP portable signé avec `%USERPROFILE%\.handy-flow\updater.key` (procédure : `docs/release-portable.md`). Installée dans `Desktop\Handy Flow` le 27/11 à 16 h 54 ; sauvegarde complète avant installation : `backups/handy-flow-20261127-165412/`.
+
+## Plan 3 : ce qui a été fait (29/11)
+
+Branche `fix/suivi-corrections` depuis `main` (`53b370ae`). Exécuté en natif par Claude ; **Codex `gpt-6.2-sol`, raisonnement élevé, mode fast**, a relu chaque tâche, chaque passe de corrections, puis toute la branche. Chaque défaut retenu a un test qui échouait avant la correction. Registre détaillé (décisions, revues) : `.superpowers/sdd/03-SUIVI-DES-CORRECTIONS/` (non suivi par git).
+
+1. **Texte plausible** (`plausible`) : un texte indicatif, un mail entier ou un effacement en cours n'est plus pris pour ce que tu as gardé. Sur tes 203 textes gardés : 22 refusés, tous faux (les 16 du 24/11 et 6 libellés de Claude Code), aucun vrai texte refusé.
+2. **Suivi de 5 min** (`Watch`) : première lecture à 250 ms, toutes les 300 ms pendant la première minute et 10 s après chaque changement, puis toutes les 2 s. Arrêt après 8 s sans lecture réussie. Entrée puis champ vidé = envoyé. Texte tapé après la dictée, autre copie du texte dans le champ et texte indicatif revenu après l'envoi ne sont plus pris pour la dictée. Pas de suivi dans une autre fenêtre ni si rien n'a été collé.
+3. **Terminal et claude.ai** : texte replié par le terminal, retours à la ligne retirés par claude.ai (n° 411), cadre de Claude Code qui se recale : le texte est retrouvé.
+4. **Motif par dictée** (colonne `learning_end`) et **leçons gardées** : une correction envoyée au juge reste dans `learned.bin` jusqu'à sa réponse, reprise au démarrage une toutes les 10 s, 7 jours et 50 au plus. Supprimer une dictée supprime sa leçon. Journal sans texte (numéros de candidat, type de caractère).
+5. **Historique** : chaque dictée finit sa ligne d'informations par « Appris : X », « Leçon en attente », « Rien à apprendre », « Pas relu : … » ou « Non suivi : … ».
+
+**Décisions prises en codant (à connaître)**
+- Lecture toutes les 300 ms pendant **1 min** (le plan disait 10 s) : comme avant le plan, pour ne pas rater une correction faite juste avant l'envoi.
+- Entre deux textes intacts (avant et après la dictée), une vraie réécriture est gardée même si elle partage peu de mots, comme avant.
+- Une copie exacte du texte passe avant une copie retrouvée sans les espaces (comme avant).
+- Motif « Appris » : mots du validateur et règles de style du juge ; si les deux arrivent, un seul s'affiche.
+- Langues : français et anglais traduits, les autres en anglais.
+
+**Nettoyage fait le 29/11** (Handy Flow fermé, une transaction, chaque texte revérifié) : `kept_text` effacé pour les 16 lignes 183, 184, 185, 186, 187, 188, 189, 190, 214, 237, 238, 254, 263, 265, 266, 267. **Question pour toi** : 6 autres lignes ont le même défaut (libellés de Claude Code gardés à la place de ta dictée) : 389, 443, 446, 457, 508 (« Queue another message… », « ctrl esc to focus… ») et 448 (message suivant). Les effacer aussi ?
+
+**Installé le 29/11 à 14 h 34** (build d'essai `fast`, version toujours 0.3.1) ; sauvegarde avant installation : `backups/handy-flow-20261129-143313/` (exe, DLL, `resources\`, `Data\` sans modèles ni cache). Retour arrière : fermer Handy Flow, recopier l'exe, les DLL et `resources\` depuis ce dossier ; `history.db` seulement en cas de besoin.
+
+**À essayer par toi (partie F du plan)**
+1. Corriger un mot 3 min après une dictée (Gmail ou VS Code), puis attendre : la ligne de l'historique dit « Appris : … » ou « Leçon en attente ».
+2. Dans claude.ai : dicter, corriger un mot, envoyer avec Entrée : la ligne ne doit pas dire « Pas relu ».
+3. Dans Windows Terminal avec Codex ou Claude Code : une dictée longue (repliée sur deux lignes) : pas de « Pas relu : texte introuvable ».
+4. Puis 30 dictées normales : chacune doit avoir une ligne ; objectif au moins 60 % relues (pas de « Pas relu »).
+
+**Laissé de côté (mineur, au registre)** : leçon évincée au-delà de 50 qui reste « en attente » ; numéro de candidat renuméroté par le validateur ; dictées non collées pour d'autres raisons (sortie de hook vide, transcription échouée) sans motif.
+
+**Incident du 29/11** : `bun run format:frontend` (prettier sur tout le dépôt) a reformaté ~370 fichiers. Tout a été remis en état ; `00-LISTE-DES-PLANS.md` (modifié par une autre session) est revenu exactement à son contenu ; dans `16-ARCHITECTURE-MODULAIRE.md` (non suivi, autre session), les tableaux ont été remis au format compact, d'autres retouches de forme de prettier peuvent rester. À l'avenir : formater seulement les fichiers touchés.
 
 ## Plan 2 : ce qui a été fait (28/11)
 
