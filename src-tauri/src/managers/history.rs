@@ -45,12 +45,13 @@ const ADDED_COLUMNS: &[&str] = &[
     "kept_text",
     "context_terms",
     "private",
+    "learning_end",
 ];
 
 /// Every column a [`HistoryEntry`] is read from.
 const ENTRY_COLUMNS: &str = "id, file_name, timestamp, saved, title, transcription_text, \
     post_processed_text, post_process_prompt, post_process_requested, source_name, language, \
-    language_source, app";
+    language_source, app, learning_end";
 
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 pub struct PaginatedHistory {
@@ -91,6 +92,9 @@ pub struct HistoryEntry {
     pub language_source: Option<LanguageSource>,
     /// Handy Adaptive (F109): the app (and site) the dictation went to.
     pub app: Option<String>,
+    /// How the watch of the pasted text ended (plan 3): "learned:<words>",
+    /// "pending", "nothing", or why nothing was read ("unreadable"…).
+    pub learning_end: Option<String>,
 }
 
 pub struct HistoryManager {
@@ -283,6 +287,7 @@ impl HistoryManager {
                 .as_deref()
                 .and_then(LanguageSource::parse),
             app: row.get("app")?,
+            learning_end: row.get("learning_end")?,
         })
     }
 
@@ -318,6 +323,7 @@ impl HistoryManager {
                 language,
                 language_source,
                 app: None,
+                learning_end: None,
             },
             private,
         )?;
@@ -346,6 +352,7 @@ impl HistoryManager {
                 language: None,
                 language_source: None,
                 app: None,
+                learning_end: None,
             },
             false,
         )
@@ -480,6 +487,21 @@ impl HistoryManager {
         set_kept_text_on(&self.get_connection()?, id, text)
     }
 
+    /// Plan 3: how the watch of entry `id` ended, shown at once.
+    pub fn set_learning_end(&self, id: i64, end: &str, only_if: Option<&str>) -> Result<()> {
+        let conn = self.get_connection()?;
+        if set_learning_end_on(&conn, id, end, only_if)? == 0 {
+            return Ok(());
+        }
+        let entry = conn.query_row(
+            &format!("SELECT {ENTRY_COLUMNS} FROM transcription_history WHERE id = ?1"),
+            params![id],
+            Self::map_history_entry,
+        )?;
+        let _ = (HistoryUpdatePayload::Updated { entry }).emit(&self.app_handle);
+        Ok(())
+    }
+
     /// Handy Adaptive: dictations since `since` (Unix s), newest first.
     pub fn past_dictations(&self, since: i64) -> Result<Vec<PastDictation>> {
         past_dictations_on(&self.get_connection()?, since)
@@ -528,6 +550,20 @@ fn set_context_terms_on(conn: &Connection, id: i64, terms: &[String]) -> Result<
         params![serde_json::to_string(terms)?, id],
     )?;
     Ok(())
+}
+
+/// Rows changed: none when `only_if` no longer holds.
+fn set_learning_end_on(
+    conn: &Connection,
+    id: i64,
+    end: &str,
+    only_if: Option<&str>,
+) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE transcription_history SET learning_end = ?1
+         WHERE id = ?2 AND (?3 IS NULL OR learning_end = ?3)",
+        params![end, id, only_if],
+    )?)
 }
 
 fn set_kept_text_on(conn: &Connection, id: i64, text: &str) -> Result<()> {
@@ -912,7 +948,8 @@ mod tests {
                 source_name TEXT,
                 language TEXT,
                 language_source TEXT,
-                app TEXT
+                app TEXT,
+                learning_end TEXT
             );",
         )
         .expect("create transcription_history table");
@@ -1001,6 +1038,35 @@ mod tests {
             )
             .unwrap();
         assert_eq!(serde_json::from_str::<Vec<String>>(&stored).unwrap(), terms);
+    }
+
+    /// Plan 3, rule 9: how a dictation's watch ended; a late answer never
+    /// replaces what was already decided.
+    #[test]
+    fn a_dictation_says_how_its_watch_ended() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        HistoryManager::apply_migrations(&mut conn).unwrap();
+        insert_entry(&conn, 10, "salut jev", Some("Salut Jev."));
+        let id: i64 = conn
+            .query_row("SELECT id FROM transcription_history", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(set_learning_end_on(&conn, id, "pending", None).unwrap(), 1);
+        assert_eq!(
+            set_learning_end_on(&conn, id, "nothing", Some("pending")).unwrap(),
+            1
+        );
+        assert_eq!(
+            set_learning_end_on(&conn, id, "learned:x", Some("pending")).unwrap(),
+            0
+        );
+        let entry = conn
+            .query_row(
+                &format!("SELECT {ENTRY_COLUMNS} FROM transcription_history WHERE id = ?1"),
+                [id],
+                HistoryManager::map_history_entry,
+            )
+            .unwrap();
+        assert_eq!(entry.learning_end.as_deref(), Some("nothing"));
     }
 
     #[test]
