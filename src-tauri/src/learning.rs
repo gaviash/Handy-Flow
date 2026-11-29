@@ -1608,6 +1608,43 @@ pub fn worth_judging(inserted: &str, kept: &str) -> bool {
         && kept.chars().count() <= JUDGED_CHARS
 }
 
+/// Plan 3, rule 5: every copy of `wanted` in `text` with blanks ignored on
+/// both sides (claude.ai drops pasted new lines, a terminal wraps a line, a
+/// TUI pads its frame), as ranges of `text`, whose blanks stay as they are.
+pub fn find_ignoring_blanks(text: &str, wanted: &str) -> Vec<std::ops::Range<usize>> {
+    let wanted: String = wanted.chars().filter(|c| !c.is_whitespace()).collect();
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    // `text` without blanks, and where each of its bytes starts and ends in `text`.
+    let mut solid = String::new();
+    let mut at: Vec<(usize, usize)> = Vec::new();
+    for (i, c) in text.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+        solid.push(c);
+        at.extend(std::iter::repeat_n((i, i + c.len_utf8()), c.len_utf8()));
+    }
+    solid
+        .match_indices(&wanted)
+        .map(|(s, m)| at[s].0..at[s + m.len() - 1].1)
+        .collect()
+}
+
+/// Every copy of `wanted` in `text`: as is, or else with blanks ignored.
+fn copies(text: &str, wanted: &str) -> Vec<std::ops::Range<usize>> {
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let exact: Vec<_> = text
+        .match_indices(wanted)
+        .map(|(i, m)| i..i + m.len())
+        .collect();
+    if exact.is_empty() {
+        find_ignoring_blanks(text, wanted)
+    } else {
+        exact
+    }
+}
+
 /// Where the pasted text sits in a reading of the field.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Located {
@@ -1631,30 +1668,20 @@ fn first_chars(s: &str, n: usize) -> &str {
 /// only copy, or the one between the text read around the caret at release
 /// (plan 3, rule 6: `before`, `after`; blanks at the joins don't count).
 pub fn locate(text: &str, inserted: &str, before: &str, after: &str) -> Located {
-    if inserted.is_empty() {
-        return Located::Missing;
-    }
-    let at: Vec<usize> = text.match_indices(inserted).map(|(i, _)| i).collect();
-    let (b, a) = (
-        last_chars(before.trim_end(), TERMINAL_ANCHOR),
-        first_chars(after.trim_start(), TERMINAL_ANCHOR),
-    );
-    let fits = |i: &&usize| {
-        text[..**i].trim_end().ends_with(b)
-            && text[**i + inserted.len()..].trim_start().starts_with(a)
+    let at = copies(text, inserted);
+    let (b, a) = (before.trim_end(), after.trim_start());
+    let fits = |r: &&std::ops::Range<usize>| {
+        text[..r.start].trim_end().ends_with(b) && text[r.end..].trim_start().starts_with(a)
     };
-    let i = match at.as_slice() {
+    let r = match at.as_slice() {
         [] => return Located::Missing,
-        [i] => *i,
+        [r] => r,
         _ => match at.iter().filter(fits).collect::<Vec<_>>().as_slice() {
-            [i] => **i,
+            [r] => *r,
             _ => return Located::Ambiguous,
         },
     };
-    Located::Found(
-        text[..i].to_string(),
-        text[i + inserted.len()..].to_string(),
-    )
+    Located::Found(text[..r.start].to_string(), text[r.end..].to_string())
 }
 
 /// A heard form that can't be an ordinary word: a capital after its first
@@ -1705,45 +1732,47 @@ fn can_observe(caret_known: bool, terminal: bool) -> bool {
 /// chars each side of its only occurrence. Twice or more (scrollback, output
 /// printed since): ambiguous (spec R6, anchor_ambiguous).
 pub fn locate_tail(text: &str, inserted: &str) -> Located {
-    let mut found = text.match_indices(inserted).map(|(i, _)| i);
-    let Some(i) = found.next().filter(|_| !inserted.is_empty()) else {
-        return Located::Missing;
-    };
-    if found.next().is_some() {
-        return Located::Ambiguous;
+    match copies(text, inserted).as_slice() {
+        [] => Located::Missing,
+        [r] => Located::Found(
+            last_chars(&text[..r.start], TERMINAL_ANCHOR).to_string(),
+            first_chars(&text[r.end..], TERMINAL_ANCHOR).to_string(),
+        ),
+        _ => Located::Ambiguous,
     }
-    Located::Found(
-        last_chars(&text[..i], TERMINAL_ANCHOR).to_string(),
-        first_chars(&text[i + inserted.len()..], TERMINAL_ANCHOR).to_string(),
-    )
 }
 
 /// A terminal dictation's region in a tail read: after the only occurrence of
-/// `before`, up to `after`, or `lines` lines when nothing followed it, so
-/// output printed below never joins the region.
-pub fn region_near<'a>(text: &'a str, before: &str, after: &str, lines: usize) -> Option<&'a str> {
+/// `before`, up to `after`, or the lines holding `pasted` when nothing
+/// followed it, so output printed below never joins the region.
+pub fn region_near<'a>(text: &'a str, before: &str, after: &str, pasted: &str) -> Option<&'a str> {
     // Without a before-anchor, output scrolled into place could pass for the
     // dictation (spec R6): the region can't be trusted.
-    if before.is_empty() {
-        return None;
-    }
-    let start = {
-        let mut at = text.match_indices(before).map(|(i, _)| i);
-        let i = at.next()?;
-        if at.next().is_some() {
-            return None;
-        }
-        i + before.len()
+    // Blanks don't count: a TUI pads its frame to the text's new length.
+    let start = match find_ignoring_blanks(text, before).as_slice() {
+        [r] => r.end,
+        _ => return None,
     };
     let rest = &text[start..];
-    let end = if after.is_empty() {
-        rest.match_indices('\n')
-            .nth(lines.max(1) - 1)
-            .map_or(rest.len(), |(i, _)| i)
+    let end = if after.trim().is_empty() {
+        // The lines holding the pasted text's non-blank chars (a wrapped line
+        // spans two; a fix may shorten it a little), never the output below.
+        let want = pasted.chars().filter(|c| !c.is_whitespace()).count() * 4 / 5;
+        let (mut seen, mut end) = (0, rest.len());
+        let mut from = 0;
+        for line in rest.split('\n') {
+            seen += line.chars().filter(|c| !c.is_whitespace()).count();
+            if seen >= want.max(1) {
+                end = from + line.len();
+                break;
+            }
+            from += line.len() + 1;
+        }
+        end
     } else {
-        rest.find(after)?
+        find_ignoring_blanks(rest, after).first()?.start
     };
-    Some(&rest[..end]).filter(|r| !r.trim().is_empty())
+    Some(rest[..end].trim()).filter(|r| !r.is_empty())
 }
 
 /// Why an observation ended (Wispr's end reasons, EX-3; plan 3).
@@ -1885,7 +1914,7 @@ impl Watch {
         let (b, a) = self.anchors.as_ref()?;
         let lines = self.inserted.lines().count().max(1);
         if self.terminal {
-            region_near(text, b, a, lines)
+            region_near(text, b, a, &self.inserted)
         } else {
             region(text, b, a).map(|r| bound(r, &self.inserted))
         }
@@ -2861,23 +2890,34 @@ mod tests {
         let before = "PS C:\\> claude\n> ";
         let after = "\n  ? for shortcuts";
         let field = format!("old output\nmore output\n{before}merci Jev{after}");
-        assert_eq!(region_near(&field, before, after, 1), Some("merci Jev"));
+        assert_eq!(
+            region_near(&field, before, after, "merci Jev"),
+            Some("merci Jev")
+        );
     }
 
     #[test]
     fn an_ambiguous_terminal_anchor_ends_the_observation() {
-        assert_eq!(region_near("> a\n> merci Jev\n?", "> ", "\n?", 1), None);
+        assert_eq!(
+            region_near("> a\n> merci Jev\n?", "> ", "\n?", "merci Jev"),
+            None
+        );
     }
 
     #[test]
     fn an_empty_after_anchor_takes_as_many_lines_as_were_pasted() {
         assert_eq!(
-            region_near("out\n> merci Jev", "out\n> ", "", 1),
+            region_near("out\n> merci Jev", "out\n> ", "", "merci Jev"),
             Some("merci Jev")
         );
         // Output printed after the dictation is never part of the region.
         assert_eq!(
-            region_near("out\n> merci Jev\nCompiling handy", "out\n> ", "", 1),
+            region_near(
+                "out\n> merci Jev\nCompiling handy",
+                "out\n> ",
+                "",
+                "merci Jev"
+            ),
             Some("merci Jev")
         );
     }
@@ -2893,7 +2933,7 @@ footer",
                 "",
                 "
 footer",
-                1
+                "merci Jev"
             ),
             None
         );
@@ -2910,7 +2950,7 @@ footer",
 
     #[test]
     fn two_empty_anchors_never_make_a_region() {
-        assert_eq!(region_near("anything printed", "", "", 1), None);
+        assert_eq!(region_near("anything printed", "", "", "x"), None);
     }
 
     #[test]
@@ -2930,6 +2970,81 @@ footer",
             panic!("not found")
         };
         assert_eq!(b.chars().count(), 200);
+    }
+
+    /// Plan 3, task 3: the terminal wraps a long line on screen.
+    #[test]
+    fn a_wrapped_terminal_line_is_found() {
+        let pasted = "je veux que tu fasses le plan correctement";
+        let tail = "PS> claude\n> je veux que tu fasses le plan\n  correctement\n? for shortcuts";
+        assert_eq!(
+            locate_tail(tail, pasted),
+            Located::Found("PS> claude\n> ".into(), "\n? for shortcuts".into())
+        );
+    }
+
+    #[test]
+    fn a_wrapped_terminal_line_is_kept_whole() {
+        let pasted = "je veux le plan correctement";
+        let tail = "out\n> je veux le plan\n  correctement\nCompiling handy";
+        assert_eq!(
+            region_near(tail, "out\n> ", "", pasted),
+            Some("je veux le plan\n  correctement")
+        );
+        // A fix that shortens it never pulls the output below into it.
+        assert_eq!(
+            region_near(
+                "out\n> merci Jef\nCompiling handy",
+                "out\n> ",
+                "",
+                "merci Jeff"
+            ),
+            Some("merci Jef")
+        );
+    }
+
+    /// N° 411: claude.ai drops the pasted new lines, with no space left.
+    #[test]
+    fn claude_ai_drops_the_newlines_and_the_text_is_found() {
+        let pasted = "Bonjour Paul,\nMerci pour ton retour.";
+        let field = "Bonjour Paul,Merci pour ton retour.";
+        assert_eq!(
+            locate(field, pasted, "", ""),
+            Located::Found(String::new(), String::new())
+        );
+        let (mut w, t) = watch(pasted, "", "");
+        assert_eq!(w.read(t(250), Some(field)), None);
+        assert_eq!(w.kept(End::Window, Some(field)).1, Some(field.into()));
+        // Blanks only: the texts read differently, but nothing was corrected.
+        assert!(!worth_judging(
+            pasted,
+            "Bonjour Paul,\n\nMerci pour ton retour."
+        ));
+    }
+
+    #[test]
+    fn blanks_are_ignored_to_find_a_text_but_kept_in_it() {
+        let text = "a\n  b c";
+        assert_eq!(find_ignoring_blanks(text, "a b c"), vec![0..text.len()]);
+        assert_eq!(find_ignoring_blanks("x ab y ab", "a b"), vec![2..4, 7..9]);
+        assert_eq!(find_ignoring_blanks("é è", "éè"), vec![0.."é è".len()]);
+        assert!(find_ignoring_blanks("abc", "  ").is_empty());
+    }
+
+    /// Claude Code's input box: the prompt and the frame stay out of the region.
+    #[test]
+    fn the_agent_prompt_is_not_the_dictation() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let screen = "╭──────────────╮\n│ > merci Jev  │\n╰──────────────╯\n  ? for shortcuts";
+        let fixed = "╭──────────────╮\n│ > merci Jeff │\n╰──────────────╯\n  ? for shortcuts";
+        let mut w = Watch::new("merci Jev", true, "", "", t0);
+        assert_eq!(w.read(at(250), Some(screen)), None);
+        assert_eq!(w.read(at(550), Some(fixed)), None);
+        assert_eq!(
+            w.kept(End::Window, Some(fixed)).1,
+            Some("merci Jeff".into())
+        );
     }
 
     #[test]
