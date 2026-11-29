@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Branchement (plan 16).** `CleanGate` reçoit les données utiles à sa décision sans lire la mémoire d'apprentissage. L'appel ASR sera dans `transcribe_take` de `actions.rs` (lot 2 du plan 16) ; le quota reste au niveau des fournisseurs.
+**Branchement (plan 16).** `CleanGate` reçoit les données utiles à sa décision sans lire la mémoire d'apprentissage. L'appel ASR est dans `transcribe_take` de `actions.rs`, qui renvoie aussi l'instant où la transcription a commencé (plan 16, lot 2) ; le quota reste au niveau des fournisseurs.
 
 Idées : A7 (réduite), W18 (durée), W24 (échéances), H6. **Abandonnées (ta réponse du 25/11) : W27 et V18**, l'envoi pendant la parole ; V17 écartée. Dépend des plans 2, 4 (dit → écrit) et 6 (préférences). Durée : 1,5 j. Rien n'est codé.
 **Goal :** moins d'attente après la parole, quota visible. **Architecture :** mesurer, sauter la reformulation inutile, accélérer le collage, compter le quota. **Tech Stack :** Rust, reqwest, React.
@@ -74,7 +74,7 @@ Branche `perf/vitesse`, créée depuis `main` à jour (le plan précédent y est
 ## I. Tâches
 
 ### Tâche 1 : mesurer
-**Files :** Modify `actions.rs`, `llm_client.rs`, `cloud_asr.rs`.
+**Files :** Modify `actions.rs` (`stop` ; `transcribe_take` pour l'ASR), `llm_client.rs`, `cloud_asr.rs`.
 **Produit :** `struct Timings { check, asr, rewrite, paste: Duration }`, une ligne par dictée : `dictation timings: check 12 ms, asr 430 ms, rewrite 1100 ms, paste 118 ms`.
 - [ ] Test `timings_hold_no_text`. Commit `chore(perf): per-step timings`.
 
@@ -87,7 +87,7 @@ Branche `perf/vitesse`, créée depuis `main` à jour (le plan précédent y est
 - [ ] Commit `perf(rewrite): a clean short dictation skips it`.
 
 ### Tâche 3 : échéance
-**Files :** Modify `cloud_asr.rs`, `actions.rs`.
+**Files :** Modify `cloud_asr.rs`, `actions.rs` (`transcribe_take`).
 **Produit :** `pub fn deadline(audio: Duration) -> Duration` (10 s + 15 % de la durée parlée, 40 s au plus). Le réglage `timeout_secs` devient un plafond.
 - [ ] Tests : `deadline_is_10_s_plus_15_percent_capped_at_40` ; `an_old_session_is_ignored` ; veille simulée (horloge qui saute de 60 s) → échéance relancée une fois.
 - [ ] Commit `fix(asr): a deadline that follows the recording's length`.

@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Branchement (plan 16).** Collage dans `paste_tx`, un propriétaire unique pour l'audio annulé. Les points d'annulation sont ceux de `stop()`, de `transcribe_take` et du fil de collage (lot 2 du plan 16).
+**Branchement (plan 16).** Collage dans `paste_tx`, un propriétaire unique pour l'audio annulé. Les points d'annulation sont ceux de `stop()`, de `transcribe_take` et du fil de collage (plan 16, lot 2). `transcribe_take` prend `samples` par valeur : pour rétablir une dictée annulée pendant l'appel API, garder une copie avant l'appel ou la rendre dans `Take`.
 
 Idées : A5 (reste), W14, W25, W41, W42, V3. **Écartées : W35 et W17 (tes réponses), W18 second essai (doublon impossible à exclure : après une lecture, Windows garde le texte dans le presse-papiers).** Dépend des plans 8 et 13. Durée : 1 j. Rien n'est codé.
 **Goal :** ne pas perdre une dictée. **Architecture :** une annulation réversible en mémoire, un raccourci surveillé. **Tech Stack :** Rust, `handy-keys`.
@@ -63,7 +63,7 @@ Branche `feat/gestes-reprise`, créée depuis `main` à jour (le plan précéden
 ## H. Tâches
 
 ### Tâche 1 : Échap réversible
-**Files :** Create `src-tauri/src/undo_cancel.rs` ; Modify `actions.rs`, `managers/audio.rs`, `utils.rs` (annulation), `overlay.rs`, `RecordingOverlay.tsx`, `lib.rs`, traductions.
+**Files :** Create `src-tauri/src/undo_cancel.rs` ; Modify `actions.rs` (`stop`, `transcribe_take`, fil de collage), `managers/audio.rs`, `utils.rs` (annulation), `overlay.rs`, `RecordingOverlay.tsx`, `lib.rs`, traductions.
 **Produit :** `struct Cancelled { session: u64, samples: Vec<f32>, at: Instant }` (une seule, en mémoire, effacée à 8 s, à la dictée suivante, au verrouillage) ; commande `undo_cancel()`. Propriétaire unique : `AudioRecordingManager` pendant l'écoute, puis `actions.rs` pendant la transcription ; le passage de l'un à l'autre se fait sous le verrou de la session, et l'annulation prend les échantillons chez le propriétaire du moment.
 - [ ] Échap pendant l'écoute ou la transcription ; pas pendant un collage commencé. Contrôle du champ (plan 2) refait avant tout envoi ; champ privé, exclu ou non vérifié à l'annulation **ou** au rétablissement → rien à rétablir.
 - [ ] Tests : chaque point du Review Focus 1 à 3 ; `cancel_at_the_handover_keeps_one_copy` ; `the_wav_being_written_is_removed`.

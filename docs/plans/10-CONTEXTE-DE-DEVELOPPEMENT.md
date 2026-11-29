@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Branchement (plan 16).** Le contexte fournit les termes de projet ; l'ASR se branche dans `transcribe_take` de `actions.rs` (lot 2 du plan 16). Découper les tâches par fichiers avant de paralléliser avec le plan 9.
+**Branchement (plan 16).** Le contexte fournit les termes de projet ; l'ASR se branche dans `transcribe_take` de `actions.rs` (plan 16, lot 2). Découper les tâches par fichiers avant de paralléliser avec le plan 9.
 
 Idées : A2 (éditeurs), C6, W12 (sans `@`), H2 (noms et branches), V19. Dépend des plans 2 et 8. Durée : 1,5 j. Rien n'est codé.
 **Goal :** les noms du projet ouvert écrits juste. **Architecture :** un index en mémoire, une recherche par le son. **Tech Stack :** Rust, git en ligne de commande.
@@ -76,7 +76,7 @@ Branche `feat/contexte-dev`, créée depuis `main` à jour (le plan précédent 
 - [ ] Commit `feat(dev): file and branch names`.
 
 ### Tâche 3 : choix et envoi
-**Files :** Modify `context/mod.rs`, `context/session.rs`, `asr_context.rs`, `adaptive.rs`, `actions.rs`.
+**Files :** Modify `context/mod.rs`, `context/session.rs`, `asr_context.rs`, `adaptive.rs`, `actions.rs` (`transcribe_take`).
 **Produit :** `pub fn spoken_form(name: &str) -> String` (`asr_context.rs` → « asr context » ; `fix/lesson-retries` → « fix lesson retries ») ; `pub fn pick(ix: &Index, recent: &[String], open: Option<&str>, max: usize) -> Vec<String>` (ASR, 25) ; `pub fn heard(ix: &Index, transcription: &str) -> Vec<String>` (reformulation ; distance ≤ 0,34, deux mots ou plus, ou un mot absent du lexique).
 - [ ] Tests : « ouvre asr context » → `asr_context.rs` ; « la branche fix lesson retries » ; « lance le test » sans forcer `test.rs` ; deux candidats proches → les deux proposés au modèle, rien de forcé sans lui.
 - [ ] Un nom entendu (`heard` non vide) → `CleanGate.must_rewrite = true` (plan 8).
