@@ -1771,6 +1771,15 @@ pub fn plausible(inserted: &str, kept: &str, bounded: bool) -> bool {
         || (a.len() <= 3 && b.len() <= 3 && no_real_word(kept))
 }
 
+/// The same words as `inserted` but the last one cut short ("Raycast").
+fn cut_short(inserted: &str, kept: &str) -> bool {
+    let (a, b) = (plain_words(inserted), plain_words(kept));
+    match (a.split_last(), b.split_last()) {
+        (Some((x, a)), Some((y, b))) => a == b && x != y && x.starts_with(y.as_str()),
+        _ => false,
+    }
+}
+
 /// Longest text sent to the judge and the validator (Willow's filter).
 const JUDGED_CHARS: usize = 4_000;
 
@@ -2218,9 +2227,12 @@ impl Watch {
         .map(|r| r.trim().to_string())
     }
 
-    /// Rule 4, relaxed between two anchors still there.
+    /// Rule 4, relaxed between two anchors still there. A last word cut
+    /// short ("Raycaster" → "Raycast") counts only once read twice the same:
+    /// a held erase passes through such fragments once each.
     fn fits(&self, region: &str) -> bool {
         plausible(&self.inserted, region, self.bounded())
+            && (!cut_short(&self.inserted, region) || self.prev.as_deref() == Some(region))
     }
 
     /// Empty, a known placeholder, or the prompt the field showed before the
@@ -2308,17 +2320,24 @@ impl Watch {
                             self.lines = text[r.clone()].matches('\n').count() + 1;
                         }
                     }
-                    // Blanks alone tell nothing, and an editor drops them as
-                    // the text is edited (claude.ai ends a paragraph with a
-                    // new line): only a terminal keeps them (its R6 guard).
-                    let blank = |s: String| {
-                        if !self.terminal && s.trim().is_empty() {
-                            String::new()
-                        } else {
-                            s
-                        }
+                    // Blanks that came with the paste tell nothing, and an
+                    // editor drops them as the text is edited (claude.ai ends
+                    // a paragraph with a new line). Blanks already there at
+                    // release stay anchors; a terminal keeps all (its R6 guard).
+                    let came = |s: &str, at_release: &str| {
+                        !self.terminal && s.trim().is_empty() && s != at_release
                     };
-                    self.anchors = Some((blank(b), blank(a)));
+                    let b = if came(&b, &self.before) {
+                        String::new()
+                    } else {
+                        b
+                    };
+                    let a = if came(&a, &self.after) {
+                        String::new()
+                    } else {
+                        a
+                    };
+                    self.anchors = Some((b, a));
                 }
                 _ if now - self.started < LAND => return None,
                 Located::Missing => {
@@ -4032,6 +4051,44 @@ footer",
         assert_eq!(
             w.kept(End::Window, Some(fixed)),
             (End::Window, Some(fixed.into()))
+        );
+    }
+
+    /// Codex review of the blank anchors: a real new line already in the field
+    /// at release stays an anchor; text typed on the next line never joins.
+    #[test]
+    fn a_new_line_there_at_release_stays_an_anchor() {
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let mut w = Watch::new("Merci Jev.", false, "", "\n", t0);
+        w.read(at(250), Some("Merci Jev.\n"));
+        w.read(at(550), Some("Merci Jeff.\n"));
+        let next = "Merci Jeff.\nJev signe demain.";
+        assert_eq!(
+            w.kept(End::Window, Some(next)).1,
+            Some("Merci Jeff.".into())
+        );
+        let mut w = Watch::new("Merci Jev.", false, "\n", "", t0);
+        w.read(at(250), Some("\nMerci Jev."));
+        let above = "Objet : test\nMerci Jev.";
+        assert_eq!(
+            w.kept(End::Window, Some(above)).1,
+            Some("Merci Jev.".into())
+        );
+    }
+
+    /// Codex review of the shortened word: a fragment of a held erase, read
+    /// once, is never kept over the whole sentence.
+    #[test]
+    fn a_fragment_of_a_held_erase_is_never_kept() {
+        let full = "Je vais utiliser Langfuse pour ça.";
+        let (mut w, t) = watch(full, "", "");
+        w.read(t(250), Some(full));
+        w.read(t(550), Some("Je vais utiliser Langfuse pour ç"));
+        w.read(t(850), Some("Je vais utiliser"));
+        assert_eq!(
+            w.kept(End::Window, Some("Je vais utiliser")).1,
+            Some(full.into())
         );
     }
 
