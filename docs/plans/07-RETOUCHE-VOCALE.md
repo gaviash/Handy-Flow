@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Branchement (plan 16).** L'accès à la région de la dernière dictée passe par l'API de suivi de `learning.rs` ; `Watch` reste privé dans `learning/watch.rs` et la sélection UI Automation dans `context`. Dans `actions.rs`, le suivi après collage sera dans `follow_paste` (lot 2 du plan 16, à faire avant ce plan).
+**Branchement (plan 16).** L'accès à la région de la dernière dictée passe par l'API de suivi de `learning.rs` ; `Watch` reste privé dans `learning/watch.rs` et la sélection UI Automation dans `context`. Dans `actions.rs`, `watch_plan` décide avant le collage et `follow_paste` lance le suivi après (plan 16, lot 2).
 
 Idées : H1 ; V6 réduite (pas de champ entier). Dépend des plans 3 et 5 (bouton d'historique). Durée : 1 j. Rien n'est codé.
 **Goal :** retoucher la dernière dictée à la voix sans la sélectionner. **Architecture :** la région du plan 3, sélectionnée par UI Automation, puis le chemin d'instruction actuel. **Tech Stack :** Rust, crate `windows`.

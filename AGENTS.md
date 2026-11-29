@@ -93,6 +93,7 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri 2.
 - Give a model the learned vocabulary: `learning::plain_terms` (ASR) or `learning::terms_for` (rewrite).
 - Add a Tauri command: put it in the module that does the work (`learning/commands.rs` for learning, `commands::transcription::get_asr_support` for the ASR), then add it to `collect_commands!` in `lib.rs`.
 - Prepare context for a model: `context/` reads the screen; learning only supplies terms and rules.
+- Change what happens after a dictation stops (`TranscribeAction::stop` in `actions.rs`): the speech API / local model choice is `transcribe_take`; whether the pasted text is watched is `watch_plan` (pure, tested), and `follow_paste` runs it in the paste thread.
 
 **Pure core, thin I/O shell.** New learning logic is a function on `&mut Memory` and `now: i64`, tested without an `AppHandle`, like `keep_lesson`, `record_word` or `prune`. A function that takes an `AppHandle` only loads the memory, calls that function, saves and emits.
 
