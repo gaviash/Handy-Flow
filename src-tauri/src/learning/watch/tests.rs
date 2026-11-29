@@ -1,5 +1,5 @@
 use super::*;
-use crate::learning::worth_judging;
+use crate::learning::text::worth_judging;
 
 /// Drives a watch: `t(ms)` is `ms` after it started.
 fn watch(inserted: &str, before: &str, after: &str) -> (Watch, impl Fn(u64) -> Instant) {
