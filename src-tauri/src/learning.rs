@@ -248,11 +248,7 @@ pub(crate) fn keep_lesson(m: &mut Memory, l: Lesson, now: i64) {
     if l.inserted.chars().count() > JUDGED_CHARS || l.kept.chars().count() > JUDGED_CHARS {
         return;
     }
-    match m
-        .lessons
-        .iter_mut()
-        .find(|x| x.inserted == l.inserted && x.kept == l.kept)
-    {
+    match m.lessons.iter_mut().find(|x| x.is(&l)) {
         Some(x) => x.tries += 1,
         None => m.lessons.push(l),
     }
@@ -260,9 +256,20 @@ pub(crate) fn keep_lesson(m: &mut Memory, l: Lesson, now: i64) {
 }
 
 /// The judge answered: the lesson leaves.
-pub(crate) fn answered(m: &mut Memory, inserted: &str, kept: &str) {
-    m.lessons
-        .retain(|l| !(l.inserted == inserted && l.kept == kept));
+/// The judge answered `l`: it leaves; `false` when it was gone already
+/// (cleared since it was asked).
+pub(crate) fn answered(m: &mut Memory, l: &Lesson) -> bool {
+    let before = m.lessons.len();
+    m.lessons.retain(|x| !x.is(l));
+    m.lessons.len() < before
+}
+
+impl Lesson {
+    /// The same correction of the same dictation (its tries and date aside).
+    fn is(&self, other: &Lesson) -> bool {
+        (&self.inserted, &self.kept, self.history_id)
+            == (&other.inserted, &other.kept, other.history_id)
+    }
 }
 
 fn prune_lessons(m: &mut Memory, now: i64) {
@@ -285,6 +292,10 @@ fn lesson_delay(i: usize) -> Duration {
 
 /// At start: the lessons kept go back to the judge, one by one.
 pub fn resume_lessons(app: &AppHandle) {
+    // Learning off: they would stop at once, after rewriting learned.bin.
+    if !crate::judge::judge_allowed(&crate::settings::get_settings(app)) {
+        return;
+    }
     let lessons = with_memory(app, |m| m.lessons.clone());
     if !lessons.is_empty() {
         log::debug!("Learning: {} lesson(s) asked again", lessons.len());
@@ -293,7 +304,10 @@ pub fn resume_lessons(app: &AppHandle) {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(lesson_delay(i)).await;
-            crate::judge::run(app, l.inserted, l.kept, l.app, l.history_id).await;
+            // Cleared or expired while waiting: it never comes back.
+            if with_memory(&app, |m| m.lessons.iter().any(|x| x.is(&l))) {
+                crate::judge::run(app, l).await;
+            }
         });
     }
 }
@@ -303,14 +317,6 @@ pub(crate) fn store_lesson(app: &AppHandle, l: Lesson) {
     let now = chrono::Utc::now().timestamp();
     with_memory(app, |m| {
         keep_lesson(m, l, now);
-        let _ = save(app, m);
-    });
-}
-
-/// [`answered`], saved.
-pub(crate) fn lesson_answered(app: &AppHandle, inserted: &str, kept: &str) {
-    with_memory(app, |m| {
-        answered(m, inserted, kept);
         let _ = save(app, m);
     });
 }
@@ -1202,24 +1208,39 @@ fn remap_same_as(
 /// Stores the judge's verdicts and announces what became usable.
 /// `rules_sent` is the numbered list the judge saw: rules may have been
 /// deleted or pruned during the call, so `same_as` is matched by text.
-pub fn record_verdicts(app: &AppHandle, verdicts: &[crate::judge::Verdict], rules_sent: &[String]) {
-    if verdicts.is_empty() {
-        return;
-    }
+/// The judge's answer to `lesson`: its verdicts and the lesson's leaving,
+/// saved together. `None` when the lesson was cleared since it was asked:
+/// its verdicts would bring cleared rules back.
+pub fn record_verdicts(
+    app: &AppHandle,
+    lesson: &Lesson,
+    verdicts: &[crate::judge::Verdict],
+    rules_sent: &[String],
+) -> Option<Vec<LearnedNews>> {
     let now = chrono::Utc::now().timestamp();
     let news = with_memory(app, |m| {
+        if !answered(m, lesson) {
+            return None;
+        }
         let verdicts = remap_same_as(verdicts, rules_sent, &m.rules);
         let news = apply_verdicts(m, &verdicts, now);
-        if save(app, m).is_ok() {
-            news
-        } else {
-            Vec::new()
-        }
-    });
+        save(app, m).ok().map(|_| news)
+    })?;
     if !news.is_empty() {
         log::info!("Learning: the judge made {} rule(s) usable", news.len());
         let _ = app.emit("learned-words", &news);
         announce(app, &news);
+    }
+    Some(news)
+}
+
+/// The history's line once learning answered: what it learned, or nothing.
+pub(crate) fn learned_end(news: &[LearnedNews]) -> String {
+    if news.is_empty() {
+        "nothing".into()
+    } else {
+        let labels: Vec<&str> = news.iter().map(LearnedNews::label).collect();
+        format!("learned:{}", labels.join(", "))
     }
 }
 
@@ -1612,6 +1633,18 @@ pub fn unify(s: &str) -> String {
         .collect()
 }
 
+/// The kind of a char, never the char: the log holds no text.
+fn char_kind(c: Option<char>) -> &'static str {
+    match c {
+        None => "end",
+        Some('\n') => "newline",
+        Some(c) if c.is_whitespace() => "space",
+        Some(c) if c.is_alphabetic() => "letter",
+        Some(c) if c.is_numeric() => "digit",
+        Some(_) => "symbol",
+    }
+}
+
 /// Why `inserted` isn't in `text`, without either text: lengths, the longest
 /// pasted prefix found, and the two characters that differ after it.
 pub fn mismatch(text: &str, inserted: &str) -> String {
@@ -1632,12 +1665,12 @@ pub fn mismatch(text: &str, inserted: &str) -> String {
         .and_then(|i| text[i + prefix.len()..].chars().next());
     format!(
         "pasted text not found: field {} chars, pasted {} chars, same for {} chars, \
-         then pasted {:?} vs field {:?}, case-insensitive match: {}",
+         then pasted {} vs field {}, case-insensitive match: {}",
         text.chars().count(),
         chars.len(),
         lo,
-        chars.get(lo).map(|c| format!("U+{:04X}", *c as u32)),
-        field_next.map(|c| format!("U+{:04X}", c as u32)),
+        char_kind(chars.get(lo).copied()),
+        char_kind(field_next),
         text.to_lowercase().contains(&inserted.to_lowercase())
     )
 }
@@ -1741,8 +1774,6 @@ pub fn find_ignoring_blanks(text: &str, wanted: &str) -> Vec<std::ops::Range<usi
     }
     found
 }
-
-/// Every copy of `wanted` in `text`: as is, or else with blanks ignored.
 
 /// Where the pasted text sits in a reading of the field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2236,8 +2267,9 @@ pub fn observe(
     let mut watch = Watch::new(inserted, terminal, &field.before, &field.after, started);
     let inserted = unify(inserted.trim());
     let id = OBSERVATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let failed = app.clone();
     let app = app.clone();
-    let _ = std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("observe".into())
         .spawn(move || {
             if let Err(why) = crate::context::watch_focused(id, window) {
@@ -2349,18 +2381,13 @@ pub fn observe(
                         let decided =
                             crate::validator::validate(&app, &inserted, &fin, found).await;
                         // Switched off while the validator was retried.
-                        if !crate::settings::get_settings(&app).learning_enabled {
-                            return;
-                        }
-                        let news = record_decisions(&app, decided);
+                        let news = if crate::settings::get_settings(&app).learning_enabled {
+                            record_decisions(&app, decided)
+                        } else {
+                            Vec::new()
+                        };
                         if !news.is_empty() {
-                            let words: Vec<&str> = news.iter().map(LearnedNews::label).collect();
-                            mark_end(
-                                &app,
-                                history_id,
-                                &format!("learned:{}", words.join(", ")),
-                                None,
-                            );
+                            mark_end(&app, history_id, &learned_end(&news), None);
                         } else if !judged {
                             mark_end(&app, history_id, "nothing", Some("pending"));
                         }
@@ -2370,10 +2397,14 @@ pub fn observe(
                 if judged {
                     tauri::async_runtime::spawn(crate::judge::run(
                         app.clone(),
-                        inserted.clone(),
-                        fin.clone(),
-                        app_name.clone(),
-                        history_id,
+                        Lesson {
+                            inserted: inserted.clone(),
+                            kept: fin.clone(),
+                            app: app_name.clone(),
+                            at: chrono::Utc::now().timestamp(),
+                            tries: 0,
+                            history_id,
+                        },
                     ));
                 }
             }
@@ -2386,6 +2417,9 @@ pub fn observe(
                 }
             }
         });
+    if spawned.is_err() {
+        mark_end(&failed, history_id, "unreadable", None);
+    }
 }
 
 #[cfg(test)]
@@ -2980,7 +3014,9 @@ mod tests {
     fn explains_a_mismatch_without_the_text() {
         let m = mismatch("Bonjour Adrien, ça va", "Bonjour Adryen, ça va");
         assert!(m.contains("same for 11 chars"), "{m}");
-        assert!(m.contains("U+0079") && m.contains("U+0069"), "{m}");
+        // The kinds of the two chars, never the chars (Codex review of task 4).
+        assert!(m.contains("pasted letter vs field letter"), "{m}");
+        assert!(!m.contains("U+"), "{m}");
         assert!(!m.contains("Bonjour"));
     }
 
@@ -3391,9 +3427,25 @@ footer",
         keep_lesson(&mut m, lesson(5, 1), 5);
         assert_eq!((m.lessons.len(), m.lessons[0].tries), (1, 1));
         keep_lesson(&mut m, lesson(0, 2), 0);
-        answered(&mut m, "Salut Jev 1", "Salut Jeff 1");
+        assert!(answered(&mut m, &lesson(9, 1)));
+        assert!(!answered(&mut m, &lesson(9, 1)), "already gone");
         assert_eq!(m.lessons.len(), 1);
         assert_eq!(m.lessons[0].kept, "Salut Jeff 2");
+    }
+
+    /// Codex review of task 4: the same words dictated twice are two lessons,
+    /// each closing its own history entry.
+    #[test]
+    fn two_same_dictations_keep_a_lesson_each() {
+        let mut m = Memory::default();
+        let (mut a, mut b) = (lesson(0, 1), lesson(0, 1));
+        a.history_id = Some(1);
+        b.history_id = Some(2);
+        keep_lesson(&mut m, a.clone(), 0);
+        keep_lesson(&mut m, b.clone(), 0);
+        assert_eq!(m.lessons.len(), 2);
+        assert!(answered(&mut m, &a));
+        assert_eq!(m.lessons, vec![b]);
     }
 
     #[test]

@@ -260,34 +260,25 @@ fn json_body(reply: &str) -> Option<&str> {
         .then_some(json)
 }
 
-pub async fn run(
-    app: AppHandle,
-    inserted: String,
-    kept: String,
-    app_name: String,
-    history_id: Option<i64>,
-) {
-    crate::learning::store_lesson(
-        &app,
-        crate::learning::Lesson {
-            inserted: inserted.clone(),
-            kept: kept.clone(),
-            app: app_name.clone(),
-            at: chrono::Utc::now().timestamp(),
-            tries: 0,
-            history_id,
-        },
-    );
+pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
+    crate::learning::store_lesson(&app, lesson.clone());
+    let crate::learning::Lesson {
+        inserted,
+        kept,
+        app: app_name,
+        history_id,
+        ..
+    } = &lesson;
     let rules = crate::learning::all_rules(&app);
     let past = {
         use tauri::Manager;
         let now = chrono::Utc::now().timestamp();
         app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>()
             .past_dictations(now - 30 * 86_400)
-            .map(|p| crate::recall::similar_dictations(&p, &kept, &app_name, now))
+            .map(|p| crate::recall::similar_dictations(&p, kept, app_name, now))
             .unwrap_or_default()
     };
-    let message = judge_message(&inserted, &kept, &app_name, &rules, &past);
+    let message = judge_message(inserted, kept, app_name, &rules, &past);
     let Some(reply) = ask(
         &app,
         "judge",
@@ -300,11 +291,17 @@ pub async fn run(
     else {
         return;
     };
-    crate::learning::lesson_answered(&app, &inserted, &kept);
     let verdicts = parse_verdicts(&reply);
     log::debug!("Learning: judge returned {} item(s)", verdicts.len());
-    crate::learning::record_verdicts(&app, &verdicts, &rules);
-    crate::learning::mark_end(&app, history_id, "nothing", Some("pending"));
+    let Some(news) = crate::learning::record_verdicts(&app, &lesson, &verdicts, &rules) else {
+        return;
+    };
+    crate::learning::mark_end(
+        &app,
+        *history_id,
+        &crate::learning::learned_end(&news),
+        Some("pending"),
+    );
 }
 
 #[cfg(test)]

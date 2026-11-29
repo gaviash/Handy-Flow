@@ -835,15 +835,23 @@ fn why_unwatched(
     excluded: bool,
     unchecked: bool,
     pasted: bool,
+    learning: bool,
 ) -> Result<(), Option<&'static str>> {
     match () {
         _ if sensitive => Err(None),
+        _ if !learning => Err(Some("learning_off")),
         _ if excluded => Err(Some("excluded")),
         _ if unchecked => Err(Some("unreadable")),
         // Paste method "none": nothing was pasted.
         _ if !pasted => Err(Some("no_paste")),
         _ => Ok(()),
     }
+}
+
+/// What the history says of a dictation that wasn't pasted (plan 3): an
+/// excluded app, or nothing pasted; a password field gets no reason.
+fn not_pasted(sensitive: bool, excluded: bool) -> Option<&'static str> {
+    (!sensitive).then_some(if excluded { "excluded" } else { "no_paste" })
 }
 
 /// Only a known password field or an excluded app/site stops the rewrite:
@@ -1815,7 +1823,10 @@ impl ShortcutAction for TranscribeAction {
                                     unchecked,
                                     get_settings(&ah).paste_method
                                         != crate::settings::PasteMethod::None,
+                                    get_settings(&ah).learning_enabled,
                                 );
+                                let (skipped_why, failed_why) =
+                                    (not_pasted(sensitive, true), not_pasted(sensitive, false));
                                 // Plan 3: what the history says when it isn't
                                 // watched; no field read (context off): unreadable.
                                 let unwatched = match (&watch, &field) {
@@ -1878,6 +1889,17 @@ impl ShortcutAction for TranscribeAction {
                                             utils::hide_recording_overlay(&ah_clone);
                                             set_tray_state(&ah_clone, TrayIconState::Idle);
                                             return;
+                                        }
+                                        // Plan 3: not pasted, so not watched: the history says why.
+                                        let not_watched = match &pasted {
+                                            Ok(utils::PasteOutcome::Pasted) => None,
+                                            Err(None) => skipped_why,
+                                            _ => failed_why,
+                                        };
+                                        if let Some(why) = not_watched {
+                                            crate::learning::mark_end(
+                                                &ah_clone, history_id, why, None,
+                                            );
                                         }
                                         let (outcome, notice) = match pasted {
                                             Err(None) => (
@@ -2249,28 +2271,37 @@ mod tests {
     }
     use super::{
         complete_unless_cancelled, house_framing, is_blank_transcription, learned_fallback,
-        non_blank_post_processed_text, post_process_transcription, should_use_streaming_overlay,
-        strip_invisible_chars, strip_think_block, transform_text, why_unwatched,
-        PostProcessOutcome,
+        non_blank_post_processed_text, not_pasted, post_process_transcription,
+        should_use_streaming_overlay, strip_invisible_chars, strip_think_block, transform_text,
+        why_unwatched, PostProcessOutcome,
     };
 
     #[test]
     fn a_private_field_is_never_observed() {
-        assert_eq!(why_unwatched(false, false, false, true), Ok(()));
-        // A password field: nothing said about it.
-        assert_eq!(why_unwatched(true, false, false, true), Err(None));
+        assert_eq!(why_unwatched(false, false, false, true, true), Ok(()));
+        // Codex review of task 4: learning off says so, whatever else holds.
         assert_eq!(
-            why_unwatched(false, true, false, true),
+            why_unwatched(false, true, false, true, false),
+            Err(Some("learning_off"))
+        );
+        // Not pasted: an excluded app says so; a password field says nothing.
+        assert_eq!(not_pasted(false, true), Some("excluded"));
+        assert_eq!(not_pasted(false, false), Some("no_paste"));
+        assert_eq!(not_pasted(true, false), None);
+        // A password field: nothing said about it.
+        assert_eq!(why_unwatched(true, false, false, true, true), Err(None));
+        assert_eq!(
+            why_unwatched(false, true, false, true, true),
             Err(Some("excluded"))
         );
         // The password check didn't answer: private too (spec R1).
         assert_eq!(
-            why_unwatched(false, false, true, true),
+            why_unwatched(false, false, true, true, true),
             Err(Some("unreadable"))
         );
         // Paste method "none": nothing was pasted.
         assert_eq!(
-            why_unwatched(false, false, false, false),
+            why_unwatched(false, false, false, false, true),
             Err(Some("no_paste"))
         );
     }

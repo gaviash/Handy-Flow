@@ -489,6 +489,10 @@ impl HistoryManager {
 
     /// Plan 3: how the watch of entry `id` ended, shown at once.
     pub fn set_learning_end(&self, id: i64, end: &str, only_if: Option<&str>) -> Result<()> {
+        // Written, read back and sent as one: the validator and the judge
+        // answer on their own threads, and a stale entry must not come last.
+        static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let conn = self.get_connection()?;
         if set_learning_end_on(&conn, id, end, only_if)? == 0 {
             return Ok(());
