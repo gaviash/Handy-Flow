@@ -507,8 +507,8 @@ test("unreadable memory still shows the user's own words", async ({ page }) => {
 });
 
 test("the loading status is there before it speaks", async ({ page }) => {
-  await mockTauri(page, { delays: { get_learned_words: 3_000 } });
-  // Frames wait until the test lets them run.
+  await mockTauri(page);
+  // The first frame and the words' read both wait for the test.
   await page.addInitScript(() => {
     const queued: FrameRequestCallback[] = [];
     let held = true;
@@ -518,6 +518,15 @@ test("the loading status is there before it speaks", async ({ page }) => {
     };
     const raf = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (f) => (held ? (queued.push(f), 0) : raf(f));
+    let release: () => void = () => {};
+    const read = new Promise<void>((r) => (release = r));
+    (window as any).__releaseRead = () => release();
+    const ipc = (window as any).__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    ipc.invoke = (cmd: string, args: unknown) =>
+      cmd === "get_learned_words"
+        ? read.then(() => invoke(cmd, args))
+        : invoke(cmd, args);
   });
   await openLearning(page, "Words");
   const status = page.locator("[data-words-status]");
@@ -526,4 +535,6 @@ test("the loading status is there before it speaks", async ({ page }) => {
   await expect(page.getByRole("status").and(status)).toHaveCount(1);
   await page.evaluate(() => (window as any).__releaseFrames());
   await expect(status).toContainText("Loading");
+  await page.evaluate(() => (window as any).__releaseRead());
+  await expect(status).toHaveText("");
 });

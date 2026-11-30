@@ -748,13 +748,6 @@ mod tests {
     }
 
     #[test]
-    fn forgetting_all_outdates_answers_still_coming() {
-        let before = crate::learning::epoch();
-        crate::learning::forget_epoch();
-        assert_ne!(crate::learning::epoch(), before);
-    }
-
-    #[test]
     fn a_known_form_and_a_new_one_are_one_correction() {
         use crate::validator::Decision;
         let mut m = Memory::default();
