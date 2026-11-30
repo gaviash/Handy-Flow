@@ -24,7 +24,7 @@ Un mot que tu corriges est appris une fois, gardé, et utilisé seulement quand 
 
 | # | Décision (mienne, corrigeable) | Règle |
 |---|---|---|
-| 1 | Réécriture → les paires isolées et proches restent candidates si elles ressemblent à un nom (majuscule hors début de phrase, chiffre, mot absent du lexique) ; le reste est ignoré | M1 |
+| 1 | ~~Réécriture → paires isolées candidates~~ **Abandonnée le 30/11** (ta décision) : un nom propre corrigé normalement est déjà appris tout de suite ; le seul gain était le cas rare d'un texte très remanié, avec le risque d'apprendre un changement volontaire (« Martin → Martine »). Le comportement actuel reste : texte remanié = rien n'est appris | M1 |
 | 2 | Un refus du validateur ne supprime plus un mot en attente : il reste en attente 30 jours ; deux corrections identiques l'activent, sauf mot grammatical | M2 |
 | 3 | Forme entendue **et** mot corrigé tous deux courants (« modes → mods ») : jamais de remplacement automatique, seulement « maybe heard as » si la dictée contient la forme, dans l'application où elle a été corrigée (`apps` de la paire ; vide pour les anciens mots = partout) | M3, M4 |
 | 4 | Une seule liste « Mots » : ajoutés par toi, appris, en attente. Ajout : mot juste + jusqu'à 10 formes entendues | W8, M5 |
@@ -54,7 +54,7 @@ Un mot que tu corriges est appris une fois, gardé, et utilisé seulement quand 
 
 | Cas | Attendu |
 |---|---|
-| mail réécrit, « Stéphane » devenu « Stefan » | Stefan proposé, rien d'autre |
+| ~~mail réécrit, « Stéphane » devenu « Stefan »~~ | abandonné (règle 1) : rien n'est appris, comme aujourd'hui |
 | mot refusé par le validateur, corrigé une 2ᵉ fois | actif |
 | forme courante apprise dans VS Code, dite dans Gmail | reste telle quelle |
 | « Claude » ajouté avec « Cloud, Klode » | une entrée, deux formes, jamais oubliée |
@@ -81,11 +81,11 @@ Branche `feat/mots`, créée depuis `main` à jour (le plan précédent y est fu
 
 ## I. Tâches
 
-### Tâche 1 : candidats dans une réécriture, refus qui ne supprime plus
+### Tâche 1 : refus qui ne supprime plus
 **Files :** Modify `learning/words.rs` (`local_candidates`), `learning/verdicts.rs` (`apply_revalidation`, `record_decision`), `validator.rs`.
-**Règle exacte :** réécriture = plus de 30 mots changés, ou plus de la moitié d'une dictée de 4 mots ou plus (seuils actuels). Alors seuls passent les runs d'**une** substitution, entourés de mots inchangés ou de bornes de ponctuation, `looks_like_term` vrai, `distance ≤ 0,6`. Refus du validateur : `Decision::Pending` si le mot est absent de la mémoire ou en attente, jamais `Rejected("refused")` avec effacement ; activation à `count ≥ 2`.
-- [ ] Tests : `a_name_is_kept_from_a_rewritten_mail` (mail fictif, « Bérénisse → Bérénice » seul candidat) ; `a_full_rewrite_without_name_teaches_nothing` ; `a_refused_word_waits_and_a_second_fix_activates_it` ; `revalidation_never_deletes` ; `a_grammar_pair_never_activates`.
-- [ ] Commit `fix(learning): a name survives a rewrite, a refused word waits`.
+**Règle exacte :** le garde « rewrite » de `local_candidates` reste tel quel (règle 1 abandonnée le 30/11). Refus du validateur : `Decision::Pending` si le mot est absent de la mémoire ou en attente, jamais `Rejected("refused")` avec effacement ; activation à `count ≥ 2`.
+- [ ] Tests : `a_full_rewrite_still_teaches_nothing` (fige le comportement actuel) ; `a_refused_word_waits_and_a_second_fix_activates_it` ; `revalidation_never_deletes` ; `a_grammar_pair_never_activates`.
+- [ ] Commit `fix(learning): a refused word waits instead of being deleted`.
 
 ### Tâche 2 : une seule liste
 **Files :** Modify `learning/store.rs` (`Source`, `WordKind`, `Learned`), `learning/words.rs` (`add_manual`, `migrate_custom_words`), `learning.rs` (`manual_terms`), `settings.rs`, les 9 consommateurs de la partie D.
@@ -135,7 +135,7 @@ Détail : `willow/04-v2.md`. Bugs du code actuel déplacés au plan 0 : 1.1, 4.1
 - Normalisation NFC à la lecture du champ (B5) ; casse des sigles et majuscules internes (B6).
 - Ne pas perdre le suivi d'un mot juste avant la dictée suivante (B1).
 - Cas glossaire et noms propres de Willow comme tests (passe 1).
-**Question pour toi** : la règle 1 (candidats dans une réécriture) est plus audacieuse que Willow et Wispr (C5) : on la garde ?
+**Question C5, tranchée le 30/11 : non**, la règle 1 est abandonnée.
 
 ## K. Mise à jour du 27/11 (logs du 26–27/11, banc d'essai, décisions)
 
