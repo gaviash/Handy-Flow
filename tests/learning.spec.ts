@@ -84,8 +84,8 @@ test("a failed export says so", async ({ page }) => {
           ? Promise.reject("access denied")
           : invoke(cmd, args);
   });
-  await openLearning(page, "Learned words");
-  const exportButton = page.getByRole("button", { name: "Export" });
+  await openLearning(page, "Words");
+  const exportButton = page.getByRole("button", { name: "Export all (JSON)" });
   await exportButton.scrollIntoViewIfNeeded();
   await exportButton.click();
   await expect(
@@ -200,7 +200,7 @@ test("the last 30 days of learning are counted", async ({ page }) => {
       },
     },
   });
-  await openLearning(page, "Learned words");
+  await openLearning(page, "Words");
   await expect(
     page.getByText(
       "Last 30 days: 12 corrections observed · 5 words learned · 2 pending · 4 rejected",
@@ -239,7 +239,7 @@ test("a word on trial says so and can be confirmed", async ({ page }) => {
       ],
     },
   });
-  await openLearning(page, "Learned words");
+  await openLearning(page, "Words");
   const trial = page.locator("li", { hasText: "Codex Sol" });
   await expect(trial).toContainText("on trial");
   await expect(trial).toContainText("learned from context");
@@ -249,8 +249,11 @@ test("a word on trial says so and can be confirmed", async ({ page }) => {
   await expect(page.locator("li", { hasText: ".md" })).toContainText(
     "said: point MD",
   );
-  // The user's own words live on their page.
-  await expect(page.locator("li", { hasText: "Gavriel" })).toHaveCount(0);
+  // One list: the user's own words too, first, and said to be theirs.
+  await expect(page.locator("li").first()).toContainText("Gavriel");
+  await expect(page.locator("li", { hasText: "Gavriel" })).toContainText(
+    "added by you",
+  );
   await trial.getByRole("button", { name: "Confirm" }).click();
   await expect
     .poll(
@@ -276,7 +279,7 @@ test("a personal word is added with its heard forms, a formula with what is said
       ],
     },
   });
-  await openLearning(page, "Personal words");
+  await openLearning(page, "Words");
   await expect(page.locator("li", { hasText: "Qwen" })).toContainText(
     "heard as: Quen",
   );
@@ -304,4 +307,37 @@ test("a personal word is added with its heard forms, a formula with what is said
   await expect(
     page.getByRole("button", { name: "Add", exact: true }),
   ).toBeEnabled();
+});
+
+test("the word list follows a change it was not told about", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page);
+  await openLearning(page, "Words");
+  const before = (await mock.calls()).filter(
+    (c) => c.cmd === "get_learned_words",
+  ).length;
+  // A refusal or a context word changes memory without an announcement.
+  await mock.emit("learning-changed", null);
+  await expect
+    .poll(
+      async () =>
+        (await mock.calls()).filter((c) => c.cmd === "get_learned_words")
+          .length,
+    )
+    .toBeGreaterThan(before);
+});
+
+test("an announcement is undone once", async ({ page }) => {
+  const mock = await mockTauri(page);
+  await page.goto("/");
+  await mock.emit("learned-words", [
+    { kind: "form", term: "Qwen", heard: "Quinn" },
+  ]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  const undos = (await mock.calls()).filter(
+    (c) => c.cmd === "remove_learned_news",
+  );
+  expect(undos).toHaveLength(1);
 });

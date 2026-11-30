@@ -46,7 +46,7 @@ test("a fresh learned word glows, an old one fades", async ({ page }) => {
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Vocabulary", exact: true }).click();
-  await page.getByRole("button", { name: /^Learned words/i }).click();
+  await page.getByRole("button", { name: /^Words/ }).click();
   await expect(page.getByText("Kubernetes", { exact: true })).toHaveClass(
     /animate-learned/,
   );
@@ -318,4 +318,8 @@ test("a word of a past dictation is corrected from History", async ({
     )
     .toEqual({ id: 7, heard: "Jeff", term: "Jev", original: false });
   await expect(page.getByLabel("Right spelling")).toHaveCount(0);
+  // Focus goes back to the button that opened the form.
+  await expect(
+    page.getByRole("button", { name: "Correct a word" }),
+  ).toBeFocused();
 });

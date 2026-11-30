@@ -768,7 +768,8 @@
         "export": "Export list",
         "imported": "{{added}} added, {{skipped}} skipped",
         "importError": "Couldn't read the list.",
-        "exportError": "Couldn't write the list."
+        "exportError": "Couldn't write the list.",
+        "addTitle": "Add a word"
       },
       "voiceActivityDetection": {
         "title": "Lọc khoảng lặng",
@@ -982,7 +983,10 @@
           "onTrial": "on trial",
           "fromContext": "learned from context",
           "confirm": "Confirm",
-          "said": "said: {{heard}}"
+          "said": "said: {{heard}}",
+          "mine": "added by you",
+          "exportAll": "Export all (JSON)",
+          "clearLearned": "Forget learned words"
         },
         "notice": "Learned: {{terms}}",
         "undo": "Undo",
@@ -1463,7 +1467,8 @@
       "count": "Total: {{count}}",
       "learnedSummary": "Total: {{count}} · pending: {{pending}}",
       "reasoningHint": "A reasoning model makes fewer mistakes: choose one in Models.",
-      "expert": "learned-word sound, correction threshold"
+      "expert": "learned-word sound, correction threshold",
+      "words": "Words"
     },
     "context": {
       "subtitle": "What Handy Flow reads around the cursor to adapt your dictation, and what it sends to the model.",

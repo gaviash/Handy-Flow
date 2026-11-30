@@ -768,7 +768,8 @@
         "export": "Exporter la liste",
         "imported": "{{added}} ajoutés, {{skipped}} ignorés",
         "importError": "Impossible de lire la liste.",
-        "exportError": "Impossible d'écrire la liste."
+        "exportError": "Impossible d'écrire la liste.",
+        "addTitle": "Ajouter un mot"
       },
       "voiceActivityDetection": {
         "title": "Filtrer les silences",
@@ -982,7 +983,10 @@
           "onTrial": "à l'essai",
           "fromContext": "appris du contexte",
           "confirm": "Valider",
-          "said": "dit : {{heard}}"
+          "said": "dit : {{heard}}",
+          "mine": "ajouté par vous",
+          "exportAll": "Tout exporter (JSON)",
+          "clearLearned": "Oublier les mots appris"
         },
         "notice": "Appris : {{terms}}",
         "undo": "Annuler",
@@ -1463,7 +1467,8 @@
       "count": "Total : {{count}}",
       "learnedSummary": "Total : {{count}} · en attente : {{pending}}",
       "reasoningHint": "Un modèle qui raisonne se trompe moins : choisissez-en un dans Modèles.",
-      "expert": "son du mot appris, seuil de correction"
+      "expert": "son du mot appris, seuil de correction",
+      "words": "Mots"
     },
     "context": {
       "subtitle": "Ce que Handy Flow lit autour du curseur pour adapter votre dictée, et ce qu'il envoie au modèle.",
