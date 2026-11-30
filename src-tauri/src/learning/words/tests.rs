@@ -1292,15 +1292,9 @@ fn ambiguous_lines_are_refused() {
         parse_word_list("point MD => .md => .txt\na ; b ; c\n#tag\n# note\nx | y => .z ; w");
     assert_eq!(lines, vec![("#tag".to_string(), vec![], WordKind::Term)]);
     assert_eq!(bad, 3);
-    let mut m = Memory::default();
-    assert_eq!(
-        add_manual(&mut m, "a;b", &[], WordKind::Term, 0),
-        Err(AddError::Separator)
-    );
-    assert_eq!(
-        add_manual(&mut m, "Qwen", &list(&["a|b"]), WordKind::Term, 0),
-        Err(AddError::Separator)
-    );
+    assert!(has_separator(&["a;b"]));
+    assert!(has_separator(&["Qwen", "a|b"]));
+    assert!(!has_separator(&["Qwen", "Quen"]));
 }
 
 #[test]
@@ -1308,4 +1302,73 @@ fn a_formula_glued_to_a_word_is_not_hinted() {
     let words = vec![spoken("point MD", ".md", 2)];
     assert!(crate::recall::relevant_terms(&words, "mon_point MD", "", 0, 80).is_empty());
     assert!(spoken_forms(&words, "mon_point MD").is_empty());
+}
+
+#[test]
+fn an_accented_everyday_word_is_never_fuzzed() {
+    let fixed = crate::audio_toolkit::apply_custom_words(
+        "Les développeurs codent.",
+        &list(&["Developpeurs"]),
+        0.18,
+    );
+    assert_eq!(fixed, "Les développeurs codent.");
+}
+
+#[test]
+fn learning_never_rewrites_a_users_formula() {
+    use crate::learning::verdicts::record_decision;
+    let mut m = Memory::default();
+    add_manual(&mut m, ".md", &list(&["point MD"]), WordKind::Spoken, 0).unwrap();
+    let fix = Candidate {
+        term: ".md".into(),
+        heard: "axme".into(),
+        kind: WordKind::Term,
+    };
+    assert_eq!(
+        record_decision(&mut m, fix, &crate::validator::Decision::Active, 1),
+        None
+    );
+    assert_eq!(m.words[0].kind, WordKind::Spoken);
+    assert_eq!(m.words[0].heard, list(&["point MD"]));
+}
+
+#[test]
+fn a_context_draft_form_is_dropped_by_a_correction() {
+    use crate::learning::verdicts::record_decision;
+    let mut m = Memory::default();
+    let a = Candidate {
+        term: "Corvantis".into(),
+        heard: "Kravento".into(),
+        kind: WordKind::Term,
+    };
+    note_context(&mut m, &[a], 0);
+    let fix = Candidate {
+        term: "Corvantis".into(),
+        heard: "Corvante".into(),
+        kind: WordKind::Term,
+    };
+    record_decision(&mut m, fix, &crate::validator::Decision::Active, 1);
+    assert_eq!(m.words[0].heard, list(&["Corvante"]));
+}
+
+#[test]
+fn a_long_dictation_is_not_corrected_from_history() {
+    let long = format!("Merci Jeff. {}", "mot ".repeat(2_000));
+    assert!(history_correction(&long, "Jeff", "Jev").is_none());
+}
+
+#[test]
+fn a_listed_word_with_a_separator_stays_visible() {
+    let mut m = Memory::default();
+    sync_manual(&mut m, &list(&["ACME | Labs", "Qwen"]), 0);
+    assert_eq!(m.words.len(), 2);
+    assert_eq!(format_word_list(&m.words), "Qwen\n");
+}
+
+#[test]
+fn an_unreadable_line_is_skipped_not_fatal() {
+    let bytes = b"Qwen ; Quen\n\xff\xfe bad\nClaude\n";
+    let (text, bad) = readable_lines(bytes);
+    assert_eq!(text, "Qwen ; Quen\nClaude\n");
+    assert_eq!(bad, 1);
 }

@@ -9,8 +9,9 @@ use super::store::{
     clear_rules, clear_words, save, stats, with_memory, Learned, LearningStats, StyleRule, WordKind,
 };
 use super::words::{
-    add_manual, common_forms, drop_forms, expires_at, forget_word, format_word_list,
-    history_correction, mirror, parse_word_list, same_term, unlist, AddError, LearnedNews,
+    add_manual, common_forms, drop_forms, expires_at, forget_word, format_word_list, has_separator,
+    history_correction, mirror, parse_word_list, readable_lines, same_term, unlist, AddError,
+    LearnedNews,
 };
 
 /// A word as the Words pages show it.
@@ -59,6 +60,12 @@ pub fn add_user_word(
     heard: Vec<String>,
     kind: WordKind,
 ) -> Result<Vec<String>, AddError> {
+    let given: Vec<&str> = std::iter::once(term.as_str())
+        .chain(heard.iter().map(String::as_str))
+        .collect();
+    if has_separator(&given) {
+        return Err(AddError::Separator);
+    }
     with_memory(&app, |m| {
         add_manual(m, &term, &heard, kind, chrono::Utc::now().timestamp())?;
         let _ = save(&app, m);
@@ -86,8 +93,10 @@ pub fn import_word_list(app: AppHandle, path: String) -> Result<ImportReport, St
     if size > IMPORT_BYTES {
         return Err("too_large".into());
     }
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let (text, unreadable) = readable_lines(&bytes);
     let (lines, bad) = parse_word_list(&text);
+    let bad = bad + unreadable;
     let read = lines.len();
     let now = chrono::Utc::now().timestamp();
     let added: Vec<(String, WordKind)> = with_memory(&app, |m| {
@@ -116,9 +125,6 @@ pub fn export_word_list(app: AppHandle, path: String) -> Result<(), String> {
     std::fs::write(path, text).map_err(|e| e.to_string())
 }
 
-/// Corrections sent from History this session, `(entry, term)`.
-static CORRECTED: std::sync::Mutex<Vec<(i64, String)>> = std::sync::Mutex::new(Vec::new());
-
 /// N9: the user corrects a word of a past dictation; it is learned like a
 /// correction made in the field. A private dictation teaches nothing.
 #[tauri::command]
@@ -143,22 +149,20 @@ pub async fn correct_from_history(
         .await
         .map_err(|e| e.to_string())?
         .ok_or("missing")?;
+    let label = entry.app.clone().unwrap_or_default();
+    if super::destination_excluded(&label, &crate::settings::get_settings(&app)) {
+        return Err("private".into());
+    }
     // The version the user read and selected in.
     let text = match (&entry.post_processed_text, original) {
         (Some(rewritten), false) => rewritten.clone(),
         _ => entry.transcription_text.clone(),
     };
     let (c, fixed) = history_correction(&text, &heard, &term).ok_or("nothing_to_learn")?;
-    // One dictation is one correction of a word, however often it is sent.
-    let key = (id, c.term.to_lowercase());
-    {
-        let mut done = CORRECTED.lock().unwrap_or_else(|e| e.into_inner());
-        if done.contains(&key) {
-            return Ok(());
-        }
-        done.push(key);
+    // One dictation is one correction of a word, from the field or History.
+    if !super::first_correction(id, &c.term) {
+        return Ok(());
     }
-    let label = entry.app.unwrap_or_default();
     let now = chrono::Utc::now().timestamp();
     let found = with_memory(&app, |m| {
         let found = super::verdicts::screen_candidate(m, c, &label, now);
@@ -167,10 +171,19 @@ pub async fn correct_from_history(
     });
     match found {
         Ok(c) => {
-            let decided = crate::validator::validate(&app, &text, &fixed, vec![c]).await;
-            // Turned off while the validator answered: nothing is written.
-            if crate::settings::get_settings(&app).learning_enabled {
-                super::verdicts::record_decisions(&app, decided, &label);
+            let epoch = super::epoch();
+            // Before each try and before writing: the dictation still exists,
+            // is not private, learning is on and its app is not excluded.
+            let still = || {
+                let s = crate::settings::get_settings(&app);
+                s.learning_enabled
+                    && !super::destination_excluded(&label, &s)
+                    && matches!(hm.is_private(id), Ok(false))
+            };
+            let decided =
+                crate::validator::validate_while(&app, &text, &fixed, vec![c], &still).await;
+            if still() {
+                super::verdicts::record_decisions(&app, decided, &label, epoch);
             }
             Ok(())
         }
@@ -221,6 +234,8 @@ pub fn delete_style_rule(app: AppHandle, rule: String) -> Result<(), String> {
 #[specta::specta]
 pub fn clear_learned_words(app: AppHandle) -> Result<(), String> {
     with_memory(&app, |m| {
+        // Answers still coming were asked about what is now forgotten.
+        super::forget_epoch();
         clear_words(m);
         save(&app, m)
     })

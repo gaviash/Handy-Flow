@@ -469,6 +469,10 @@ pub(crate) fn context_candidates(
 ) -> Vec<Candidate> {
     let kept = unify(kept).to_lowercase();
     let in_kept = |t: &str| contains_word(&kept, &unify(t).to_lowercase());
+    // No screen term in the kept text: nothing to learn, no alignment to run.
+    if !screen.iter().any(|t| in_kept(t)) {
+        return Vec::new();
+    }
     let on_screen = |t: &str| screen.iter().any(|s| same_term(s, t));
     let (a, b): (Vec<&str>, Vec<&str>) = (
         raw.split_whitespace().collect(),
@@ -762,12 +766,18 @@ pub(crate) fn record_word_as(
     now: i64,
 ) -> Option<LearnedNews> {
     match m.words.iter_mut().find(|l| same_term(&l.term, &c.term)) {
+        // Learning never turns the user's formula into a word, nor the
+        // reverse: their kind is theirs.
+        Some(l) if l.source == Source::Manual && l.kind != c.kind && l.kind == WordKind::Spoken => {
+            None
+        }
         Some(l) => {
             // A context word the user now corrects: its sightings were no
-            // corrections, the count starts here.
+            // corrections, the count starts here and its unchecked forms go.
             if l.source == Source::AppContext && !l.active {
                 l.source = Source::UserEdits;
                 l.count = 0;
+                l.heard.clear();
             }
             l.count += 1;
             l.last_seen = now;
@@ -927,12 +937,6 @@ pub(crate) fn add_manual(
     }
     if std::iter::once(term)
         .chain(heard.iter().copied())
-        .any(|f| f.contains([';', '|']) || f.contains("=>"))
-    {
-        return Err(AddError::Separator);
-    }
-    if std::iter::once(term)
-        .chain(heard.iter().copied())
         .any(|f| f.chars().count() > MANUAL_CHARS)
     {
         return Err(AddError::TooLong);
@@ -1024,7 +1028,12 @@ pub(crate) fn expires_at(w: &Learned) -> Option<i64> {
 pub(crate) fn format_word_list(words: &[Learned]) -> String {
     let mut out = String::new();
     for w in words.iter().filter(|w| {
-        w.source == Source::Manual || (w.active && !w.trial && w.kind != WordKind::Misheard)
+        (w.source == Source::Manual || (w.active && !w.trial && w.kind != WordKind::Misheard))
+            && !has_separator(
+                &std::iter::once(w.term.as_str())
+                    .chain(w.heard.iter().map(String::as_str))
+                    .collect::<Vec<_>>(),
+            )
     }) {
         let forms = w.heard.join(" | ");
         let line = match (w.kind, forms.is_empty()) {
@@ -1091,7 +1100,12 @@ pub(crate) fn history_correction(
     term: &str,
 ) -> Option<(Candidate, String)> {
     let (heard, term) = (heard.trim(), term.trim());
-    if heard.is_empty() || term.is_empty() || heard == term {
+    // Past the judged length, a dictation is not sent (as in the field).
+    if heard.is_empty()
+        || term.is_empty()
+        || heard == term
+        || text.chars().count() > super::text::JUDGED_CHARS
+    {
         return None;
     }
     let re = regex::Regex::new(&format!(r"\b{}\b", regex::escape(heard))).ok()?;
@@ -1120,12 +1134,36 @@ pub(crate) fn mirror(custom: &mut Vec<String>, term: &str, kind: WordKind) -> bo
     true
 }
 
+/// A file's lines that are text, and how many are not (one bad byte spoils
+/// its line, not the file).
+pub(crate) fn readable_lines(bytes: &[u8]) -> (String, usize) {
+    let (mut text, mut bad) = (String::new(), 0);
+    for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
+        match std::str::from_utf8(line) {
+            Ok(l) => {
+                text.push_str(l.trim_end_matches('\r'));
+                text.push('\n');
+            }
+            Err(_) => bad += 1,
+        }
+    }
+    (text, bad)
+}
+
 /// Takes a deleted word of the user's off the custom words list. `true` when
 /// the list changed.
 pub(crate) fn unlist(custom: &mut Vec<String>, term: &str) -> bool {
     let before = custom.len();
     custom.retain(|w| !same_term(w, term));
     custom.len() != before
+}
+
+/// The word list's separators (`;`, `|`, `=>`) in a word or a form: such a
+/// word is not added from the page or an import, and not exported.
+pub(crate) fn has_separator(words: &[&str]) -> bool {
+    words
+        .iter()
+        .any(|f| f.contains([';', '|']) || f.contains("=>"))
 }
 
 /// Mirrors the custom words list (`settings.custom_words`, what transcription
