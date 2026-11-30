@@ -19,7 +19,26 @@ fn build_match_key(word: &str) -> String {
     word.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(|c| c.to_lowercase())
+        .map(fold_accent)
         .collect()
+}
+
+/// "élo" and "Élo" compare as "elo": an accent must not keep a custom word
+/// out of the ASCII matcher (Bérénice, Élo).
+// shortcut: Latin-1 vowels, ç, ñ and ÿ only; upgrade to a Unicode
+// decomposition if custom words in other Latin scripts need it.
+fn fold_accent(c: char) -> char {
+    match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+        'ç' => 'c',
+        'è' | 'é' | 'ê' | 'ë' => 'e',
+        'ì' | 'í' | 'î' | 'ï' => 'i',
+        'ñ' => 'n',
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
+        'ù' | 'ú' | 'û' | 'ü' => 'u',
+        'ý' | 'ÿ' => 'y',
+        _ => c,
+    }
 }
 
 struct CustomWordMatchKey {

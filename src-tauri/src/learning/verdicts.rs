@@ -173,7 +173,7 @@ pub(crate) fn record_decision(
     let usable = *d == Decision::Active;
     if both_common(&c) {
         c.kind = WordKind::Misheard;
-    } else if usable {
+    } else if usable && c.kind != WordKind::Spoken {
         c.kind = WordKind::Term;
     }
     log::info!(
@@ -226,7 +226,7 @@ pub(crate) fn apply_revalidation(
         {
             if ok {
                 w.active = true;
-                if !both_common(c) {
+                if !both_common(c) && w.kind != WordKind::Spoken {
                     w.kind = WordKind::Term;
                 }
                 note_later.push(Outcome::Learned);

@@ -115,9 +115,13 @@ pub fn end_observation() {
     OBSERVATION.fetch_add(1, Ordering::SeqCst);
 }
 
-/// [`replace_heard`] with the user's learned words.
+/// No rewrite ran: the user's confirmed formulas, then their learned names,
+/// written locally.
 pub fn apply_learned(app: &AppHandle, text: &str) -> String {
-    with_memory(app, |m| replace_heard(text, &m.words))
+    with_memory(app, |m| {
+        let text = words::apply_spoken(text, &words::spoken_forms(&m.words, text));
+        replace_heard(&text, &m.words)
+    })
 }
 
 /// A terminal's caret offset doesn't map to the tail it is read from, so a
