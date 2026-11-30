@@ -483,6 +483,11 @@ impl HistoryManager {
         set_context_terms_on(&self.get_connection()?, id, terms)
     }
 
+    /// A private dictation, or one that no longer exists.
+    pub fn is_private(&self, id: i64) -> Result<bool> {
+        is_private_on(&self.get_connection()?, id)
+    }
+
     pub fn set_kept_text(&self, id: i64, text: &str) -> Result<()> {
         set_kept_text_on(&self.get_connection()?, id, text)
     }
@@ -568,6 +573,18 @@ fn set_learning_end_on(
          WHERE id = ?2 AND (?3 IS NULL OR learning_end = ?3)",
         params![end, id, only_if],
     )?)
+}
+
+/// Plan 4 (N9): a dictation made in an excluded app or private field.
+fn is_private_on(conn: &Connection, id: i64) -> Result<bool> {
+    let private: Option<String> = conn
+        .query_row(
+            "SELECT COALESCE(private, '0') FROM transcription_history WHERE id = ?1",
+            [id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(private.is_none_or(|p| p == "1"))
 }
 
 fn set_kept_text_on(conn: &Connection, id: i64, text: &str) -> Result<()> {
@@ -1025,6 +1042,20 @@ mod tests {
         conn.execute("UPDATE transcription_history SET private = '1'", [])
             .unwrap();
         assert!(past_dictations_on(&conn, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_private_entry_is_known_as_private() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        HistoryManager::apply_migrations(&mut conn).unwrap();
+        insert_entry(&conn, 100, "raw", Some("secret"));
+        let id: i64 = conn
+            .query_row("SELECT id FROM transcription_history", [], |r| r.get(0))
+            .unwrap();
+        assert!(!is_private_on(&conn, id).unwrap());
+        conn.execute("UPDATE transcription_history SET private = '1'", [])
+            .unwrap();
+        assert!(is_private_on(&conn, id).unwrap());
     }
 
     #[test]

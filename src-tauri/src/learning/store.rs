@@ -310,7 +310,7 @@ pub(crate) fn stats(m: &Memory, now: i64) -> LearningStats {
 
 pub const WORDS_MAX: usize = 2000;
 pub const RULES_MAX: usize = 100;
-const PENDING_DAYS: i64 = 30;
+pub(super) const PENDING_DAYS: i64 = 30;
 
 /// Reads the memory, including the older format: a bare array of words.
 fn parse_memory(json: &[u8]) -> Result<Memory, serde_json::Error> {

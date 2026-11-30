@@ -876,6 +876,8 @@ pub enum AddError {
     TooManyForms,
     /// A learned pair already goes the other way (W33).
     Contradicts(String),
+    /// A formula ("said → written") needs what is said.
+    NoForm,
 }
 
 /// 50 characters a field, 10 heard forms a word (W8).
@@ -897,6 +899,7 @@ pub(crate) fn add_manual(
     m: &mut Memory,
     term: &str,
     heard: &[String],
+    kind: WordKind,
     now: i64,
 ) -> Result<(), AddError> {
     let term = term.trim();
@@ -928,6 +931,9 @@ pub(crate) fn add_manual(
     if forms.len() > MANUAL_FORMS {
         return Err(AddError::TooManyForms);
     }
+    if kind == WordKind::Spoken && forms.is_empty() {
+        return Err(AddError::NoForm);
+    }
     if let Some(w) = heard.iter().find_map(|h| contradicts(&m.words, h, term)) {
         return Err(AddError::Contradicts(w));
     }
@@ -958,7 +964,7 @@ pub(crate) fn add_manual(
     };
     let w = &mut m.words[i];
     w.source = Source::Manual;
-    w.kind = WordKind::Term;
+    w.kind = kind;
     w.active = true;
     let mut given = false;
     for h in heard {
@@ -973,6 +979,101 @@ pub(crate) fn add_manual(
         w.count = w.count.max(2);
     }
     Ok(())
+}
+
+/// The forms the user gives that are everyday words ("modes"): worth a
+/// warning, since such a word is also said for itself.
+pub(crate) fn common_forms(heard: &[String]) -> Vec<String> {
+    heard
+        .iter()
+        .filter(|h| !h.trim().contains(' ') && crate::lexicon::is_common(h.trim()))
+        .cloned()
+        .collect()
+}
+
+/// When a pending word is forgotten (30 days unseen); `None` for a word in
+/// use or the user's.
+pub(crate) fn expires_at(w: &Learned) -> Option<i64> {
+    (!w.active && w.source != Source::Manual)
+        .then_some(w.last_seen + super::store::PENDING_DAYS * 86_400)
+}
+
+/// The word list as text, one word a line: `term ; heard | heard`, and
+/// `said | said => written` for a formula. The user's words and the learned
+/// ones in use.
+pub(crate) fn format_word_list(words: &[Learned]) -> String {
+    let mut out = String::new();
+    for w in words.iter().filter(|w| {
+        w.source == Source::Manual || (w.active && !w.trial && w.kind != WordKind::Misheard)
+    }) {
+        let forms = w.heard.join(" | ");
+        let line = match (w.kind, forms.is_empty()) {
+            (WordKind::Spoken, _) => format!("{forms} => {}", w.term),
+            (_, true) => w.term.clone(),
+            (_, false) => format!("{} ; {forms}", w.term),
+        };
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+/// A word list's lines (`format_word_list`): each word with its forms and
+/// kind, and how many lines could not be read. Blank lines and `#` notes
+/// are skipped.
+pub(crate) fn parse_word_list(text: &str) -> (Vec<(String, Vec<String>, WordKind)>, usize) {
+    let forms = |s: &str| -> Vec<String> {
+        s.split('|')
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+            .map(String::from)
+            .collect()
+    };
+    let (mut lines, mut bad) = (Vec::new(), 0);
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let parsed = if let Some((said, written)) = line.split_once("=>") {
+            Some((written.trim().to_string(), forms(said), WordKind::Spoken))
+        } else {
+            let (term, heard) = line.split_once(';').unwrap_or((line, ""));
+            Some((term.trim().to_string(), forms(heard), WordKind::Term))
+        };
+        match parsed {
+            Some((term, heard, kind))
+                if !term.is_empty() && (kind == WordKind::Term || !heard.is_empty()) =>
+            {
+                lines.push((term, heard, kind));
+            }
+            _ => bad += 1,
+        }
+    }
+    (lines, bad)
+}
+
+/// A word the user corrects in a past dictation (N9): the correction it
+/// makes, judged like one made in the field, and the corrected text. `None`
+/// when `heard` is not a whole word of `text` or nothing would be learned.
+pub(crate) fn history_correction(
+    text: &str,
+    heard: &str,
+    term: &str,
+) -> Option<(Candidate, String)> {
+    let (heard, term) = (heard.trim(), term.trim());
+    if heard.is_empty() || term.is_empty() || heard == term {
+        return None;
+    }
+    let re = regex::Regex::new(&format!(r"\b{}\b", regex::escape(heard))).ok()?;
+    let found = re.find(text)?;
+    let fixed = format!("{}{term}{}", &text[..found.start()], &text[found.end()..]);
+    let c = local_candidates(text, &fixed)
+        .into_iter()
+        .find_map(|l| match l {
+            Local::Candidate(c) => Some(c),
+            Local::Guarded(_) => None,
+        })?;
+    Some((c, fixed))
 }
 
 /// Takes a deleted word of the user's off the custom words list. `true` when
@@ -992,7 +1093,12 @@ pub(crate) fn sync_manual(m: &mut Memory, terms: &[String], now: i64) -> bool {
     let gone: Vec<String> = m
         .words
         .iter()
-        .filter(|w| w.source == Source::Manual && !terms.iter().any(|t| same_term(t, &w.term)))
+        // A formula of the user's is no custom word: the list never holds it.
+        .filter(|w| {
+            w.source == Source::Manual
+                && w.kind != WordKind::Spoken
+                && !terms.iter().any(|t| same_term(t, &w.term))
+        })
         .map(|w| w.term.clone())
         .collect();
     for term in gone {
@@ -1005,7 +1111,7 @@ pub(crate) fn sync_manual(m: &mut Memory, terms: &[String], now: i64) -> bool {
             .any(|w| w.source == Source::Manual && same_term(&w.term, term));
         if !known {
             // A listed word that doesn't fit (too long) stays a custom word only.
-            let _ = add_manual(m, term, &[], now);
+            let _ = add_manual(m, term, &[], WordKind::Term, now);
         }
     }
     m.words != before
