@@ -402,6 +402,23 @@ pub(crate) fn mark_used(m: &mut Memory, spoken: &str, kept: &str, now: i64) -> b
     changed
 }
 
+/// N14: one dictation the user kept, with each word on trial it holds
+/// intact; three confirm the word. `true` when a word changed.
+pub(crate) fn note_kept(m: &mut Memory, kept: &str) -> bool {
+    let kept = unify(kept).to_lowercase();
+    let mut changed = false;
+    for w in m.words.iter_mut().filter(|w| w.trial) {
+        if contains_word(&kept, &unify(&w.term).to_lowercase()) {
+            w.kept_count += 1;
+            w.trial = w.kept_count < KEPT_TO_CONFIRM;
+            changed = true;
+        }
+    }
+    changed
+}
+
+const KEPT_TO_CONFIRM: u32 = 3;
+
 /// After a dictation: keeps the learned words the user said for 30 more
 /// days and counts the ones the pasted text holds. `spoken` is the raw
 /// transcription: a word the rewrite writes on its own must not keep itself
@@ -465,6 +482,8 @@ pub(crate) fn record_word_as(
         Some(l) => {
             l.count += 1;
             l.last_seen = now;
+            // N14: the user's own correction confirms a word on trial.
+            l.trial = false;
             if c.kind == WordKind::Term {
                 l.kind = WordKind::Term;
             }
@@ -494,6 +513,9 @@ pub(crate) fn record_word_as(
                 active,
                 used: 0,
                 source: Source::UserEdits,
+                apps: Vec::new(),
+                trial: false,
+                kept_count: 0,
             });
             active.then(|| LearnedNews::Word {
                 term: c.term.clone(),
@@ -621,6 +643,9 @@ pub(crate) fn add_manual(
                 active: true,
                 used: 0,
                 source: Source::Manual,
+                apps: Vec::new(),
+                trial: false,
+                kept_count: 0,
             });
             m.words.len() - 1
         }
@@ -690,7 +715,7 @@ pub(crate) fn replace_heard(text: &str, words: &[Learned]) -> String {
     let mut out = text.to_string();
     for w in words
         .iter()
-        .filter(|w| w.active && w.kind == WordKind::Term && w.count + w.used >= 2)
+        .filter(|w| w.active && !w.trial && w.kind == WordKind::Term && w.count + w.used >= 2)
     {
         for h in w.heard.iter().filter(|h| no_real_word(h)) {
             // `\b` does not consume the separator: "RandyFlow RandyFlow" both match.

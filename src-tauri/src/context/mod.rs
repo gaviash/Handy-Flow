@@ -985,7 +985,7 @@ pub fn enriched_context(
         c.names.push(me.to_string());
     }
     let learned = if parts.learned_words {
-        crate::learning::terms_for(app, text)
+        crate::learning::terms_for(app, text, &app_label(capture))
     } else {
         Vec::new()
     };

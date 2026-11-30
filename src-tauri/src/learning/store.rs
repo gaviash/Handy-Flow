@@ -33,6 +33,17 @@ pub struct Learned {
     pub used: u32,
     #[serde(default)]
     pub source: Source,
+    /// Rule 3: where a hint pair was corrected; empty means everywhere (and
+    /// is what words learned before it have).
+    #[serde(default)]
+    pub apps: Vec<String>,
+    /// N14: learned without a correction (signals A/B), not yet confirmed;
+    /// sent neither to the speech model nor bare to the rewrite.
+    #[serde(default)]
+    pub trial: bool,
+    /// N14: dictations the user kept with the word intact.
+    #[serde(default)]
+    pub kept_count: u32,
 }
 
 /// Where a learned entry comes from (EX-6.1). The user's own words are
@@ -710,6 +721,9 @@ mod tests {
             active: true,
             used: 0,
             source: Default::default(),
+            apps: Vec::new(),
+            trial: false,
+            kept_count: 0,
         };
         let mut m = Memory::default();
         m.words.push(word("est", "et", WordKind::Misheard));
