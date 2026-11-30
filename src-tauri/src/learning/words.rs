@@ -414,6 +414,14 @@ pub fn touch_used(app: &AppHandle, spoken: &str, kept: &str) {
     });
 }
 
+/// Rule 3 (M3): a pair of two everyday words ("modes" → "mods"). Its kind
+/// comes from the candidate (`looks_like_term`: a capital past the sentence
+/// start, a digit…), since the lexicon also holds first names.
+pub(crate) fn both_common(c: &Candidate) -> bool {
+    let common = |s: &str| s.split_whitespace().all(crate::lexicon::is_common);
+    c.kind == WordKind::Misheard && common(&c.heard) && common(&c.term)
+}
+
 pub(super) fn same_term(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
 }
@@ -442,6 +450,17 @@ impl LearnedNews {
 /// Records a sighting; the news when the word becomes usable or a usable
 /// word gains a form. A misheard word is pending until seen twice.
 pub(crate) fn record_word(m: &mut Memory, c: &Candidate, now: i64) -> Option<LearnedNews> {
+    record_word_as(m, c, c.kind == WordKind::Term, now)
+}
+
+/// [`record_word`] with the activation decided apart from the kind: an
+/// accepted pair of two common words is usable, yet stays a hint.
+pub(crate) fn record_word_as(
+    m: &mut Memory,
+    c: &Candidate,
+    usable: bool,
+    now: i64,
+) -> Option<LearnedNews> {
     match m.words.iter_mut().find(|l| same_term(&l.term, &c.term)) {
         Some(l) => {
             l.count += 1;
@@ -450,7 +469,7 @@ pub(crate) fn record_word(m: &mut Memory, c: &Candidate, now: i64) -> Option<Lea
                 l.kind = WordKind::Term;
             }
             let new_form = add_heard(l, c.heard.clone());
-            let activated = !l.active && l.count >= 2;
+            let activated = !l.active && (usable || l.count >= 2);
             l.active |= activated;
             if activated {
                 Some(LearnedNews::Word {
@@ -465,7 +484,7 @@ pub(crate) fn record_word(m: &mut Memory, c: &Candidate, now: i64) -> Option<Lea
             }
         }
         None => {
-            let active = c.kind == WordKind::Term;
+            let active = usable;
             m.words.push(Learned {
                 term: c.term.clone(),
                 heard: vec![c.heard.clone()],
