@@ -11,7 +11,7 @@ use std::time::Duration;
 use tauri::AppHandle;
 
 use super::text::JUDGED_CHARS;
-use super::words::is_grammar_change;
+use super::words::{is_grammar_change, sync_manual};
 
 /// A learned spelling: `term` is what the user wrote, `heard` every form that
 /// was inserted for it ("Quen", "Quinn" → "Qwen"), most recent last.
@@ -44,6 +44,9 @@ pub enum Source {
     UserEdits,
     /// Reserved: words read on screen (Wispr `app_context`, off there too).
     AppContext,
+    /// Added by the user (the custom words): never forgotten, never changed
+    /// by learning, mirrored in `settings.custom_words`.
+    Manual,
 }
 
 fn yes() -> bool {
@@ -170,6 +173,11 @@ pub(crate) fn lesson_kept(app: &AppHandle, l: &Lesson) -> bool {
 }
 
 /// The style rules go, and with them the lessons that would bring them back.
+/// "Forget all": the learned words go, the user's own words stay.
+pub(super) fn clear_words(m: &mut Memory) {
+    m.words.retain(|w| w.source == Source::Manual);
+}
+
 pub(super) fn clear_rules(m: &mut Memory) {
     m.rules.clear();
     m.lessons.clear();
@@ -308,15 +316,20 @@ pub(crate) fn prune(m: &mut Memory, now: i64) {
         let term = w.term.clone();
         w.heard.retain(|h| !is_grammar_change(h, &term));
     }
-    // Wispr never expires its dictionary: only pending words leave.
-    m.words
-        .retain(|w| (w.active || w.last_seen >= expired) && !w.heard.is_empty());
+    // Wispr never expires its dictionary: only pending words leave. A word
+    // the user added needs no heard form.
+    m.words.retain(|w| {
+        (w.active || w.last_seen >= expired)
+            && (!w.heard.is_empty() || w.source != Source::UserEdits)
+    });
     m.rules.retain(|r| r.active || r.last_seen >= expired);
     prune_lessons(m, now);
     if m.words.len() > WORDS_MAX {
+        // The user's own words first: the cap never drops them.
         m.words.sort_by(|a, b| {
-            b.used
-                .cmp(&a.used)
+            (b.source == Source::Manual)
+                .cmp(&(a.source == Source::Manual))
+                .then(b.used.cmp(&a.used))
                 .then(b.count.cmp(&a.count))
                 .then(b.last_seen.cmp(&a.last_seen))
         });
@@ -400,45 +413,57 @@ mod dpapi {
 pub(super) fn with_memory<T>(app: &AppHandle, f: impl FnOnce(&mut Memory) -> T) -> T {
     let mut guard = MEMORY.lock().unwrap_or_else(|e| e.into_inner());
     let entries = guard.get_or_insert_with(|| {
-        let result = memory_path(app)
-            .ok_or_else(|| "Cannot locate learned memory".to_string())
-            .and_then(|p| load_memory(&p));
-        match result {
-            Ok((memory, backup)) => {
-                if let Some(backup) = backup {
-                    log::warn!(
-                        "Unreadable learned memory preserved at {}",
-                        backup.display()
-                    );
-                    crate::notices::raise(
-                        app,
-                        crate::notices::Notice::new(
-                            crate::notices::NoticeCode::LearningMemoryFailed,
-                            crate::notices::NoticeSource::Learning,
-                        )
-                        .with_detail(backup.display().to_string()),
-                    );
-                }
-                memory
-            }
-            Err(detail) => {
-                MEMORY_UNSAFE_TO_SAVE.store(true, Ordering::SeqCst);
-                log::warn!("{detail}");
+        let mut memory = load_or_default(app);
+        // The custom words are the source of the user's own words: memory
+        // follows them, even after a failed save or a rollback.
+        let words = crate::settings::get_settings(app).custom_words;
+        if sync_manual(&mut memory, &words, chrono::Utc::now().timestamp()) {
+            let _ = save(app, &mut memory);
+        }
+        memory
+    });
+    // Expired words leave even when nothing is saved for a while.
+    prune(entries, chrono::Utc::now().timestamp());
+    f(entries)
+}
+
+/// The memory on disk, or an empty one when it can't be read (the user is told).
+fn load_or_default(app: &AppHandle) -> Memory {
+    let result = memory_path(app)
+        .ok_or_else(|| "Cannot locate learned memory".to_string())
+        .and_then(|p| load_memory(&p));
+    match result {
+        Ok((memory, backup)) => {
+            if let Some(backup) = backup {
+                log::warn!(
+                    "Unreadable learned memory preserved at {}",
+                    backup.display()
+                );
                 crate::notices::raise(
                     app,
                     crate::notices::Notice::new(
                         crate::notices::NoticeCode::LearningMemoryFailed,
                         crate::notices::NoticeSource::Learning,
                     )
-                    .with_detail(detail),
+                    .with_detail(backup.display().to_string()),
                 );
-                Memory::default()
             }
+            memory
         }
-    });
-    // Expired words leave even when nothing is saved for a while.
-    prune(entries, chrono::Utc::now().timestamp());
-    f(entries)
+        Err(detail) => {
+            MEMORY_UNSAFE_TO_SAVE.store(true, Ordering::SeqCst);
+            log::warn!("{detail}");
+            crate::notices::raise(
+                app,
+                crate::notices::Notice::new(
+                    crate::notices::NoticeCode::LearningMemoryFailed,
+                    crate::notices::NoticeSource::Learning,
+                )
+                .with_detail(detail),
+            );
+            Memory::default()
+        }
+    }
 }
 
 pub(super) fn save(app: &AppHandle, m: &mut Memory) -> Result<(), String> {
@@ -731,6 +756,30 @@ mod tests {
         assert_eq!(m.words.len(), WORDS_MAX);
         // The least used and oldest goes first.
         assert!(!m.words.iter().any(|w| w.term == "w0"));
+    }
+
+    #[test]
+    fn forget_all_keeps_manual_words() {
+        let mut m = Memory::default();
+        m.words
+            .push(word("Codex", "Conex", 1, 0, WordKind::Term, true));
+        let mut manual = word("Gavriel", "Gabriel", 1, 0, WordKind::Term, true);
+        manual.source = Source::Manual;
+        m.words.push(manual);
+        clear_words(&mut m);
+        assert_eq!(m.words.len(), 1);
+        assert_eq!(m.words[0].term, "Gavriel");
+    }
+
+    #[test]
+    fn an_older_memory_still_loads() {
+        // learned.bin as written up to 0.3.3, before the user's own words.
+        let json = br#"{"words":[{"term":"Qwen","heard":["Quen"],"count":2,"last_seen":5,
+            "kind":"term","active":true,"used":1,"source":"user_edits"}],
+            "rules":[],"revalidated_at":3,"refused":[],"events":[],"lessons":[]}"#;
+        let m = parse_memory(json).unwrap();
+        assert_eq!(m.words[0].heard, vec!["Quen".to_string()]);
+        assert_eq!(m.revalidated_at, 3);
     }
 
     #[test]
