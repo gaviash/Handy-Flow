@@ -1,4 +1,4 @@
-# Suivi des plans (mis à jour le 2026-11-30)
+# Suivi des plans (mis à jour le 2026-12-01)
 
 ## Règles pour tous les plans (à lire avant de coder)
 
@@ -21,10 +21,10 @@
 | **3 — Suivi des corrections** | **Fait.** Codé, relu par Codex à chaque étape, corrigé après ton essai dans claude.ai, fusionné dans `main` et publié en **0.3.2** le 29/11. Les corrections claude.ai faites après la release (17 h 38) sont publiées en **0.3.3** le 29/11. 660 tests Rust, Playwright 108 réussis. Voir « Plan 3 : ce qui a été fait ». |
 | **16 — Architecture modulaire, lot 1** | **Exécuté, fusionné dans `main` et publié en 0.3.3 le 29/11.** `learning.rs` (4 638 lignes) devient une façade de 328 lignes et 7 sous-modules : `watch`, `text`, `store`, `words`, `verdicts`, `commands`, `test_support`. Les commandes ASR passent dans `commands::transcription`. Déplacements purs, vérifiés ligne à ligne ; 654 tests Rust identiques, Playwright `learning` 11/11, clippy sans nouvel avertissement. Carte et règle « cœur pur » dans `AGENTS.md`. Commits `e3b102f1..f169a3f8`, relus par Codex (aucune régression ; corrections des plans 4 et 5, de `AGENTS.md` et d'une doc de `Watch` faites ensuite). Point ouvert : `bindings.ts` n'a pas été régénéré (il faut lancer l'app en debug) ; les noms de commandes viennent des noms de fonctions, donc rien ne devrait changer : à confirmer au prochain lancement en debug. |
 | **16 — Architecture modulaire, lot 2** | **Exécuté le 29/11, essayé par toi (« ça a l'air de fonctionner »), fusionné dans `main` et publié en 0.3.3 le 29/11.** `stop()` passe de 902 à 755 lignes : `transcribe_take` (API ou modèle local, attente de l'écran, Échap, repli), `merge_asr_report`, `watch_plan` (décision du suivi, pure) et `follow_paste`. 6 nouveaux tests écrits avant le code ; 660 tests Rust, clippy sans nouvel avertissement. Relu par Codex (aucune régression ; 4 petites corrections faites, dont le temps de collage du journal). Fusion : les 3 corrections claude.ai de `main` (`4ea47c3e`, `b84372a6`, `32397d07`) ont été reportées dans `learning/text.rs` et `learning/watch.rs` ; 666 tests Rust réussis après la fusion. Branche `refactor/plan16-architecture` et son worktree supprimés après la fusion. |
-| **4 — Mots et dictionnaire** | **Tâches 0 à 6 exécutées le 30/11 sur la branche locale `feat/mots`** (non fusionnée, non poussée). 763 tests Rust, Playwright 127/127, chaque tâche relue par Codex Sol (raisonnement élevé), puis revue finale de la branche et trois vérifications. Restent : tâche 7 (build, installation, essai partie F avec toi, labo de prompt pour N6), tâche 8 (`clef-omni`, lot séparé). Voir « Plan 4 : ce qui a été fait ». |
+| **4 — Mots et dictionnaire** | **Code fait (tâches 0 à 6 + page unique « Mots »), fusionné dans `main` et poussé le 01/12 (`d118c4e`). Pas encore publié ni installé.** 764 tests Rust ; Playwright 112 réussis + 26 captures d'écran sans référence Linux (références Windows seulement). Chaque tâche relue par Codex Sol (raisonnement élevé), revue finale de la branche, puis vérifications jusqu'à ne plus rien trouver d'important. **Restent : le benchmark (manquant, voir plus bas), la tâche 7 (release, installation, essai partie F) et la tâche 8 (`clef-omni`).** Voir « Plan 4 : ce qui a été fait ». |
 | 5 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
-Prochain : **plan 4, tâche 7** — fusionner `feat/mots` (avec ton accord), build, installation, essai partie F ; puis la tâche 8 (`clef-omni`). Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
+Prochain : **plan 4, sur ton PC Windows** — le benchmark manquant (labo de prompt N6, puis banc `clef-omni`), la release et l'installation, l'essai partie F ; puis la tâche 8 (`clef-omni`) si le banc la valide. Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
 
 **27/11 : analyse de l'apprentissage (logs du 26–27/11).** Plans 2, 3, 4 et 5 : nouvelle section **K** à lire aussi. Résumé : 0 mot appris en 32 suivis, car tu corriges rarement. Décisions validées :
 - validateur `clef-omni` (modèle de décision) ;
@@ -39,30 +39,48 @@ Le plan 4 passe à 3–3,5 j. Banc d'essai : 40 corrections, script hors dépôt
 
 **Release 0.3.0 (27/11)** : plans 0 et 1. Tag `flow-v0.3.0` sur gaviash/Handy-Flow, ZIP portable signé avec `%USERPROFILE%\.handy-flow\updater.key` (procédure : `docs/release-portable.md`). Installée dans `Desktop\Handy Flow` le 27/11 à 16 h 54 ; sauvegarde complète avant installation : `backups/handy-flow-20261127-165412/`.
 
-## Plan 4 : ce qui a été fait (30/11)
+## Plan 4 : ce qui a été fait (30/11 – 01/12)
 
-Branche locale `feat/mots`, depuis `main` (`55be350`), exécutée en natif par Claude ; **Codex Sol (raisonnement élevé, mode fast) a relu chaque tâche**, puis toute la branche, puis chaque passe de corrections. Chaque défaut retenu a un test qui échouait avant. Registre détaillé (décisions « Ruling », revues) : `.superpowers/sdd/04-MOTS-ET-DICTIONNAIRE/` (non suivi par git).
+Exécuté en natif par Claude sur la branche `feat/mots` (depuis `55be350`), **fusionné dans `main` et poussé le 01/12** (`d118c4e`, 31 commits), branche supprimée. **Codex Sol (raisonnement élevé, mode fast) a relu chaque tâche**, puis toute la branche, puis chaque passe de corrections (dix vérifications en tout, jusqu'à ne plus rien trouver d'important). Chaque défaut retenu a un test qui échouait avant le correctif. Registre détaillé (toutes les décisions « Ruling », chaque revue) : `.superpowers/sdd/04-MOTS-ET-DICTIONNAIRE/progress.md` (non suivi par git).
 
-1. **Refus du validateur** : un mot refusé attend une 2ᵉ correction (30 jours) au lieu d'être supprimé ; une paire de mots courants (« modes → mods ») reste un indice, jamais remplacée localement, et vaut là où elle a été corrigée.
-2. **Tes mots** : `custom_words` reste la liste lue partout (rien ne change pour la transcription) ; la mémoire la recopie et porte leurs formes entendues ; jamais oubliés ; « Tout oublier » les garde.
-3. **Mots à l'essai** : un mot appris sans correction (signaux A et B) n'est envoyé ni à Whisper ni au LLM avant 3 dictées gardées, une correction ou « Valider ».
-4. **Apprendre davantage** : « de me → dummy » (validateur seul juge) ; signaux A et B depuis l'écran, termes seuls envoyés au validateur, jamais le texte, arrêt dès que tu coupes l'écran ou l'apprentissage.
-5. **Dit → écrit** : « point MD » → « .md », « slash help » → « /help » ; jamais envoyé à Whisper ; le prompt de reformulation est inchangé.
-6. **Écran** : une seule page « Mots » (tes mots d'abord, puis les appris, chacun avec son état : ajouté par vous, appris, en attente, à l'essai + Valider, appris du contexte), formes entendues et formules, import et export texte, « Oublier les mots appris » (tes mots restent), liste à jour à chaque changement ; « Corriger un mot » depuis l'historique (jamais une dictée privée).
+**Ce qui marche maintenant**
+1. **Refus du validateur** : un mot refusé attend une 2ᵉ correction (30 jours) au lieu d'être supprimé ; une paire de mots courants (« modes → mods ») reste un indice « maybe heard as », jamais remplacée localement, et vaut seulement dans les apps où elle a été corrigée (les anciens mots : partout, comme avant). Une dictée = une correction par mot, toutes formes comprises, que la correction vienne du champ ou de l'historique.
+2. **Tes mots** : `custom_words` reste la liste que lisent la transcription, le prompt Whisper, le flou et la reformulation (rien ne change pour eux) ; la mémoire la recopie (`Source::Manual`) et porte leurs formes entendues. Jamais oubliés, jamais plafonnés ; « Oublier les mots appris » les garde.
+3. **Mots à l'essai (N14)** : un mot appris sans correction (signaux A et B) n'est envoyé ni à Whisper ni dans la liste des noms du LLM avant 3 dictées gardées intactes, une correction ou « Valider ».
+4. **Apprendre davantage** : « de me → dummy » (N8, le validateur seul décide) ; signaux A et B depuis l'écran : seuls les termes partent au validateur, jamais le texte ni un mot dicté, et tout s'arrête dès que tu coupes l'apprentissage, le contexte, l'écran, que tu exclus l'app ou supprimes la dictée (vérifié avant chaque tentative et avant d'écrire).
+5. **Dit → écrit** : « point MD » → « .md », « slash help » → « /help » (une forme qui commence par `.`, `/` ou `_`) ; jamais envoyé à Whisper ; « Node.js », « GPT-4 » restent des noms ; le prompt de reformulation est **identique** à celui d'avant.
+6. **Écran** : une seule page « Mots » (tes mots d'abord, puis les appris, chacun avec son état : ajouté par vous, appris, en attente, à l'essai + Valider, appris du contexte), formes entendues et formules, import et export texte (`juste ; forme | forme`, `dit => écrit`), export JSON, Actualiser, « Oublier les mots appris ». La liste suit chaque changement de la mémoire ; un chargement, une erreur de lecture et une liste vide sont distincts. « Corriger un mot » depuis l'historique (jamais une dictée privée, ni une dictée d'avant le drapeau « privé »). « Annuler » sur l'annonce : une fois, et il reste si l'enregistrement a échoué.
+7. **Sûreté** : une modification que tu demandes (supprimer, Valider, Annuler, Oublier) n'est gardée qu'une fois enregistrée ; une réponse du validateur arrivée après « Oublier les mots appris » est ignorée.
 
 **Décisions prises en codant (à connaître)**
-- Groupe 2 de N6 (mots proches en tête) **retiré** en attendant le labo de prompt : l'ordre des noms envoyés au LLM est celui d'aujourd'hui.
-- Le flou des mots ajoutés ignore toujours les mots écrits avec accents (comme avant) ; seuls tes mots accentués (Élo) deviennent reconnaissables. Le cas « Bérénisse » du plan 0 reste reporté.
-- Un retour à la 0.3.3 ne relit pas un `learned.bin` qui contient tes mots (`manual`) : ta décision du 30/11.
-- Deux fenêtres minuscules acceptées (registre) : une requête identique peut repartir dans les 100 ms d'une révocation ; un verdict peut s'écrire localement dans la microseconde après un changement de réglage.
+- **Groupe 2 de N6 (mots proches en tête) retiré** en attendant le labo de prompt : l'ordre des noms envoyés au LLM est celui d'aujourd'hui. Le code est gardé dans l'historique git (`907932a`).
+- **`clef-omni` (N1) non branché** : le validateur actuel reste, en attendant le banc d'essai (tâche 8).
+- Le flou des mots ajoutés laisse les mots écrits **avec accents** comme avant ; seuls tes mots accentués (Élo) deviennent reconnaissables par une graphie sans accent, et un mot courant qui ne diffère que par l'accent (« sur » / « sûr ») n'est jamais remplacé. Le cas « Bérénisse » du plan 0 reste reporté.
+- Un retour à la 0.3.3 ne relit pas un `learned.bin` qui contient tes mots (`manual`) : ta décision du 30/11 (le fichier est mis de côté, pas effacé).
+- Deux fenêtres minuscules acceptées : une requête identique peut repartir dans les 100 ms d'une révocation (rien de nouveau ne sort) ; un verdict peut s'écrire localement dans la microseconde qui suit un changement de réglage.
+- Les autres langues que fr/en ont les nouveaux textes en anglais (convention du projet).
 
-**À essayer par toi (partie F, après installation)** : les 9 cas de la partie F du plan 4 ; ajouter « polish » (polisses) ; vérifier que tes 13 mots et tes mots personnels sont là, avec le même prompt Whisper et la même ligne `terms:`.
+## Plan 4 : ce qui manque
+
+**1. Le benchmark — manquant.** Il demande tes clés API et tes vraies dictées : elles sont sur ton PC Windows (coffre chiffré de Handy Flow), pas sur la machine Linux où le plan a été codé. Deux parties :
+- **Labo de prompt pour N6** (tâche 3) : ~12 phrases annotées (variantes inédites hors écran, mots déjà justes, homophones courants, bruit A/B, « c'est pas Gabriel, c'est Gavriel »), avec 13 puis 80 termes, ancien ordre contre « mots proches en tête », même modèle et même écran. On ne remet le groupe 2 que si un cas s'améliore et qu'aucun ne casse.
+- **Banc d'essai `clef-omni`** (tâche 8) : ≥ 150 cas (vrais noms, refus attendus, mots courants, fusions N8, candidats A/B), passés au validateur actuel **et** à `clef-omni`, avec un budget de quota Cloudflare fixé avant de lancer (incident du 27/11). Script hors dépôt, comme le banc de 40 corrections du 27/11.
+
+**2. Tâche 7 : release et installation.** Build Windows (profil `fast`), sauvegarde de `learned.bin`, `history.db` et des réglages, installation, release `flow-v0.3.4` (procédure : `docs/release-portable.md`).
+
+**3. Essai par toi (partie F du plan 4, après installation)** : les 9 cas de la partie F ; ajouter « polish » (polisses) dans « Mots » ; vérifier que tes 13 mots et tes mots personnels sont là, avec le même prompt Whisper et la même ligne `terms:` qu'avant.
+
+**4. Tâche 8 : `clef-omni`**, seulement si le banc d'essai le valide.
+
+**Incidents de la session (01/12)**
+- 42 captures de référence Playwright Linux (`*-linux.png`) écrites par une exécution locale avaient été commitées par erreur : retirées avant le push. Les 26 « échecs » Playwright sur Linux sont ces captures sans référence Linux, pas des défauts.
+- Codex ne répondait plus (aucune sortie) : cause, le serveur MCP `base44` de `~/.codex/config.toml` (connexion expirée) ; section retirée le 01/12 à ta demande (copie : `~/.codex/config.toml.bak-base44`).
 
 ## Plan 16 : à reprendre dans les plans suivants (29/11)
 
 Les tâches 5 bis et 8 du plan 16 sont faites : chaque plan de 4 à 15 a sa ligne « Branchement (plan 16) », plus aucun ancien chemin ni numéro de ligne, et les fonctions citées existent (les autres sont à créer par le plan). Restent trois points apparus à l'exécution et à la fusion :
 
-1. **Plan 4, au démarrage** : régénérer `src/bindings.ts` (lancer l'app en debug) et vérifier qu'il ne change pas. Le lot 1 ne l'a pas fait, et le plan 4 modifie `get_learned_words`.
+1. ~~**Plan 4, au démarrage** : régénérer `src/bindings.ts`~~ **Fait le 30/11** (tâche 0) : seul l'ordre de `NoticeCode` changeait ; depuis, `bindings.ts` est régénéré à chaque changement de commande.
 2. **Plan 5, étude initiale (facultatif)** : `plausible` seul accepte un fragment d'effacement (« … pour ç »), que le suivi écarte par sa double lecture. Pour trier l'ancien historique, on peut aussi refuser `cut_short(inserted, kept)` (`learning/text.rs`, à exposer par la façade `learning.rs`, comme `plausible`). Simple garde-fou : 0 cas sur les 190 anciennes dictées et les 29 récentes au 29/11, car l'ancien `plausible` refusait tout mot raccourci.
 3. **Plan 7, cible de la retouche** : la « dernière région plausible » doit être celle que le suivi a retenue (`Watch.plausible`), pas un appel direct à `plausible`. Les repères faits seulement de blancs venus avec le collage sont maintenant vides (claude.ai) : `LastPaste.before` ou `after` peut être vide, et la région n'est alors pas bornée.
 
