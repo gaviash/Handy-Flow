@@ -365,6 +365,9 @@ fn saying_a_heard_form_keeps_the_word() {
         active: true,
         used: 0,
         source: Default::default(),
+        apps: Vec::new(),
+        trial: false,
+        kept_count: 0,
     });
     assert!(mark_used(&mut m, "on compare quen et gemma", "", 500));
     assert_eq!(m.words[0].last_seen, 500);
@@ -758,4 +761,44 @@ fn merged_forms_are_capped_at_ten() {
         Err(AddError::TooManyForms)
     );
     assert_eq!(m.words[0].heard, list(&["q0"]));
+}
+
+fn trial(term: &str) -> Learned {
+    let mut w = word(term, "Fhoo", 1, 0, WordKind::Term, true);
+    w.source = Source::AppContext;
+    w.trial = true;
+    w
+}
+
+#[test]
+fn three_kept_dictations_confirm_a_trial_word() {
+    let mut m = Memory::default();
+    m.words.push(trial("Feux"));
+    assert!(note_kept(&mut m, "Le Feux brille."));
+    assert!(note_kept(&mut m, "Encore Feux."));
+    assert!(m.words[0].trial);
+    note_kept(&mut m, "feux, enfin.");
+    assert!(!m.words[0].trial);
+}
+
+#[test]
+fn a_pasted_then_erased_word_is_not_counted() {
+    let mut m = Memory::default();
+    m.words.push(trial("Feux"));
+    assert!(!note_kept(&mut m, "Le feu est vert."));
+    assert!(!note_kept(&mut m, "Les Feuxx."));
+    assert_eq!(m.words[0].kept_count, 0);
+}
+
+#[test]
+fn a_correction_confirms_a_trial_word() {
+    let mut m = Memory::default();
+    m.words.push(trial("Feux"));
+    let c = Candidate {
+        term: "Feux".into(),
+        heard: "Fhoo".into(),
+        kind: WordKind::Term,
+    };
+    record_word(&mut m, &c, 1);
+    assert!(!m.words[0].trial);
 }

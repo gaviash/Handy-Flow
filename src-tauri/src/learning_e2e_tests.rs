@@ -81,7 +81,7 @@ fn e13_a_corrected_word_is_reused_everywhere_in_the_next_dictation() {
         "Nous installons Quorvantis ce soir.",
     );
     // The next dictation, heard wrong again by the ASR:
-    let terms = relevant_terms(&m.words, "nous installons corvanti demain", NOW, 80);
+    let terms = relevant_terms(&m.words, "nous installons corvanti demain", "", NOW, 80);
     assert_eq!(terms, vec![r#"Quorvantis (heard as "Corvanti")"#]);
     let ctx = LlmContext {
         terms: terms.clone(),
@@ -156,7 +156,7 @@ fn e13_ter_an_unrelated_dictation_still_gets_the_spelling_without_a_mapping() {
         "Demande à Claude de relire.",
     );
     // E226: "cloud" in an infra sentence is not forced; the bare term only.
-    let terms = relevant_terms(&m.words, "on héberge ça ailleurs", NOW, 80);
+    let terms = relevant_terms(&m.words, "on héberge ça ailleurs", "", NOW, 80);
     assert_eq!(terms, vec!["Claude"]);
 }
 

@@ -6,7 +6,7 @@ use tauri::AppHandle;
 use super::store::{
     clear_rules, clear_words, save, stats, with_memory, Learned, LearningStats, StyleRule,
 };
-use super::words::{drop_form, forget_word, unlist};
+use super::words::{drop_form, forget_word, same_term, unlist};
 
 #[tauri::command]
 #[specta::specta]
@@ -82,6 +82,19 @@ pub fn remove_heard_form(
 ) -> Result<(), String> {
     with_memory(&app, |m| {
         drop_form(m, &term, &heard, activated);
+        save(&app, m)
+    })
+}
+
+/// N14: the user confirms a word learned without a correction.
+#[tauri::command]
+#[specta::specta]
+pub fn confirm_word(app: AppHandle, term: String) -> Result<(), String> {
+    with_memory(&app, |m| {
+        m.words
+            .iter_mut()
+            .filter(|w| same_term(&w.term, &term))
+            .for_each(|w| w.trial = false);
         save(&app, m)
     })
 }

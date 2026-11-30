@@ -27,7 +27,13 @@ const STOPWORDS: &[&str] = &[
 /// buckets (≤ 24 h, ≤ 14 days, older, E79) then most used. A bare term has
 /// no mapping, so a heard form is never forced outside its context (E226).
 /// Pending words never; at most `max`.
-pub fn relevant_terms(words: &[Learned], transcription: &str, now: i64, max: usize) -> Vec<String> {
+pub fn relevant_terms(
+    words: &[Learned],
+    transcription: &str,
+    app: &str,
+    now: i64,
+    max: usize,
+) -> Vec<String> {
     let said: Vec<String> = transcription.split_whitespace().map(key).collect();
     // "cloud code" also matches a heard "Cloudcode".
     let pairs = said.windows(2).map(|w| format!("{}{}", w[0], w[1]));
@@ -38,11 +44,21 @@ pub fn relevant_terms(words: &[Learned], transcription: &str, now: i64, max: usi
             said.iter().any(|s| distance(&h, s) <= HEARD_DISTANCE)
         })
     };
+    // Rule 3: a hint pair holds in the apps it was corrected in (none: everywhere).
+    let here = |l: &Learned| {
+        l.kind == WordKind::Term || l.apps.is_empty() || l.apps.iter().any(|a| a == app)
+    };
     let (mut heard, rest): (Vec<&Learned>, Vec<&Learned>) = words
         .iter()
         .filter(|l| l.active)
-        .partition(|l| heard_now(l));
+        .partition(|l| heard_now(l) && here(l));
     heard.sort_by(|a, b| b.count.cmp(&a.count).then(b.last_seen.cmp(&a.last_seen)));
+    // N6: then the names whose spelling the dictation already comes close to,
+    // bare, so the rewrite keeps them; then the other names, as before.
+    let spelled_now = |l: &Learned| {
+        let t = key(&l.term);
+        said.iter().any(|s| distance(&t, s) <= HEARD_DISTANCE)
+    };
     let bucket = |l: &Learned| match now - l.last_seen {
         age if age <= DAY => 0,
         age if age <= 14 * DAY => 1,
@@ -52,7 +68,7 @@ pub fn relevant_terms(words: &[Learned], transcription: &str, now: i64, max: usi
     // The user's own words already go as their custom words.
     let mut rest: Vec<&Learned> = rest
         .into_iter()
-        .filter(|l| l.kind == WordKind::Term && l.source != Source::Manual)
+        .filter(|l| l.kind == WordKind::Term && l.source != Source::Manual && !l.trial)
         .collect();
     rest.sort_by(|a, b| {
         bucket(a)
@@ -68,8 +84,11 @@ pub fn relevant_terms(words: &[Learned], transcription: &str, now: i64, max: usi
         };
         format!("{} ({label} {})", l.term, forms.join(", "))
     });
+    let (mut close, rest): (Vec<&Learned>, Vec<&Learned>) =
+        rest.into_iter().partition(|l| spelled_now(l));
+    close.sort_by(|a, b| b.count.cmp(&a.count).then(b.last_seen.cmp(&a.last_seen)));
     mapped
-        .chain(rest.into_iter().map(|l| l.term.clone()))
+        .chain(close.into_iter().chain(rest).map(|l| l.term.clone()))
         .take(max)
         .collect()
 }
@@ -80,7 +99,7 @@ pub fn asr_terms(words: &[Learned]) -> Vec<String> {
     // The user's own words already go first, as their custom words.
     let mut words: Vec<&Learned> = words
         .iter()
-        .filter(|w| w.active && w.source != Source::Manual)
+        .filter(|w| w.active && w.source != Source::Manual && !w.trial)
         .collect();
     words.sort_by(|a, b| b.count.cmp(&a.count).then(b.last_seen.cmp(&a.last_seen)));
     words.into_iter().map(|w| w.term.clone()).collect()
@@ -167,6 +186,9 @@ mod tests {
             active: true,
             used,
             source: Default::default(),
+            apps: Vec::new(),
+            trial: false,
+            kept_count: 0,
         }
     }
 
@@ -179,7 +201,7 @@ mod tests {
             w("Claude", "Cloud", WordKind::Term, 1, 0, 0),
             pending,
         ];
-        let out = relevant_terms(&words, "ouvre cloud code", NOW, 80);
+        let out = relevant_terms(&words, "ouvre cloud code", "", NOW, 80);
         assert_eq!(out, vec![r#"Claude (heard as "Cloud")"#, "Postgres"]);
         assert!(!out.iter().any(|t| t.starts_with("specs")));
     }
@@ -192,15 +214,75 @@ mod tests {
         qwen.source = crate::learning::Source::Manual;
         let words = vec![gavriel, qwen, w("Claude", "Cloud", WordKind::Term, 1, 0, 0)];
         // A user's word is sent as their custom word; its hint stays.
-        let out = relevant_terms(&words, "lance quen", NOW, 80);
+        let out = relevant_terms(&words, "lance quen", "", NOW, 80);
         assert_eq!(out, vec![r#"Qwen (heard as "Quen")"#, "Claude"]);
         assert_eq!(asr_terms(&words), vec!["Claude"]);
     }
 
     #[test]
+    fn a_word_close_to_its_spelling_comes_second_bare() {
+        let words = vec![
+            w("Postgres", "PostGer", WordKind::Term, 9, 5, 0),
+            w("Qwen", "Coen", WordKind::Term, 1, 0, 0),
+            w("Claude", "Cloud", WordKind::Term, 1, 0, 0),
+        ];
+        let out = relevant_terms(&words, "demande à cloud de lancer qwenn", "", NOW, 80);
+        assert_eq!(
+            out,
+            vec![r#"Claude (heard as "Cloud")"#, "Qwen", "Postgres"]
+        );
+        // Nothing close: the names come in the usual order.
+        let out = relevant_terms(&words, "bonjour", "", NOW, 80);
+        assert_eq!(out, vec!["Postgres", "Qwen", "Claude"]);
+    }
+
+    #[test]
+    fn a_trial_word_is_sent_nowhere() {
+        let mut feux = w("Feux", "Fhoo", WordKind::Term, 2, 0, 0);
+        feux.trial = true;
+        let words = vec![feux, w("Claude", "Cloud", WordKind::Term, 1, 0, 0)];
+        assert_eq!(
+            relevant_terms(&words, "le feux", "", NOW, 80),
+            vec!["Claude"]
+        );
+        assert_eq!(asr_terms(&words), vec!["Claude"]);
+        assert_eq!(
+            crate::learning::replace_heard("Un Fhoo.", &words),
+            "Un Fhoo."
+        );
+    }
+
+    #[test]
+    fn a_trial_word_with_a_heard_form_still_hints() {
+        let mut claude = w("Claude", "Clause", WordKind::Term, 1, 0, 0);
+        claude.trial = true;
+        let out = relevant_terms(&[claude], "demande à clause", "", NOW, 80);
+        assert_eq!(out, vec![r#"Claude (heard as "Clause")"#]);
+    }
+
+    #[test]
+    fn a_common_pair_hints_only_in_its_app() {
+        let mut mods = w("mods", "modes", WordKind::Misheard, 1, 0, 0);
+        mods.apps = vec!["Code.exe".into()];
+        let hint = vec![r#"mods (maybe heard as "modes")"#.to_string()];
+        let words = vec![mods.clone()];
+        assert!(relevant_terms(&words, "les modes", "chrome.exe", NOW, 80).is_empty());
+        assert_eq!(
+            relevant_terms(&words, "les modes", "Code.exe", NOW, 80),
+            hint
+        );
+        // Learned before the rule: everywhere, as before.
+        mods.apps.clear();
+        assert_eq!(
+            relevant_terms(&[mods], "les modes", "chrome.exe", NOW, 80),
+            hint
+        );
+    }
+
+    #[test]
     fn unheard_terms_have_no_mapping() {
         let words = vec![w("Claude", "Cloud", WordKind::Term, 3, 0, 0)];
-        let out = relevant_terms(&words, "bonjour", NOW, 80);
+        let out = relevant_terms(&words, "bonjour", "", NOW, 80);
         assert_eq!(out, vec!["Claude"]);
     }
 
@@ -213,11 +295,11 @@ mod tests {
             w("Recent2", "recentb", WordKind::Term, 1, 4, 0),
         ];
         assert_eq!(
-            relevant_terms(&words, "", NOW, 80),
+            relevant_terms(&words, "", "", NOW, 80),
             vec!["Recent2", "Recent", "Week", "Old"]
         );
         assert_eq!(
-            relevant_terms(&words, "", NOW, 2),
+            relevant_terms(&words, "", "", NOW, 2),
             vec!["Recent2", "Recent"]
         );
     }
@@ -229,13 +311,16 @@ mod tests {
             w("config", "conflig", WordKind::Misheard, 3, 0, 0),
         ];
         assert_eq!(
-            relevant_terms(&words, "on teste quen sur le conflig", NOW, 40),
+            relevant_terms(&words, "on teste quen sur le conflig", "", NOW, 40),
             [
                 r#"Qwen (heard as "Quen")"#,
                 r#"config (maybe heard as "conflig")"#
             ]
         );
-        assert_eq!(relevant_terms(&words, "bonjour à tous", NOW, 40), ["Qwen"]);
+        assert_eq!(
+            relevant_terms(&words, "bonjour à tous", "", NOW, 40),
+            ["Qwen"]
+        );
     }
 
     #[test]

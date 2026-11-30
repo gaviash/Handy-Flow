@@ -410,10 +410,22 @@ async clearStyleRules() : Promise<Result<null, string>> {
 },
 /**
  * Undoes one heard form of a learned word (the notification's Undo).
+ * `activated`: the news was a new word, not a new form of one in use.
  */
 async removeHeardForm(term: string, heard: string, activated: boolean) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("remove_heard_form", { term, heard, activated }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * N14: the user confirms a word learned without a correction.
+ */
+async confirmWord(term: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("confirm_word", { term }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1883,7 +1895,21 @@ active?: boolean;
 /**
  * Pasted texts that held the term (Wispr `frequencyUsed`, E78).
  */
-used?: number; source?: Source }
+used?: number; source?: Source; 
+/**
+ * Rule 3: where a hint pair was corrected; empty means everywhere (and
+ * is what words learned before it have).
+ */
+apps?: string[]; 
+/**
+ * N14: learned without a correction (signals A/B), not yet confirmed;
+ * sent neither to the speech model nor bare to the rewrite.
+ */
+trial?: boolean; 
+/**
+ * N14: dictations the user kept with the word intact.
+ */
+kept_count?: number }
 /**
  * What just became usable, as announced to the user and undone exactly by
  * the notification's Undo: a new word, a new heard form of a known word, or

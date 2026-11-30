@@ -41,10 +41,10 @@ pub use words::{touch_used, Candidate, LearnedNews};
 
 /// The learned dictionary for the rewrite of `transcription` (≤ 80): the
 /// words it sounds like with their heard forms, then every other active name.
-pub fn terms_for(app: &AppHandle, transcription: &str) -> Vec<String> {
+pub fn terms_for(app: &AppHandle, transcription: &str, app_name: &str) -> Vec<String> {
     let now = chrono::Utc::now().timestamp();
     with_memory(app, |m| {
-        crate::recall::relevant_terms(&m.words, transcription, now, 80)
+        crate::recall::relevant_terms(&m.words, transcription, app_name, now, 80)
     })
 }
 
@@ -238,11 +238,16 @@ pub fn observe(
                 .map(|fin| local_candidates(&inserted, fin))
                 .unwrap_or_default();
             let now = chrono::Utc::now().timestamp();
+            let kept = last
+                .as_ref()
+                .filter(|_| watch.may_learn(end, final_read.as_deref()));
             // Guards decide first: local rules, then what memory already says.
             let found: Vec<Candidate> = with_memory(&app, |m| {
                 if edited.is_some() {
                     note(m, Outcome::Observed, now);
                 }
+                // N14: a word on trial the user kept intact counts once.
+                let confirmed = kept.is_some_and(|fin| words::note_kept(m, fin));
                 let mut found = Vec::new();
                 for (n, l) in locals.into_iter().enumerate() {
                     let reason = match l {
@@ -258,7 +263,7 @@ pub fn observe(
                         }
                     }
                 }
-                if edited.is_some() {
+                if edited.is_some() || confirmed {
                     let _ = save(&app, m);
                 }
                 found
@@ -282,13 +287,14 @@ pub fn observe(
             if let Some(fin) = edited {
                 // EX-2: the validator decides each candidate in the background.
                 if !found.is_empty() {
-                    let (app, inserted, fin) = (app.clone(), inserted.clone(), fin.clone());
+                    let (app, inserted, fin, app_name) =
+                        (app.clone(), inserted.clone(), fin.clone(), app_name.clone());
                     tauri::async_runtime::spawn(async move {
                         let decided =
                             crate::validator::validate(&app, &inserted, &fin, found).await;
                         // Switched off while the validator was retried.
                         let news = if crate::settings::get_settings(&app).learning_enabled {
-                            record_decisions(&app, decided)
+                            record_decisions(&app, decided, &app_name)
                         } else {
                             Vec::new()
                         };
