@@ -91,6 +91,12 @@ pub fn count(app: &AppHandle) -> usize {
     })
 }
 
+/// N14: a dictation counts for a word on trial when its text was really kept:
+/// a field emptied without Enter may have been erased.
+pub(crate) fn confirms_trial(end: End, may_learn: bool) -> bool {
+    may_learn && end != End::Emptied
+}
+
 /// The current observation; a newer dictation ends the older one.
 static OBSERVATION: AtomicU64 = AtomicU64::new(0);
 /// Ends the running observation now (a new dictation started): it learns
@@ -240,7 +246,7 @@ pub fn observe(
             let now = chrono::Utc::now().timestamp();
             let kept = last
                 .as_ref()
-                .filter(|_| watch.may_learn(end, final_read.as_deref()));
+                .filter(|_| confirms_trial(end, watch.may_learn(end, final_read.as_deref())));
             // Guards decide first: local rules, then what memory already says.
             let found: Vec<Candidate> = with_memory(&app, |m| {
                 if edited.is_some() {
@@ -252,7 +258,7 @@ pub fn observe(
                 for (n, l) in locals.into_iter().enumerate() {
                     let reason = match l {
                         Local::Guarded(reason) => Err(reason),
-                        Local::Candidate(c) => screen_candidate(m, c, now),
+                        Local::Candidate(c) => screen_candidate(m, c, &app_name, now),
                     };
                     match reason {
                         Ok(c) => found.push(c),

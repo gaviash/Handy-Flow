@@ -1,7 +1,7 @@
 //! Words learned from corrections: which changes are names or terms (not
 //! meaning or grammar), and how the dictionary records, uses and forgets them.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::AppHandle;
 
@@ -446,7 +446,7 @@ pub(super) fn same_term(a: &str, b: &str) -> bool {
 /// What just became usable, as announced to the user and undone exactly by
 /// the notification's Undo: a new word, a new heard form of a known word, or
 /// a style rule.
-#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum LearnedNews {
     Word { term: String, heard: String },
@@ -525,20 +525,40 @@ pub(crate) fn record_word_as(
     }
 }
 
-/// Undoes one heard form; a word left with none goes. The pair is refused
-/// from now on. `activated`: this form made the word usable (its news was a
-/// new word), so the word is pending again; a new form of a word already in
-/// use leaves it usable.
+/// Undoes one heard form: [`drop_forms`] for a single news.
 pub(crate) fn drop_form(m: &mut Memory, term: &str, heard: &str, activated: bool) {
-    refuse(m, heard, term);
-    for w in m.words.iter_mut().filter(|w| same_term(&w.term, term)) {
-        w.heard.retain(|h| !same_term(h, heard));
-        // Its confirmation goes too.
-        w.count = w.count.saturating_sub(1);
-        // Undoing the activation: the word stays usable only if it is still
-        // confirmed twice (a later correction counts).
-        if activated && w.source != Source::Manual {
-            w.active = w.count >= 2;
+    let (term, heard) = (term.to_string(), heard.to_string());
+    let news = if activated {
+        LearnedNews::Word { term, heard }
+    } else {
+        LearnedNews::Form { term, heard }
+    };
+    drop_forms(m, &[news]);
+}
+
+/// The notification's Undo: the forms one announcement brought, refused from
+/// now on; a word left with none goes. One correction comes off each word,
+/// however many forms it brought. A word this made usable (a new word) is
+/// pending again unless still confirmed twice; a new form of a word in use
+/// leaves it usable.
+pub(crate) fn drop_forms(m: &mut Memory, news: &[LearnedNews]) {
+    let mut done: Vec<&str> = Vec::new();
+    for n in news {
+        let (LearnedNews::Word { term, heard } | LearnedNews::Form { term, heard }) = n else {
+            continue;
+        };
+        refuse(m, heard, term);
+        let first = !done.iter().any(|t| same_term(t, term));
+        done.push(term);
+        let activated = matches!(n, LearnedNews::Word { .. });
+        for w in m.words.iter_mut().filter(|w| same_term(&w.term, term)) {
+            w.heard.retain(|h| !same_term(h, heard));
+            if first {
+                w.count = w.count.saturating_sub(1);
+            }
+            if activated && w.source != Source::Manual {
+                w.active = w.count >= 2;
+            }
         }
     }
     m.words
@@ -631,6 +651,12 @@ pub(crate) fn add_manual(
     if let Some(w) = heard.iter().find_map(|h| contradicts(&m.words, h, term)) {
         return Err(AddError::Contradicts(w));
     }
+    // Forms learned before and not confirmed yet keep waiting: the user's
+    // forms then wait with them rather than confirm them.
+    let pending_forms = m
+        .words
+        .iter()
+        .any(|w| same_term(&w.term, term) && !w.heard.is_empty() && w.count + w.used < 2);
     let i = match m.words.iter().position(|w| same_term(&w.term, term)) {
         Some(i) => i,
         None => {
@@ -663,7 +689,7 @@ pub(crate) fn add_manual(
     }
     // A form the user gives is confirmed: it replaces without waiting. Forms
     // learned before keep needing their second correction.
-    if given {
+    if given && !pending_forms {
         w.count = w.count.max(2);
     }
     Ok(())

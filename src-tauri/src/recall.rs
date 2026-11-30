@@ -53,12 +53,6 @@ pub fn relevant_terms(
         .filter(|l| l.active)
         .partition(|l| heard_now(l) && here(l));
     heard.sort_by(|a, b| b.count.cmp(&a.count).then(b.last_seen.cmp(&a.last_seen)));
-    // N6: then the names whose spelling the dictation already comes close to,
-    // bare, so the rewrite keeps them; then the other names, as before.
-    let spelled_now = |l: &Learned| {
-        let t = key(&l.term);
-        said.iter().any(|s| distance(&t, s) <= HEARD_DISTANCE)
-    };
     let bucket = |l: &Learned| match now - l.last_seen {
         age if age <= DAY => 0,
         age if age <= 14 * DAY => 1,
@@ -84,11 +78,8 @@ pub fn relevant_terms(
         };
         format!("{} ({label} {})", l.term, forms.join(", "))
     });
-    let (mut close, rest): (Vec<&Learned>, Vec<&Learned>) =
-        rest.into_iter().partition(|l| spelled_now(l));
-    close.sort_by(|a, b| b.count.cmp(&a.count).then(b.last_seen.cmp(&a.last_seen)));
     mapped
-        .chain(close.into_iter().chain(rest).map(|l| l.term.clone()))
+        .chain(rest.into_iter().map(|l| l.term.clone()))
         .take(max)
         .collect()
 }
@@ -220,20 +211,14 @@ mod tests {
     }
 
     #[test]
-    fn a_word_close_to_its_spelling_comes_second_bare() {
+    fn names_keep_their_order_whatever_is_dictated() {
+        // N6's group 2 waits for the prompt lab: a close spelling moves nothing.
         let words = vec![
             w("Postgres", "PostGer", WordKind::Term, 9, 5, 0),
             w("Qwen", "Coen", WordKind::Term, 1, 0, 0),
-            w("Claude", "Cloud", WordKind::Term, 1, 0, 0),
         ];
-        let out = relevant_terms(&words, "demande à cloud de lancer qwenn", "", NOW, 80);
-        assert_eq!(
-            out,
-            vec![r#"Claude (heard as "Cloud")"#, "Qwen", "Postgres"]
-        );
-        // Nothing close: the names come in the usual order.
-        let out = relevant_terms(&words, "bonjour", "", NOW, 80);
-        assert_eq!(out, vec!["Postgres", "Qwen", "Claude"]);
+        let out = relevant_terms(&words, "je pense qu'en juin", "", NOW, 80);
+        assert_eq!(out, vec!["Postgres", "Qwen"]);
     }
 
     #[test]

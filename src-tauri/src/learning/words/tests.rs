@@ -22,7 +22,7 @@ fn a_known_word_corrected_again_is_applied_without_the_rewrite() {
     record_word(&mut m, &term, 0);
     assert_eq!(replace_heard("Bérénisse", &m.words), "Bérénisse");
     // Corrected again: memory knows it, but it is one more confirmation.
-    assert!(screen_candidate(&mut m, term, 1).is_err());
+    assert!(screen_candidate(&mut m, term, "", 1).is_err());
     assert_eq!(replace_heard("Bérénisse", &m.words), "Bérénice");
 }
 
@@ -749,6 +749,24 @@ fn undoing_a_form_keeps_later_confirmations() {
     record_word(&mut m, &c("Bérénisse"), 2);
     drop_form(&mut m, "Bérénice", "Bérénise", true);
     assert!(m.words[0].active);
+}
+
+#[test]
+fn a_given_form_never_confirms_a_pending_one() {
+    let mut m = Memory::default();
+    m.words.push(word(
+        "HandyFlow",
+        "RandyFlow",
+        1,
+        0,
+        WordKind::Misheard,
+        false,
+    ));
+    add_manual(&mut m, "HandyFlow", &list(&["HendyFlow"]), 1).unwrap();
+    assert_eq!(
+        replace_heard("Ouvre RandyFlow.", &m.words),
+        "Ouvre RandyFlow."
+    );
 }
 
 #[test]

@@ -409,12 +409,11 @@ async clearStyleRules() : Promise<Result<null, string>> {
 }
 },
 /**
- * Undoes one heard form of a learned word (the notification's Undo).
- * `activated`: the news was a new word, not a new form of one in use.
+ * The notification's Undo: the words and forms one announcement brought.
  */
-async removeHeardForm(term: string, heard: string, activated: boolean) : Promise<Result<null, string>> {
+async removeLearnedNews(news: LearnedNews[]) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_heard_form", { term, heard, activated }) };
+    return { status: "ok", data: await TAURI_INVOKE("remove_learned_news", { news }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
