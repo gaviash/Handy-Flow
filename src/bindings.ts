@@ -1948,11 +1948,11 @@ detail: string | null }
 /**
  * The frontend maps each code to its text in `src/lib/notices.ts`.
  */
-export type NoticeCode = "PrivacyRewriteSkipped" | "LearningSaveFailed" | "LearningMemoryFailed" | "TranscriptionFailed" | "PasteFailed" | "PasteBlockedElevated" |
+export type NoticeCode = "TranscriptionFailed" | "PasteFailed" | "PasteBlockedElevated" | 
 /**
  * Handy Adaptive (F33): the destination is an excluded app or site.
  */
-"PasteSkippedExcluded" | 
+"PasteSkippedExcluded" | "PrivacyRewriteSkipped" | 
 /**
  * Handy Adaptive (F121–F123): no editable selection to transform.
  */
@@ -1960,7 +1960,15 @@ export type NoticeCode = "PrivacyRewriteSkipped" | "LearningSaveFailed" | "Learn
 /**
  * Handy Flow (F95): words learned from the user's corrections.
  */
-"WordsLearned" | "NoMicrophone" | "MicrophoneSilent" | "MicrophoneLost" | "NothingRecognized" | "MicPermissionDenied" | "RecordingFailed" | "ModelLoadFailed" | "NoModelSelected" | "PostProcessFailed" | "FileTranscriptionFailed" | "FilePostProcessFailed"
+"WordsLearned" | "LearningMemoryFailed" | "LearningSaveFailed" | "NoMicrophone" | "MicrophoneSilent" | 
+/**
+ * The microphone failed during the recording (unplugged, driver stall).
+ */
+"MicrophoneLost" | 
+/**
+ * Speech was recorded but no text came out.
+ */
+"NothingRecognized" | "MicPermissionDenied" | "RecordingFailed" | "ModelLoadFailed" | "NoModelSelected" | "PostProcessFailed" | "FileTranscriptionFailed" | "FilePostProcessFailed"
 export type NoticeLevel = 
 /**
  * Nothing came out, or Handy can't do its job.
