@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ask, open, save } from "@tauri-apps/plugin-dialog";
 import { commands, type WordKind, type WordRow } from "@/bindings";
@@ -53,6 +53,12 @@ export const Words: React.FC<{
   const [term, setTerm] = useState("");
   const [heard, setHeard] = useState("");
   const [busy, setBusy] = useState(false);
+  // The loading text comes in after its live region is mounted.
+  const [speaking, setSpeaking] = useState(false);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => setSpeaking(true));
+    return () => cancelAnimationFrame(frame);
+  }, []);
   const rows = read ?? [];
   const word = normalize(term);
   const forms = splitForms(heard);
@@ -209,23 +215,31 @@ export const Words: React.FC<{
             {t("settings.postProcessing.learning.stats", { ...stats })}
           </p>
         )}
-        {failed ? (
+        {failed && (
           <p role="alert" className="text-sm text-error">
             {t(w_("readError"))}
           </p>
-        ) : read === null ? (
-          <p
-            role="status"
-            className="flex items-center gap-2 text-sm text-mid-gray"
-          >
-            <Spinner />
-            {t(w_("loading"))}
-          </p>
-        ) : sorted.length === 0 ? (
-          <div className="py-2 text-center">
-            <EmptyMascot page="learned-words" size={36} />
-            <p className="text-sm text-mid-gray">{t(w_("emptyAll"))}</p>
-          </div>
+        )}
+        {/* Mounted empty first, so a screen reader hears what comes in. */}
+        <p
+          role="status"
+          data-words-status
+          className="flex items-center gap-2 text-sm text-mid-gray empty:hidden"
+        >
+          {read === null && !failed && speaking && (
+            <>
+              <Spinner />
+              {t(w_("loading"))}
+            </>
+          )}
+        </p>
+        {read === null ? null : sorted.length === 0 ? (
+          failed ? null : (
+            <div className="py-2 text-center">
+              <EmptyMascot page="learned-words" size={36} />
+              <p className="text-sm text-mid-gray">{t(w_("emptyAll"))}</p>
+            </div>
+          )
         ) : (
           <ul className="space-y-1">
             {sorted.map(({ word: w, expires_at }) => (

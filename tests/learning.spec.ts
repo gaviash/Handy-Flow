@@ -419,7 +419,7 @@ test("the Words page tells an empty list from a failed read", async ({
         : invoke(cmd, args);
   });
   await openLearning(page, "Words");
-  await expect(page.getByText("Couldn't read the words.")).toBeVisible();
+  await expect(page.getByText(/Couldn't read the saved words/)).toBeVisible();
   await expect(page.getByText(/No words yet/)).toHaveCount(0);
 });
 
@@ -471,7 +471,7 @@ test("a retried Undo only redoes what failed", async ({ page }) => {
 test("the Words page says when memory could not be read", async ({ page }) => {
   await mockTauri(page, { results: { learning_memory_unreadable: true } });
   await openLearning(page, "Words");
-  await expect(page.getByText("Couldn't read the words.")).toBeVisible();
+  await expect(page.getByText(/Couldn't read the saved words/)).toBeVisible();
 });
 
 test("the Words page says it is loading", async ({ page }) => {
@@ -480,4 +480,36 @@ test("the Words page says it is loading", async ({ page }) => {
   await expect(
     page.getByRole("status").filter({ hasText: "Loading" }),
   ).toBeVisible();
+});
+
+test("unreadable memory still shows the user's own words", async ({ page }) => {
+  await mockTauri(page, {
+    results: {
+      learning_memory_unreadable: true,
+      get_learned_words: [
+        {
+          word: {
+            term: "Gavriel",
+            heard: [],
+            count: 1,
+            last_seen: 0,
+            active: true,
+            source: "manual",
+          },
+          expires_at: null,
+        },
+      ],
+    },
+  });
+  await openLearning(page, "Words");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.locator("li", { hasText: "Gavriel" })).toBeVisible();
+});
+
+test("the loading status is there before it speaks", async ({ page }) => {
+  await mockTauri(page, { delays: { get_learned_words: 1_500 } });
+  await openLearning(page, "Words");
+  const region = page.locator("[data-words-status]");
+  await expect(region).toHaveAttribute("role", "status");
+  await expect(region).toContainText("Loading");
 });
