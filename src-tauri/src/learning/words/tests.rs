@@ -1044,3 +1044,82 @@ fn undoing_twice_takes_one_correction_off() {
     drop_forms(&mut m, &[news]);
     assert_eq!(m.words[0].count, 1);
 }
+
+fn spoken(said: &str, written: &str, count: u32) -> Learned {
+    word(written, said, count, 0, WordKind::Spoken, true)
+}
+
+#[test]
+fn a_spoken_formula_is_learned_from_a_correction() {
+    let c = super::candidates("Crée un point MD pour la doc.", "Crée un .md pour la doc.");
+    assert_eq!(
+        c,
+        vec![Candidate {
+            term: ".md".into(),
+            heard: "point MD".into(),
+            kind: WordKind::Spoken,
+        }]
+    );
+    let c = super::candidates("Tape slash help ici.", "Tape /help ici.");
+    assert_eq!((c[0].term.as_str(), c[0].kind), ("/help", WordKind::Spoken));
+    // A name with a digit stays a name (Whisper keeps getting it).
+    let c = super::candidates("On teste GPT quatre ce soir.", "On teste GPT-4 ce soir.");
+    assert_eq!(c[0].kind, WordKind::Term);
+}
+
+#[test]
+fn a_one_common_word_formula_is_never_learned() {
+    assert!(super::candidates("Tape slash ici.", "Tape / ici.").is_empty());
+}
+
+#[test]
+fn a_confirmed_formula_is_applied_in_whole_words() {
+    let words = vec![spoken("point MD", ".md", 2)];
+    let apply = |t: &str| apply_spoken(t, &spoken_forms(&words, t));
+    assert_eq!(apply("crée un point MD"), "crée un .md");
+    assert_eq!(
+        apply("Crée un Point md, puis relis."),
+        "Crée un .md, puis relis."
+    );
+    assert_eq!(apply("c'est un point MDR"), "c'est un point MDR");
+    assert_eq!(apply("un point important"), "un point important");
+}
+
+#[test]
+fn an_unconfirmed_formula_is_not_applied_locally() {
+    let words = vec![spoken("point MD", ".md", 1)];
+    assert!(spoken_forms(&words, "crée un point MD").is_empty());
+}
+
+#[test]
+fn a_formula_is_said_to_the_rewrite_and_never_to_whisper() {
+    use crate::recall::{asr_terms, relevant_terms};
+    let words = vec![spoken("point MD", ".md", 2)];
+    assert!(asr_terms(&words).is_empty());
+    assert_eq!(
+        relevant_terms(&words, "crée un point MD", "", 0, 80),
+        vec![r#".md (said as "point MD")"#]
+    );
+    assert!(relevant_terms(&words, "bonjour", "", 0, 80).is_empty());
+}
+
+#[test]
+fn an_accepted_formula_stays_a_formula() {
+    use crate::learning::verdicts::record_decision;
+    let mut m = Memory::default();
+    let c = super::candidates("Crée un point MD.", "Crée un .md.");
+    record_decision(&mut m, c[0].clone(), &crate::validator::Decision::Active, 0);
+    assert_eq!(
+        (m.words[0].kind, m.words[0].active),
+        (WordKind::Spoken, true)
+    );
+}
+
+#[test]
+fn accented_names_are_replaced() {
+    let mut m = Memory::default();
+    add_manual(&mut m, "Élo", &list(&["Eloh"]), 0).unwrap();
+    assert_eq!(replace_heard("Merci Eloh.", &m.words), "Merci Élo.");
+    let fixed = crate::audio_toolkit::apply_custom_words("merci elo", &list(&["Élo"]), 0.18);
+    assert_eq!(fixed, "merci Élo");
+}

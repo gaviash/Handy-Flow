@@ -238,7 +238,8 @@ mod tests {
         let out = decide(sent, Some(reply));
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].1, Decision::Active);
-        assert_eq!(out[0].0.kind, WordKind::Term);
+        // Plan 4, rule 12: a spoken formula, said one way and written another.
+        assert_eq!(out[0].0.kind, WordKind::Spoken);
     }
 
     #[test]
