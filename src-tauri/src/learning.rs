@@ -28,18 +28,18 @@ pub(crate) use text::{key, unify};
 pub(crate) use verdicts::learned_end;
 #[cfg(test)]
 pub(crate) use verdicts::record_decision;
-use verdicts::{record_decisions, screen_candidate};
+use verdicts::record_decisions;
 pub use verdicts::{record_verdicts, revalidate_pending};
 use watch::{motif, End, Watch};
 #[cfg(test)]
 pub use words::candidates;
+use words::local_candidates;
 #[cfg(test)]
 pub(crate) use words::mark_used;
 pub(crate) use words::needs_validator;
 #[cfg(test)]
 pub(crate) use words::replace_heard;
 pub(crate) use words::says;
-use words::{local_candidates, Local};
 pub use words::{touch_used, Candidate, LearnedNews};
 
 /// The learned dictionary for the rewrite of `transcription` (≤ 80): the
@@ -341,37 +341,7 @@ pub fn observe(
                 }
                 // N14: a word on trial the user kept intact counts once.
                 let confirmed = kept.is_some_and(|fin| words::note_kept(m, fin));
-                let mut found = Vec::new();
-                let mut admitted = Vec::new();
-                // Words memory counted on its own ("known" forms): the
-                // validator's verdicts on their other forms count no more.
-                let mut counted: Vec<String> = Vec::new();
-                for (n, l) in locals.into_iter().enumerate() {
-                    let reason = match l {
-                        Local::Guarded(reason) => Err(reason),
-                        // One dictation is one correction of a word (shared
-                        // with History), all its forms included.
-                        Local::Candidate(c) if !admit(history_id, &c.term, &mut admitted) => {
-                            Err("counted")
-                        }
-                        Local::Candidate(c) => {
-                            let term = c.term.clone();
-                            let r = screen_candidate(m, c, &app_name, now);
-                            if r == Err("known") {
-                                counted.push(term);
-                            }
-                            r
-                        }
-                    };
-                    match reason {
-                        Ok(c) => found.push(c),
-                        Err(reason) => {
-                            // A number, never the word (K): links a refusal to its reason.
-                            log::debug!("Learning: candidate {n} → guarded ({reason})");
-                            note(m, Outcome::Rejected(reason), now);
-                        }
-                    }
-                }
+                let (found, counted) = verdicts::screen_all(m, locals, history_id, &app_name, now);
                 let ask = words::note_context(m, &context, now);
                 if edited.is_some() || confirmed || !context.is_empty() {
                     let _ = save(&app, m);

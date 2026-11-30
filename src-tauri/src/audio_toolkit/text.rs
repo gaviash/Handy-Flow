@@ -249,9 +249,11 @@ pub fn apply_custom_words(text: &str, custom_words: &[String], threshold: f64) -
 
             let found = find_best_match(&ngram, custom_words, &custom_word_match_keys, threshold);
             protected |= found.is_some_and(|(r, _)| accent_only_change(ngram_words, r))
-                || custom_words
-                    .iter()
-                    .any(|r| accent_only_change(&ngram_words[..1], r));
+                || ngram_words.iter().any(|w| {
+                    custom_words
+                        .iter()
+                        .any(|r| accent_only_change(std::slice::from_ref(w), r))
+                });
             if let Some((replacement, score)) = found.filter(|_| !accented(ngram_words)) {
                 let is_better = best_match
                     .as_ref()

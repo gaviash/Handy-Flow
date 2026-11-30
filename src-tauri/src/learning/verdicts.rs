@@ -401,6 +401,52 @@ pub(crate) fn screen_candidate(
     }
 }
 
+/// One dictation's local candidates through memory's guards: what goes to
+/// the validator, and the words memory counted on its own ("known" forms).
+/// One dictation is one correction of a word, all its forms included.
+pub(crate) fn screen_all(
+    m: &mut Memory,
+    locals: Vec<super::words::Local>,
+    history_id: Option<i64>,
+    app: &str,
+    now: i64,
+) -> (Vec<Candidate>, Vec<String>) {
+    use super::words::Local;
+    let (mut found, mut admitted, mut counted) = (Vec::new(), Vec::new(), Vec::<String>::new());
+    for (n, l) in locals.into_iter().enumerate() {
+        let reason = match l {
+            Local::Guarded(reason) => Err(reason),
+            Local::Candidate(c) if !super::admit(history_id, &c.term, &mut admitted) => {
+                Err("counted")
+            }
+            // Another known form of a word this dictation already counted.
+            Local::Candidate(c)
+                if memory_guard(m, &c) == Some("known")
+                    && counted.iter().any(|t| same_term(t, &c.term)) =>
+            {
+                Err("known")
+            }
+            Local::Candidate(c) => {
+                let term = c.term.clone();
+                let r = screen_candidate(m, c, app, now);
+                if r == Err("known") {
+                    counted.push(term);
+                }
+                r
+            }
+        };
+        match reason {
+            Ok(c) => found.push(c),
+            Err(reason) => {
+                // A number, never the word (K): links a refusal to its reason.
+                log::debug!("Learning: candidate {n} → guarded ({reason})");
+                note(m, Outcome::Rejected(reason), now);
+            }
+        }
+    }
+    (found, counted)
+}
+
 /// word already active with this heard form (nothing to ask).
 pub(crate) fn memory_guard(m: &Memory, c: &Candidate) -> Option<&'static str> {
     let pair = (c.heard.to_lowercase(), c.term.to_lowercase());
@@ -746,6 +792,24 @@ mod tests {
             crate::judge::unless_revoked(async { 1 }, &|| true).await,
             Some(1)
         );
+    }
+
+    #[test]
+    fn two_known_forms_in_one_dictation_are_one_correction() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let qwen = |heard| cand(heard, "Qwen", WordKind::Term);
+        record_batch(&mut m, vec![(qwen("Quen"), Decision::Active)], "", &[], 0);
+        record_batch(&mut m, vec![(qwen("Coen"), Decision::Active)], "", &[], 1);
+        let before = m.words[0].count;
+        let locals = vec![
+            super::super::words::Local::Candidate(qwen("Quen")),
+            super::super::words::Local::Candidate(qwen("Coen")),
+        ];
+        let (found, counted) = screen_all(&mut m, locals, None, "", 2);
+        assert!(found.is_empty());
+        assert_eq!(counted, vec!["Qwen".to_string()]);
+        assert_eq!(m.words[0].count, before + 1);
     }
 
     #[test]
