@@ -1,13 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
-import {
-  AudioLines,
-  BookA,
-  Gavel,
-  PenLine,
-  Sparkles,
-  TextQuote,
-} from "lucide-react";
+import { AudioLines, BookA, Gavel, PenLine, TextQuote } from "lucide-react";
 import {
   CardGrid,
   ExpertSection,
@@ -19,7 +12,7 @@ import {
   useSubPage,
 } from "@/components/ui";
 import { useSettings } from "@/hooks/useSettings";
-import { CustomWords } from "../CustomWords";
+import { Words } from "./Words";
 import { WordCorrectionThreshold } from "../debug/WordCorrectionThreshold";
 import {
   FeatureSummary,
@@ -28,14 +21,13 @@ import {
 import { AsrContextSettings } from "../post-processing/AsrContextSettings";
 import { UserName } from "../post-processing/ContextSettings";
 import {
-  LearnedWords,
   StyleRules,
   useLearning,
   ValidatorToggle,
 } from "../post-processing/LearningSettings";
 import { SnippetSettings } from "../post-processing/SnippetSettings";
 
-type Topic = "custom" | "learned" | "rules" | "snippets" | "asr";
+type Topic = "words" | "rules" | "snippets" | "asr";
 
 const v = (key: string) => `settings.vocabulary.${key}`;
 const l = (key: string) => `settings.postProcessing.learning.${key}`;
@@ -53,7 +45,8 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
   );
   const learningOn = getSetting("learning_enabled") ?? true;
   const asr = getSetting("asr_context");
-  const pending = learning.words.filter((r) => !r.word.active).length;
+  const mine = learning.rows.filter((r) => r.word.source === "manual").length;
+  const pending = learning.rows.filter((r) => !r.word.active).length;
   // A model that does not reason is usable, but makes more mistakes.
   const noReasoning =
     !!validator && !validator.problem && !validator.model_reasons;
@@ -67,22 +60,14 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
     );
   const open =
     page(
-      "custom",
-      t(v("custom")),
+      "words",
+      t(v("words")),
       <SettingsGroup>
-        <CustomWords
-          mine={learning.mine}
+        <Words
+          rows={learning.rows}
+          stats={learning.stats}
           refresh={learning.refresh}
-          descriptionMode="inline"
-          grouped
         />
-      </SettingsGroup>,
-    ) ||
-    page(
-      "learned",
-      t(l("words.label")),
-      <SettingsGroup>
-        <LearnedWords {...learning} />
       </SettingsGroup>,
     ) ||
     page(
@@ -121,8 +106,8 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
       <StatusHeader
         tone={learningOn ? "ok" : "off"}
         title={t(v(learningOn ? "statusOn" : "statusPaused"), {
-          custom: learning.mine.length,
-          learned: learning.words.length,
+          custom: mine,
+          learned: learning.rows.length - mine,
         })}
       />
       <SettingsGroup>
@@ -151,21 +136,14 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
       </SettingsGroup>
       <CardGrid>
         <SettingCard
-          ref={sub.cardRef("custom")}
+          ref={sub.cardRef("words")}
           icon={BookA}
-          title={t(v("custom"))}
-          summary={t(v("count"), { count: learning.mine.length })}
-          onOpen={() => sub.show("custom")}
-        />
-        <SettingCard
-          ref={sub.cardRef("learned")}
-          icon={Sparkles}
-          title={t(l("words.label"))}
+          title={t(v("words"))}
           summary={t(v("learnedSummary"), {
-            count: learning.words.length,
+            count: learning.rows.length,
             pending,
           })}
-          onOpen={() => sub.show("learned")}
+          onOpen={() => sub.show("words")}
         />
         <SettingCard
           ref={sub.cardRef("rules")}

@@ -591,7 +591,15 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
   const [overflows, setOverflows] = useState(false);
   // N9: the word being corrected, from the text selected in this entry.
   const [correcting, setCorrecting] = useState<string | null>(null);
+  const correctRef = useRef<HTMLButtonElement>(null);
+  const wasCorrecting = useRef(false);
   const textRef = useRef<HTMLParagraphElement>(null);
+  // The form closed: focus goes back to the button that opened it.
+  useEffect(() => {
+    if (correcting === null && wasCorrecting.current)
+      correctRef.current?.focus();
+    wasCorrecting.current = correcting !== null;
+  }, [correcting]);
 
   // Queued or being transcribed in the background.
   const retrying = job !== undefined;
@@ -777,6 +785,7 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
           !entry.source_name &&
           (correcting === null ? (
             <button
+              ref={correctRef}
               type="button"
               className="text-xs text-ink-2 underline hover:text-accent-text"
               // Keeps the text selected in the entry: it is the word to fix.

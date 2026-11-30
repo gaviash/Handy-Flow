@@ -512,6 +512,8 @@ pub(super) fn save(app: &AppHandle, m: &mut Memory) -> Result<(), String> {
             crate::notices::NoticeSource::Learning,
             Some(crate::notices::NoticeCode::LearningSaveFailed),
         );
+        // The Words page follows every change, announced or not.
+        let _ = tauri::Emitter::emit(app, "learning-changed", ());
     }
     result
 }
