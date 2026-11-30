@@ -82,8 +82,8 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri 2.
 | `learning.rs`          | Entry points: `observe` (the tracking loop after a paste), `end_observation`, `mark_end`, `terms_for`, `plain_terms`, `active_rules`, `apply_learned` |
 | `learning/watch.rs`    | `Watch`, the correction-tracking state machine, and `End`, why a watch ended. No field I/O                                                            |
 | `learning/text.rs`     | Finding the pasted text in a field and telling a correction from other text (`locate`, `region`, `plausible`, `align`)                                |
-| `learning/words.rs`    | Which changes are names or terms, and the dictionary: `record_word`, `forget_word`, `touch_used`, `replace_heard`                                     |
-| `learning/verdicts.rs` | What the validator and the style judge decide, applied to the memory, and the learned-word announcement                                               |
+| `learning/words.rs`    | Which changes are names, terms or formulas, and the dictionary: `record_word`, `forget_word`, `touch_used`, `replace_heard`; the user's words mirrored from `settings.custom_words` (`sync_manual`, `add_manual`); formulas said one way and written another (`spoken_forms`, `written_locally`); words learned from the screen (`context_candidates`, `note_context`, `record_context`); the text word list; History corrections |
+| `learning/verdicts.rs` | What the validator and the style judge decide, applied to the memory (`screen_all`, `record_batch`), and the learned-word announcement                 |
 | `learning/store.rs`    | `Memory` and `learned.bin`: words, style rules, lessons, stats. `MEMORY` is private here; everything goes through `with_memory` and `save`            |
 | `learning/commands.rs` | The Learning settings' Tauri commands                                                                                                                 |
 
