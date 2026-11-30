@@ -19,5 +19,8 @@ pub(super) fn word(
         active,
         used: 0,
         source: Default::default(),
+        apps: Vec::new(),
+        trial: false,
+        kept_count: 0,
     }
 }

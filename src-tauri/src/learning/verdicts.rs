@@ -283,6 +283,7 @@ pub async fn revalidate_pending(app: AppHandle) {
 pub(crate) fn record_batch(
     m: &mut Memory,
     decided: Vec<(Candidate, crate::validator::Decision)>,
+    app: &str,
     now: i64,
 ) -> Vec<LearnedNews> {
     use crate::validator::Decision;
@@ -312,10 +313,17 @@ pub(crate) fn record_batch(
             };
             let before = count(m);
             let news = record_decision(m, c.clone(), &d, now);
-            // Another form in the same text is not another correction.
-            if let (true, Some(n)) = (again, before) {
-                if let Some(w) = m.words.iter_mut().find(|w| same_term(&w.term, &c.term)) {
+            if let Some(w) = m.words.iter_mut().find(|w| same_term(&w.term, &c.term)) {
+                // Another form in the same text is not another correction.
+                if let (true, Some(n)) = (again, before) {
                     w.count = n;
+                }
+                // Rule 3: where it was corrected. A word from before the rule
+                // (no app) stays everywhere.
+                let new_word = before.is_none();
+                let listed = w.apps.iter().any(|a| a == app);
+                if !app.is_empty() && !listed && (new_word || !w.apps.is_empty()) {
+                    w.apps.push(app.to_string());
                 }
             }
             news
@@ -326,10 +334,11 @@ pub(crate) fn record_batch(
 pub(super) fn record_decisions(
     app: &AppHandle,
     decided: Vec<(Candidate, crate::validator::Decision)>,
+    app_name: &str,
 ) -> Vec<LearnedNews> {
     let now = chrono::Utc::now().timestamp();
     let news: Vec<LearnedNews> = with_memory(app, |m| {
-        let news = record_batch(m, decided, now);
+        let news = record_batch(m, decided, app_name, now);
         if save(app, m).is_ok() {
             news
         } else {
@@ -491,7 +500,7 @@ mod tests {
                 Decision::Rejected("refused"),
             )
         };
-        assert!(record_batch(&mut m, vec![refused("spikes"), refused("spics")], 0).is_empty());
+        assert!(record_batch(&mut m, vec![refused("spikes"), refused("spics")], "", 0).is_empty());
         assert_eq!((m.words[0].count, m.words[0].active), (1, false));
     }
 
@@ -508,7 +517,7 @@ mod tests {
             vec![accepted, refused],
         ] {
             let mut m = Memory::default();
-            record_batch(&mut m, batch, 0);
+            record_batch(&mut m, batch, "", 0);
             assert_eq!(m.words[0].heard, vec!["spics".to_string()]);
             assert_eq!((m.words[0].count, m.words[0].active), (1, true));
         }
@@ -525,8 +534,26 @@ mod tests {
             cand("spikes", "specs", WordKind::Misheard),
             Decision::Active,
         );
-        record_batch(&mut m, vec![first, undone], 0);
+        record_batch(&mut m, vec![first, undone], "", 0);
         assert_eq!(m.words[0].count, 1);
+    }
+
+    #[test]
+    fn a_hint_remembers_where_it_was_corrected() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let mods = |heard| (cand(heard, "mods", WordKind::Misheard), Decision::Active);
+        record_batch(&mut m, vec![mods("modes")], "Code.exe", 0);
+        assert_eq!(m.words[0].apps, vec!["Code.exe".to_string()]);
+        record_batch(&mut m, vec![mods("mode")], "chrome.exe", 1);
+        assert_eq!(
+            m.words[0].apps,
+            vec!["Code.exe".to_string(), "chrome.exe".into()]
+        );
+        // Learned before the rule (no app): stays everywhere.
+        m.words[0].apps.clear();
+        record_batch(&mut m, vec![mods("modds")], "Code.exe", 2);
+        assert!(m.words[0].apps.is_empty());
     }
 
     #[test]
@@ -651,6 +678,9 @@ mod tests {
             active: false,
             used: 0,
             source: Default::default(),
+            apps: Vec::new(),
+            trial: false,
+            kept_count: 0,
         };
         let mut m = Memory {
             words: vec![
