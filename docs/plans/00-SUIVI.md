@@ -1,4 +1,4 @@
-# Suivi des plans (mis à jour le 2026-11-29)
+# Suivi des plans (mis à jour le 2026-11-30)
 
 ## Règles pour tous les plans (à lire avant de coder)
 
@@ -23,7 +23,7 @@
 | **16 — Architecture modulaire, lot 2** | **Exécuté le 29/11, essayé par toi (« ça a l'air de fonctionner »), fusionné dans `main` et publié en 0.3.3 le 29/11.** `stop()` passe de 902 à 755 lignes : `transcribe_take` (API ou modèle local, attente de l'écran, Échap, repli), `merge_asr_report`, `watch_plan` (décision du suivi, pure) et `follow_paste`. 6 nouveaux tests écrits avant le code ; 660 tests Rust, clippy sans nouvel avertissement. Relu par Codex (aucune régression ; 4 petites corrections faites, dont le temps de collage du journal). Fusion : les 3 corrections claude.ai de `main` (`4ea47c3e`, `b84372a6`, `32397d07`) ont été reportées dans `learning/text.rs` et `learning/watch.rs` ; 666 tests Rust réussis après la fusion. Branche `refactor/plan16-architecture` et son worktree supprimés après la fusion. |
 | 4 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
-Prochain : **plan 4**. Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
+Prochain : **plan 4**, prêt à exécuter depuis le 30/11 : section I réécrite (tâches 0 à 7, plus le lot `clef-omni` en tâche 8), décisions du 30/11 en sections C et K (règle 1 abandonnée ; N4, N6, N7, N14, N15), relue par Codex Sol (13 remarques intégrées). Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
 
 **27/11 : analyse de l'apprentissage (logs du 26–27/11).** Plans 2, 3, 4 et 5 : nouvelle section **K** à lire aussi. Résumé : 0 mot appris en 32 suivis, car tu corriges rarement. Décisions validées :
 - validateur `clef-omni` (modèle de décision) ;
