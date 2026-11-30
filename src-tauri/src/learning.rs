@@ -145,6 +145,22 @@ pub(crate) fn first_correction(id: i64, term: &str) -> bool {
     true
 }
 
+/// One look at a dictation (`id`) takes each corrected word once across
+/// looks (the field, then History), with all its forms in that look.
+pub(crate) fn admit(id: Option<i64>, term: &str, admitted: &mut Vec<String>) -> bool {
+    let Some(id) = id else {
+        return true;
+    };
+    if admitted.iter().any(|t| words::same_term(t, term)) {
+        return true;
+    }
+    let first = first_correction(id, term);
+    if first {
+        admitted.push(term.to_string());
+    }
+    first
+}
+
 /// Bumped by "Forget all": an answer asked before it is outdated.
 static EPOCH: AtomicU64 = AtomicU64::new(0);
 
@@ -318,21 +334,21 @@ pub fn observe(
                 .map(|fin| words::context_candidates(&raw, &inserted, fin, &screen))
                 .unwrap_or_default();
             // Guards decide first: local rules, then what memory already says.
-            let (found, ask): (Vec<Candidate>, Vec<Candidate>) = with_memory(&app, |m| {
+            // The epoch is read under the lock that prepares the batch.
+            let (found, ask, prepared) = with_memory(&app, |m| {
                 if edited.is_some() {
                     note(m, Outcome::Observed, now);
                 }
                 // N14: a word on trial the user kept intact counts once.
                 let confirmed = kept.is_some_and(|fin| words::note_kept(m, fin));
                 let mut found = Vec::new();
+                let mut admitted = Vec::new();
                 for (n, l) in locals.into_iter().enumerate() {
                     let reason = match l {
                         Local::Guarded(reason) => Err(reason),
                         // One dictation is one correction of a word (shared
-                        // with History).
-                        Local::Candidate(c)
-                            if history_id.is_some_and(|id| !first_correction(id, &c.term)) =>
-                        {
+                        // with History), all its forms included.
+                        Local::Candidate(c) if !admit(history_id, &c.term, &mut admitted) => {
                             Err("counted")
                         }
                         Local::Candidate(c) => screen_candidate(m, c, &app_name, now),
@@ -350,7 +366,7 @@ pub fn observe(
                 if edited.is_some() || confirmed || !context.is_empty() {
                     let _ = save(&app, m);
                 }
-                (found, ask)
+                (found, ask, epoch())
             });
             log::debug!(
                 "Learning: {} context word(s) seen, {} to validate",
@@ -361,27 +377,36 @@ pub fn observe(
             // word, judged alone: its term, never the text nor a dictated word.
             // One batch at a time; skipped words wait for a next dictation.
             if !ask.is_empty() && !CONTEXT_ASKING.swap(true, Ordering::SeqCst) {
-                let (app, app_name, epoch) = (app.clone(), app_name.clone(), epoch());
+                let (app, app_name) = (app.clone(), app_name.clone());
                 tauri::async_runtime::spawn(async move {
                     let sent = words::judged_alone(&ask);
                     // Checked before each try and before writing: the user may
                     // turn the screen off or exclude this app meanwhile.
+                    // The dictation may also have been deleted meanwhile.
                     let still = || {
+                        use tauri::Manager;
+                        let history =
+                            app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>();
                         screen_allowed(&app)
                             && !destination_excluded(
                                 &app_name,
                                 &crate::settings::get_settings(&app),
                             )
+                            && history_id
+                                .is_none_or(|id| matches!(history.is_private(id), Ok(false)))
                     };
                     let message = crate::validator::message("", "", &sent);
                     let reply = crate::validator::ask_while(&app, message, &still).await;
                     let accepted: Option<Vec<Candidate>> = reply
                         .and_then(|r| crate::validator::parse_reply(&r, &sent))
                         .map(|v| v.into_iter().map(|(c, _)| c).collect());
-                    if still() && epoch == self::epoch() {
+                    if still() {
+                        // Checked under the lock "Forget all" takes.
                         with_memory(&app, |m| {
-                            words::record_context(m, &sent, accepted.as_deref());
-                            let _ = save(&app, m);
+                            if prepared == epoch() {
+                                words::record_context(m, &sent, accepted.as_deref());
+                                let _ = save(&app, m);
+                            }
                         });
                     }
                     CONTEXT_ASKING.store(false, Ordering::SeqCst);
@@ -406,19 +431,14 @@ pub fn observe(
             if let Some(fin) = edited {
                 // EX-2: the validator decides each candidate in the background.
                 if !found.is_empty() {
-                    let (app, inserted, fin, app_name, epoch) = (
-                        app.clone(),
-                        inserted.clone(),
-                        fin.clone(),
-                        app_name.clone(),
-                        epoch(),
-                    );
+                    let (app, inserted, fin, app_name) =
+                        (app.clone(), inserted.clone(), fin.clone(), app_name.clone());
                     tauri::async_runtime::spawn(async move {
                         let decided =
                             crate::validator::validate(&app, &inserted, &fin, found).await;
                         // Switched off while the validator was retried.
                         let news = if crate::settings::get_settings(&app).learning_enabled {
-                            record_decisions(&app, decided, &app_name, epoch)
+                            record_decisions(&app, decided, &app_name, prepared)
                         } else {
                             Vec::new()
                         };

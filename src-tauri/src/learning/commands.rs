@@ -164,14 +164,14 @@ pub async fn correct_from_history(
         return Ok(());
     }
     let now = chrono::Utc::now().timestamp();
-    let found = with_memory(&app, |m| {
+    // The epoch is read under the lock that prepares the correction.
+    let (found, prepared) = with_memory(&app, |m| {
         let found = super::verdicts::screen_candidate(m, c, &label, now);
         let _ = save(&app, m);
-        found
+        (found, super::epoch())
     });
     match found {
         Ok(c) => {
-            let epoch = super::epoch();
             // Before each try and before writing: the dictation still exists,
             // is not private, learning is on and its app is not excluded.
             let still = || {
@@ -183,7 +183,7 @@ pub async fn correct_from_history(
             let decided =
                 crate::validator::validate_while(&app, &text, &fixed, vec![c], &still).await;
             if still() {
-                super::verdicts::record_decisions(&app, decided, &label, epoch);
+                super::verdicts::record_decisions(&app, decided, &label, prepared);
             }
             Ok(())
         }
