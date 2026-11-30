@@ -1380,6 +1380,7 @@ fn an_everyday_word_is_not_given_a_custom_accent() {
     assert_eq!(fix("Il est sur la table."), "Il est sur la table.");
     let orange = |t: &str| crate::audio_toolkit::apply_custom_words(t, &list(&["orangé"]), 0.18);
     assert_eq!(orange("Une orange a disparu."), "Une orange a disparu.");
+    assert_eq!(orange("Oh orange."), "Oh orange.");
     assert_eq!(fix("merci elo"), "merci Élo");
 }
 
