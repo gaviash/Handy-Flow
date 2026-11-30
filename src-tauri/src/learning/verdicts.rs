@@ -378,6 +378,21 @@ mod tests {
     use crate::learning::store::Learned;
 
     #[test]
+    fn a_corrected_name_is_active_at_once() {
+        let mut m = Memory::default();
+        let c = Candidate {
+            term: "Stefan".into(),
+            heard: "Stéphane".into(),
+            kind: WordKind::Term,
+        };
+        let news = record_decision(&mut m, c, &crate::validator::Decision::Active, 0);
+        assert!(matches!(news, Some(LearnedNews::Word { .. })));
+        let w = &m.words[0];
+        assert!(w.active);
+        assert_eq!(w.heard, vec!["Stéphane".to_string()]);
+    }
+
+    #[test]
     fn pending_words_are_revalidated_once() {
         let pending = |term: &str, heard: &str| Learned {
             term: term.into(),

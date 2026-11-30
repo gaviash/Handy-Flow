@@ -951,6 +951,18 @@ pub fn keep_parts(c: &mut LlmContext, parts: &LlmContextParts) {
     }
 }
 
+/// The rewrite's terms: the screen's first, then the user's words, then the
+/// learned ones, each said once.
+fn merge_terms(screen: &[String], manual: &[String], learned: Vec<String>) -> Vec<String> {
+    let mut terms = screen.to_vec();
+    for word in manual.iter().cloned().chain(learned) {
+        if !terms.contains(&word) {
+            terms.push(word);
+        }
+    }
+    terms
+}
+
 /// The LLM context for `text` (a dictation or a selection): what the capture
 /// may show, the user's name and words, learned spellings, past dictations
 /// and style rules, as `parts` allows. `None` when context sending is off.
@@ -977,11 +989,7 @@ pub fn enriched_context(
     } else {
         Vec::new()
     };
-    for word in settings.custom_words.iter().cloned().chain(learned) {
-        if !c.terms.contains(&word) {
-            c.terms.push(word);
-        }
-    }
+    c.terms = merge_terms(&c.terms, &settings.custom_words, learned);
     if settings.learning_enabled {
         let label = app_label(capture);
         if parts.past_dictations {
@@ -1103,6 +1111,20 @@ pub fn capture(_read_context: bool, _apps: &[String], _domains: &[String]) -> Ca
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn llm_terms_keep_screen_then_manual_then_learned() {
+        let v = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let terms = merge_terms(
+            &v(&["Quorvantis", "Gavriel"]),
+            &v(&["Gavriel", "Handy Flow"]),
+            v(&["Claude (heard as \"Cloud\")", "Handy Flow", "Qwen"]),
+        );
+        assert_eq!(
+            terms,
+            v(&["Quorvantis", "Gavriel", "Handy Flow", "Claude (heard as \"Cloud\")", "Qwen"])
+        );
+    }
 
     #[test]
     fn parts_turned_off_are_left_out() {
