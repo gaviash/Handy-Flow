@@ -377,7 +377,11 @@ async getLearnedWords() : Promise<WordRow[]> {
 },
 /**
  * EX-7.2: what learning decided over the last 30 days.
+ * The memory couldn't be read at start: the Words page says so.
  */
+async learningMemoryUnreadable() : Promise<boolean> {
+    return await TAURI_INVOKE("learning_memory_unreadable");
+},
 async getLearningStats() : Promise<LearningStats> {
     return await TAURI_INVOKE("get_learning_stats");
 },
