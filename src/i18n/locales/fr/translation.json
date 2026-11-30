@@ -742,11 +742,32 @@
       },
       "customWords": {
         "title": "Mots personnalisés",
-        "description": "Aidez les modèles compatibles à reconnaître les noms et les termes spécialisés. La correction approximative est actuellement limitée aux mots utilisant les lettres A à Z et des chiffres.",
+        "description": "Aidez les modèles de reconnaissance à reconnaître les noms et les termes spécialisés. Ajoutez comment un mot est entendu pour qu'il soit corrigé, ou une formule dite d'une façon et écrite d'une autre. La correction approximative couvre les lettres latines (accents compris) et les chiffres.",
         "placeholder": "Ajouter un mot",
         "add": "Ajouter",
         "remove": "Supprimer {{word}}",
-        "duplicate": "\"{{word}}\" existe déjà"
+        "duplicate": "\"{{word}}\" existe déjà",
+        "kindLabel": "Sorte de mot",
+        "kindWord": "Mot",
+        "kindSpoken": "Dit → écrit",
+        "heardPlaceholder": "Entendu comme (facultatif, virgules)",
+        "writtenPlaceholder": "Écrit (.md)",
+        "saidPlaceholder": "Dit (point MD)",
+        "heard": "entendu : {{heard}}",
+        "said": "dit : {{heard}}",
+        "commonWarning": "Mot courant, aussi dit pour lui-même : {{forms}}",
+        "errors": {
+          "empty": "Tapez d'abord le mot.",
+          "too_long": "50 caractères au plus par champ.",
+          "too_many_forms": "10 formes entendues au plus par mot.",
+          "contradicts": "Déjà appris dans l'autre sens : {{word}}.",
+          "no_form": "Une formule a besoin de ce qui est dit."
+        },
+        "import": "Importer une liste",
+        "export": "Exporter la liste",
+        "imported": "{{added}} ajoutés, {{skipped}} ignorés",
+        "importError": "Impossible de lire la liste.",
+        "exportError": "Impossible d'écrire la liste."
       },
       "voiceActivityDetection": {
         "title": "Filtrer les silences",
@@ -956,7 +977,11 @@
           "export": "Exporter",
           "confirmClear": "Effacer tous les mots appris ?",
           "expires": "Oublié le {{date}} si vous ne le dictez pas d'ici là",
-          "exportError": "Impossible d'exporter ce que Handy Flow a appris."
+          "exportError": "Impossible d'exporter ce que Handy Flow a appris.",
+          "onTrial": "à l'essai",
+          "fromContext": "appris du contexte",
+          "confirm": "Valider",
+          "said": "dit : {{heard}}"
         },
         "notice": "Appris : {{terms}}",
         "undo": "Annuler",
@@ -1093,6 +1118,21 @@
         "excluded": "Non suivi : application exclue",
         "learning_off": "Non suivi : apprentissage désactivé",
         "no_paste": "Non suivi : rien n'a été collé"
+      },
+      "correct": {
+        "action": "Corriger un mot",
+        "heard": "Mot tel qu'écrit",
+        "term": "Bonne orthographe",
+        "send": "Apprendre",
+        "cancel": "Annuler",
+        "sent": "Envoyé à l'apprentissage : {{term}}",
+        "errors": {
+          "private": "Une dictée privée n'apprend rien.",
+          "nothing_to_learn": "Rien à apprendre de ce changement.",
+          "learning_off": "L'apprentissage est coupé.",
+          "missing": "Cette dictée n'existe plus.",
+          "failed": "Impossible d'envoyer la correction."
+        }
       }
     },
     "debug": {

@@ -655,7 +655,7 @@ fn a_manual_word_is_never_pruned_or_renamed() {
 #[test]
 fn a_manual_word_without_heard_form_survives() {
     let mut m = Memory::default();
-    add_manual(&mut m, "Qwen", &list(&["Quen"]), 0).unwrap();
+    add_manual(&mut m, "Qwen", &list(&["Quen"]), WordKind::Term, 0).unwrap();
     drop_form(&mut m, "Qwen", "Quen", false);
     crate::learning::prune(&mut m, 0);
     assert_eq!(terms(&m), vec![("Qwen", vec![], true, Source::Manual)]);
@@ -666,7 +666,7 @@ fn adding_a_learned_word_merges_forms() {
     let mut m = Memory::default();
     m.words
         .push(word("Qwen", "Quen", 1, 0, WordKind::Misheard, false));
-    add_manual(&mut m, "qwen", &list(&["Coen", "quen"]), 1).unwrap();
+    add_manual(&mut m, "qwen", &list(&["Coen", "quen"]), WordKind::Term, 1).unwrap();
     assert_eq!(
         terms(&m),
         vec![("Qwen", vec!["Quen", "Coen"], true, Source::Manual)]
@@ -679,7 +679,7 @@ fn a_chain_back_is_refused() {
     m.words
         .push(word("Gavriel", "Gabriel", 1, 0, WordKind::Term, true));
     assert_eq!(
-        add_manual(&mut m, "Gabriel", &list(&["Gavriel"]), 1),
+        add_manual(&mut m, "Gabriel", &list(&["Gavriel"]), WordKind::Term, 1),
         Err(AddError::Contradicts("Gavriel".into()))
     );
     assert_eq!(m.words.len(), 1);
@@ -688,16 +688,22 @@ fn a_chain_back_is_refused() {
 #[test]
 fn a_manual_word_is_checked_before_it_is_kept() {
     let mut m = Memory::default();
-    assert_eq!(add_manual(&mut m, "  ", &[], 0), Err(AddError::Empty));
-    let long = "x".repeat(51);
-    assert_eq!(add_manual(&mut m, &long, &[], 0), Err(AddError::TooLong));
     assert_eq!(
-        add_manual(&mut m, "Qwen", &list(&[&long]), 0),
+        add_manual(&mut m, "  ", &[], WordKind::Term, 0),
+        Err(AddError::Empty)
+    );
+    let long = "x".repeat(51);
+    assert_eq!(
+        add_manual(&mut m, &long, &[], WordKind::Term, 0),
+        Err(AddError::TooLong)
+    );
+    assert_eq!(
+        add_manual(&mut m, "Qwen", &list(&[&long]), WordKind::Term, 0),
         Err(AddError::TooLong)
     );
     let forms: Vec<String> = (0..11).map(|i| format!("q{i}")).collect();
     assert_eq!(
-        add_manual(&mut m, "Qwen", &forms, 0),
+        add_manual(&mut m, "Qwen", &forms, WordKind::Term, 0),
         Err(AddError::TooManyForms)
     );
     assert!(m.words.is_empty());
@@ -706,7 +712,7 @@ fn a_manual_word_is_checked_before_it_is_kept() {
 #[test]
 fn a_manual_form_is_replaced_without_waiting() {
     let mut m = Memory::default();
-    add_manual(&mut m, "Qwen", &list(&["Kwenn"]), 0).unwrap();
+    add_manual(&mut m, "Qwen", &list(&["Kwenn"]), WordKind::Term, 0).unwrap();
     assert_eq!(replace_heard("Lance Kwenn.", &m.words), "Lance Qwen.");
 }
 
@@ -762,7 +768,14 @@ fn a_given_form_never_confirms_a_pending_one() {
         WordKind::Misheard,
         false,
     ));
-    add_manual(&mut m, "HandyFlow", &list(&["HendyFlow"]), 1).unwrap();
+    add_manual(
+        &mut m,
+        "HandyFlow",
+        &list(&["HendyFlow"]),
+        WordKind::Term,
+        1,
+    )
+    .unwrap();
     assert_eq!(
         replace_heard("Ouvre RandyFlow.", &m.words),
         "Ouvre RandyFlow."
@@ -772,10 +785,10 @@ fn a_given_form_never_confirms_a_pending_one() {
 #[test]
 fn merged_forms_are_capped_at_ten() {
     let mut m = Memory::default();
-    add_manual(&mut m, "Qwen", &list(&["q0"]), 0).unwrap();
+    add_manual(&mut m, "Qwen", &list(&["q0"]), WordKind::Term, 0).unwrap();
     let more: Vec<String> = (1..=10).map(|i| format!("q{i}")).collect();
     assert_eq!(
-        add_manual(&mut m, "Qwen", &more, 1),
+        add_manual(&mut m, "Qwen", &more, WordKind::Term, 1),
         Err(AddError::TooManyForms)
     );
     assert_eq!(m.words[0].heard, list(&["q0"]));
@@ -915,7 +928,7 @@ fn signal_b_needs_two_dictations_then_the_validator() {
     );
     // A word already known, the user's or learned, is never a context word.
     let mut m = Memory::default();
-    add_manual(&mut m, "Codex Sol", &[], 0).unwrap();
+    add_manual(&mut m, "Codex Sol", &[], WordKind::Term, 0).unwrap();
     assert!(note_context(&mut m, &[b], 1).is_empty());
     assert_eq!(m.words[0].source, Source::Manual);
 }
@@ -1118,7 +1131,7 @@ fn an_accepted_formula_stays_a_formula() {
 #[test]
 fn accented_names_are_replaced() {
     let mut m = Memory::default();
-    add_manual(&mut m, "Élo", &list(&["Eloh"]), 0).unwrap();
+    add_manual(&mut m, "Élo", &list(&["Eloh"]), WordKind::Term, 0).unwrap();
     assert_eq!(replace_heard("Merci Eloh.", &m.words), "Merci Élo.");
     let fixed = crate::audio_toolkit::apply_custom_words("merci elo", &list(&["Élo"]), 0.18);
     assert_eq!(fixed, "merci Élo");
@@ -1176,4 +1189,74 @@ fn an_accented_everyday_word_keeps_its_meaning() {
         0.18,
     );
     assert_eq!(fixed, "Le pécheur se repent.");
+}
+
+#[test]
+fn a_user_formula_is_kept_out_of_the_custom_words() {
+    let mut m = Memory::default();
+    add_manual(&mut m, ".md", &list(&["point MD"]), WordKind::Spoken, 0).unwrap();
+    assert!(!sync_manual(&mut m, &[], 1));
+    assert_eq!(
+        (m.words[0].kind, m.words[0].source),
+        (WordKind::Spoken, Source::Manual)
+    );
+    let words = m.words.clone();
+    assert_eq!(written_locally(&words, "crée un point MD"), "crée un .md");
+    // A formula needs what is said.
+    assert_eq!(
+        add_manual(&mut m, ".env", &[], WordKind::Spoken, 0),
+        Err(AddError::NoForm)
+    );
+}
+
+#[test]
+fn everyday_forms_are_pointed_out() {
+    assert_eq!(
+        common_forms(&list(&["modes", "Kwenn", "point MD"])),
+        list(&["modes"])
+    );
+}
+
+#[test]
+fn word_lists_round_trip() {
+    let mut m = Memory::default();
+    add_manual(&mut m, "Qwen", &list(&["Quen", "Coen"]), WordKind::Term, 0).unwrap();
+    add_manual(&mut m, "Gavriel", &[], WordKind::Term, 0).unwrap();
+    add_manual(&mut m, ".md", &list(&["point MD"]), WordKind::Spoken, 0).unwrap();
+    let text = format_word_list(&m.words);
+    assert_eq!(text, "Qwen ; Quen | Coen\nGavriel\npoint MD => .md\n");
+    let (lines, bad) = parse_word_list(&text);
+    assert_eq!(bad, 0);
+    assert_eq!(
+        lines,
+        vec![
+            ("Qwen".to_string(), list(&["Quen", "Coen"]), WordKind::Term),
+            ("Gavriel".to_string(), vec![], WordKind::Term),
+            (".md".to_string(), list(&["point MD"]), WordKind::Spoken),
+        ]
+    );
+}
+
+#[test]
+fn bad_lines_are_counted_not_fatal() {
+    let (lines, bad) = parse_word_list("Qwen ; Quen\n ; orphan\n=> .md\n\n# note\nClaude");
+    assert_eq!(lines.len(), 2);
+    assert_eq!(bad, 2);
+}
+
+#[test]
+fn a_pending_word_says_when_it_is_forgotten() {
+    let mut w = word("Qwen", "Quen", 1, 100, WordKind::Misheard, false);
+    assert_eq!(expires_at(&w), Some(100 + 30 * 86_400));
+    w.active = true;
+    assert_eq!(expires_at(&w), None);
+}
+
+#[test]
+fn a_word_corrected_in_the_history_is_a_correction() {
+    let (c, fixed) = history_correction("Merci Jeff, à demain.", "Jeff", "Jev").unwrap();
+    assert_eq!(fixed, "Merci Jev, à demain.");
+    assert_eq!((c.heard.as_str(), c.term.as_str()), ("Jeff", "Jev"));
+    assert!(history_correction("Merci Jeffrey.", "Jeff", "Jev").is_none());
+    assert!(history_correction("Merci Jeff.", "Jeff", "Jeff").is_none());
 }

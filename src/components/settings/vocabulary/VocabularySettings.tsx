@@ -52,9 +52,8 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
     (s) => s.feature === "LearningValidator",
   );
   const learningOn = getSetting("learning_enabled") ?? true;
-  const custom = getSetting("custom_words") ?? [];
   const asr = getSetting("asr_context");
-  const pending = learning.words.filter((w) => !w.active).length;
+  const pending = learning.words.filter((r) => !r.word.active).length;
   // A model that does not reason is usable, but makes more mistakes.
   const noReasoning =
     !!validator && !validator.problem && !validator.model_reasons;
@@ -71,7 +70,12 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
       "custom",
       t(v("custom")),
       <SettingsGroup>
-        <CustomWords descriptionMode="inline" grouped />
+        <CustomWords
+          mine={learning.mine}
+          refresh={learning.refresh}
+          descriptionMode="inline"
+          grouped
+        />
       </SettingsGroup>,
     ) ||
     page(
@@ -104,9 +108,9 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
     );
   if (open) return open;
 
-  const asrParts = [
-    asr?.learned_words && t(l("asr.learnedWords")),
-  ].filter(Boolean);
+  const asrParts = [asr?.learned_words && t(l("asr.learnedWords"))].filter(
+    Boolean,
+  );
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-5 pb-4">
@@ -117,7 +121,7 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
       <StatusHeader
         tone={learningOn ? "ok" : "off"}
         title={t(v(learningOn ? "statusOn" : "statusPaused"), {
-          custom: custom.length,
+          custom: learning.mine.length,
           learned: learning.words.length,
         })}
       />
@@ -150,7 +154,7 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
           ref={sub.cardRef("custom")}
           icon={BookA}
           title={t(v("custom"))}
-          summary={t(v("count"), { count: custom.length })}
+          summary={t(v("count"), { count: learning.mine.length })}
           onOpen={() => sub.show("custom")}
         />
         <SettingCard

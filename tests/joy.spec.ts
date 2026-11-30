@@ -22,12 +22,24 @@ test("a fresh learned word glows, an old one fades", async ({ page }) => {
   await mockTauri(page, {
     results: {
       get_learned_words: [
-        { term: "Kubernetes", heard: ["cube"], count: 1, last_seen: now() },
         {
-          term: "Qwen",
-          heard: ["queen"],
-          count: 1,
-          last_seen: now() - 27 * DAY,
+          word: {
+            term: "Kubernetes",
+            heard: ["cube"],
+            count: 1,
+            last_seen: now(),
+          },
+          expires_at: null,
+        },
+        {
+          word: {
+            term: "Qwen",
+            heard: ["queen"],
+            count: 1,
+            active: false,
+            last_seen: now() - 27 * DAY,
+          },
+          expires_at: now() + 3 * DAY,
         },
       ],
     },
@@ -266,4 +278,44 @@ test("each dictation says how the watch of its text ended", async ({
   }
   // An unknown end shows no line, and its code never shows.
   await expect(page.getByText("something_new")).toHaveCount(0);
+});
+
+test("a word of a past dictation is corrected from History", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, {
+    results: {
+      get_history_entries: {
+        entries: [entry(7, "merci jeff", "Merci Jeff, à demain.")],
+        has_more: false,
+      },
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  // The selected word is the one to fix.
+  await page.getByText("Merci Jeff, à demain.").selectText();
+  await page.evaluate(() => {
+    const text = [...document.querySelectorAll("p")].find((p) =>
+      p.textContent?.includes("Merci Jeff"),
+    )!.firstChild!;
+    const range = document.createRange();
+    range.setStart(text, 6);
+    range.setEnd(text, 10);
+    const sel = window.getSelection()!;
+    sel.removeAllRanges();
+    sel.addRange(range);
+  });
+  await page.getByRole("button", { name: "Correct a word" }).click();
+  await expect(page.getByLabel("Word as written")).toHaveValue("Jeff");
+  await page.getByLabel("Right spelling").fill("Jev");
+  await page.getByRole("button", { name: "Learn", exact: true }).click();
+  await expect
+    .poll(
+      async () =>
+        (await mock.calls()).find((c) => c.cmd === "correct_from_history")
+          ?.args,
+    )
+    .toEqual({ id: 7, heard: "Jeff", term: "Jev" });
+  await expect(page.getByLabel("Right spelling")).toHaveCount(0);
 });

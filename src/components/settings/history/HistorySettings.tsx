@@ -50,6 +50,7 @@ import {
 import { HistoryLimit } from "../HistoryLimit";
 import { RecordingRetentionPeriodSelector } from "../RecordingRetentionPeriod";
 import { copyToClipboard } from "./clipboard";
+import { CorrectWord } from "./CorrectWord";
 import {
   pickAndTranscribeFiles,
   useFileReadsStore,
@@ -588,6 +589,8 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
   const [showOriginal, setShowOriginal] = useState(false);
   const [showChanges, setShowChanges] = useState(false);
   const [overflows, setOverflows] = useState(false);
+  // N9: the word being corrected, from the text selected in this entry.
+  const [correcting, setCorrecting] = useState<string | null>(null);
   const textRef = useRef<HTMLParagraphElement>(null);
 
   // Queued or being transcribed in the background.
@@ -769,6 +772,32 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
               : t("settings.history.showMore")}
           </button>
         )}
+        {hasTranscription &&
+          !retrying &&
+          !entry.source_name &&
+          (correcting === null ? (
+            <button
+              type="button"
+              className="text-xs text-ink-2 underline hover:text-accent-text"
+              // Keeps the text selected in the entry: it is the word to fix.
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                const selection = window.getSelection();
+                const inside =
+                  selection &&
+                  textRef.current?.contains(selection.anchorNode ?? null);
+                setCorrecting(inside ? selection.toString() : "");
+              }}
+            >
+              {t("settings.history.correct.action")}
+            </button>
+          ) : (
+            <CorrectWord
+              entryId={entry.id}
+              selected={correcting}
+              onDone={() => setCorrecting(null)}
+            />
+          ))}
       </div>
       <div className="flex justify-between items-center gap-3">
         <div className="flex flex-wrap items-center gap-2 min-w-0 text-xs text-ink-3">

@@ -372,7 +372,7 @@ async getDictationStats() : Promise<Result<DictationStats, string>> {
     else return { status: "error", error: e  as any };
 }
 },
-async getLearnedWords() : Promise<Learned[]> {
+async getLearnedWords() : Promise<WordRow[]> {
     return await TAURI_INVOKE("get_learned_words");
 },
 /**
@@ -436,6 +436,54 @@ async confirmWord(term: string) : Promise<Result<null, string>> {
 async exportLearnedWords(path: string) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("export_learned_words", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Adds a word of the user's with the forms it is heard as (W8, M5), or a
+ * formula said one way and written another (rule 12). Returns the given
+ * forms that are everyday words, worth a warning.
+ */
+async addUserWord(term: string, heard: string[], kind: WordKind) : Promise<Result<string[], AddError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("add_user_word", { term, heard, kind }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Reads a word list (`term ; heard | heard`, `said => written`): each
+ * readable line becomes a word of the user's; nothing is erased.
+ */
+async importWordList(path: string) : Promise<Result<ImportReport, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("import_word_list", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Writes the word list as text, to move it or edit it by hand.
+ */
+async exportWordList(path: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_word_list", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * N9: the user corrects a word of a past dictation; it is learned like a
+ * correction made in the field. A private dictation teaches nothing.
+ */
+async correctFromHistory(id: number, heard: string, term: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("correct_from_history", { id, heard, term }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1417,6 +1465,18 @@ transcriptionJob: "transcription-job"
 /** user-defined types **/
 
 /**
+ * Why a word the user adds is not kept.
+ */
+export type AddError = { kind: "empty" } | { kind: "too_long" } | { kind: "too_many_forms" } | 
+/**
+ * A learned pair already goes the other way (W33).
+ */
+{ kind: "contradicts"; word: string } | 
+/**
+ * A formula ("said → written") needs what is said.
+ */
+{ kind: "no_form" }
+/**
  * The container-level `serde(default)` (backed by the `Default` impl below)
  * guarantees every field — including ones added in the future — falls back to
  * its `get_default_settings()` value when missing from a stored settings
@@ -1808,6 +1868,14 @@ export type ImplementationChangeResult = { success: boolean;
  * List of binding IDs that were reset to defaults due to incompatibility
  */
 reset_bindings: string[] }
+/**
+ * What an import took in.
+ */
+export type ImportReport = { added: number; 
+/**
+ * Lines that could not be read, or words refused (too long, contradictory).
+ */
+skipped: number }
 export type KeyboardDiagnosticReport = { secure_input_enabled: boolean; culprit_pid: number | null; culprit_name: string | null; 
 /**
  * Counts only — key identity is deliberately never captured.
@@ -2282,6 +2350,14 @@ export type WordKind = "term" | "misheard" |
  * Rules 12–13: said one way, written another ("point MD" → ".md").
  */
 "spoken"
+/**
+ * A word as the Words pages show it.
+ */
+export type WordRow = { word: Learned; 
+/**
+ * Unix seconds when a pending word is forgotten; `None` for one in use.
+ */
+expires_at: number | null }
 
 /** tauri-specta globals **/
 

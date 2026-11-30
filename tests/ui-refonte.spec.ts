@@ -107,7 +107,7 @@ test("Vocabulary opens personal words, adds one, and goes back to its card", asy
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect
     .poll(async () => (await mock.calls()).map((c) => c.cmd))
-    .toContain("update_custom_words");
+    .toContain("add_user_word");
   await page.getByRole("button", { name: "Vocabulary" }).last().click();
   await expect(
     page.getByRole("button", { name: /^Personal words/ }),
@@ -117,12 +117,8 @@ test("Vocabulary opens personal words, adds one, and goes back to its card", asy
 test("only a pending learned word shows when it expires", async ({ page }) => {
   const old = Math.floor(Date.now() / 1000) - 40 * 86_400;
   const word = (term: string, active: boolean) => ({
-    term,
-    heard: ["x"],
-    count: 1,
-    active,
-    last_seen: old,
-    source: "Correction",
+    word: { term, heard: ["x"], count: 1, active, last_seen: old },
+    expires_at: active ? null : old + 30 * 86_400,
   });
   await mockTauri(page, {
     results: {
