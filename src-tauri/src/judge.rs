@@ -158,6 +158,24 @@ fn after_error(e: &str) -> Try {
     }
 }
 
+/// Runs `fut` while `still` holds, checked every 100 ms: a revocation drops
+/// the call, so the client's own second request (without reasoning, after a
+/// 400) never leaves either. `None` when revoked.
+pub(crate) async fn unless_revoked<F: std::future::Future>(
+    fut: F,
+    still: &(dyn Fn() -> bool + Sync),
+) -> Option<F::Output> {
+    let revoked = async {
+        while still() {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        }
+    };
+    tokio::select! {
+        out = fut => Some(out),
+        () = revoked => None,
+    }
+}
+
 /// Calls `call(strict schema?)` until it replies or `delays` (seconds) run out.
 async fn with_retries<F, Fut>(delays: &[u64], mut call: F) -> Option<String>
 where
@@ -226,17 +244,21 @@ pub(crate) async fn ask(
                 schema,
                 Some(reasoning),
             );
-            let (outcome, why) =
-                match tokio::time::timeout(crate::validator::timeout(reasoning), call).await {
-                    Ok(Ok(Some(r))) if holds_list(&r, &list) => return Try::Reply(r),
-                    Ok(Ok(Some(_))) => (
-                        Try::Again { refused: false },
-                        "not the JSON asked".to_string(),
-                    ),
-                    Ok(Ok(None)) => (Try::Again { refused: false }, "empty reply".to_string()),
-                    Ok(Err(e)) => (after_error(&e), crate::validator::error_kind(&e)),
-                    Err(_) => (Try::Again { refused: false }, "timeout".to_string()),
-                };
+            let timed = tokio::time::timeout(crate::validator::timeout(reasoning), call);
+            let Some(answer) = unless_revoked(timed, still).await else {
+                log::debug!("Learning: {who} stopped (no longer wanted)");
+                return Try::Stop;
+            };
+            let (outcome, why) = match answer {
+                Ok(Ok(Some(r))) if holds_list(&r, &list) => return Try::Reply(r),
+                Ok(Ok(Some(_))) => (
+                    Try::Again { refused: false },
+                    "not the JSON asked".to_string(),
+                ),
+                Ok(Ok(None)) => (Try::Again { refused: false }, "empty reply".to_string()),
+                Ok(Err(e)) => (after_error(&e), crate::validator::error_kind(&e)),
+                Err(_) => (Try::Again { refused: false }, "timeout".to_string()),
+            };
             log::warn!("Learning: {who} try failed ({why})");
             outcome
         }

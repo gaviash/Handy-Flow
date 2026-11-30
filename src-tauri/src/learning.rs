@@ -335,7 +335,7 @@ pub fn observe(
                 .unwrap_or_default();
             // Guards decide first: local rules, then what memory already says.
             // The epoch is read under the lock that prepares the batch.
-            let (found, ask, prepared) = with_memory(&app, |m| {
+            let (found, ask, prepared, counted) = with_memory(&app, |m| {
                 if edited.is_some() {
                     note(m, Outcome::Observed, now);
                 }
@@ -343,6 +343,9 @@ pub fn observe(
                 let confirmed = kept.is_some_and(|fin| words::note_kept(m, fin));
                 let mut found = Vec::new();
                 let mut admitted = Vec::new();
+                // Words memory counted on its own ("known" forms): the
+                // validator's verdicts on their other forms count no more.
+                let mut counted: Vec<String> = Vec::new();
                 for (n, l) in locals.into_iter().enumerate() {
                     let reason = match l {
                         Local::Guarded(reason) => Err(reason),
@@ -351,7 +354,14 @@ pub fn observe(
                         Local::Candidate(c) if !admit(history_id, &c.term, &mut admitted) => {
                             Err("counted")
                         }
-                        Local::Candidate(c) => screen_candidate(m, c, &app_name, now),
+                        Local::Candidate(c) => {
+                            let term = c.term.clone();
+                            let r = screen_candidate(m, c, &app_name, now);
+                            if r == Err("known") {
+                                counted.push(term);
+                            }
+                            r
+                        }
                     };
                     match reason {
                         Ok(c) => found.push(c),
@@ -366,7 +376,7 @@ pub fn observe(
                 if edited.is_some() || confirmed || !context.is_empty() {
                     let _ = save(&app, m);
                 }
-                (found, ask, epoch())
+                (found, ask, epoch(), counted)
             });
             log::debug!(
                 "Learning: {} context word(s) seen, {} to validate",
@@ -400,10 +410,11 @@ pub fn observe(
                     let accepted: Option<Vec<Candidate>> = reply
                         .and_then(|r| crate::validator::parse_reply(&r, &sent))
                         .map(|v| v.into_iter().map(|(c, _)| c).collect());
-                    if still() {
-                        // Checked under the lock "Forget all" takes.
+                    {
+                        // Checked under the memory lock ("Forget all" takes it
+                        // too): nothing changes between the check and the write.
                         with_memory(&app, |m| {
-                            if prepared == epoch() {
+                            if prepared == epoch() && still() {
                                 words::record_context(m, &sent, accepted.as_deref());
                                 let _ = save(&app, m);
                             }
@@ -438,7 +449,9 @@ pub fn observe(
                             crate::validator::validate(&app, &inserted, &fin, found).await;
                         // Switched off while the validator was retried.
                         let news = if crate::settings::get_settings(&app).learning_enabled {
-                            record_decisions(&app, decided, &app_name, prepared)
+                            record_decisions(&app, decided, &app_name, &counted, prepared, &|| {
+                                crate::settings::get_settings(&app).learning_enabled
+                            })
                         } else {
                             Vec::new()
                         };
