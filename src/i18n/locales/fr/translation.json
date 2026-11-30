@@ -761,7 +761,8 @@
           "too_long": "50 caractères au plus par champ.",
           "too_many_forms": "10 formes entendues au plus par mot.",
           "contradicts": "Déjà appris dans l'autre sens : {{word}}.",
-          "no_form": "Une formule a besoin de ce qui est dit."
+          "no_form": "Une formule a besoin de ce qui est dit.",
+          "separator": "« ; », « | » et « => » séparent les mots de la liste : pas dans un mot."
         },
         "import": "Importer une liste",
         "export": "Exporter la liste",

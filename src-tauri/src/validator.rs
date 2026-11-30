@@ -191,6 +191,16 @@ fn schema() -> serde_json::Value {
 
 /// The validator's raw reply; `None` when it can't or may not answer.
 pub(crate) async fn ask(app: &AppHandle, message: String) -> Option<String> {
+    ask_while(app, message, &|| true).await
+}
+
+/// [`ask`], each try only while `still` holds (the user may turn a switch
+/// off between tries).
+pub(crate) async fn ask_while(
+    app: &AppHandle,
+    message: String,
+    still: &(dyn Fn() -> bool + Sync),
+) -> Option<String> {
     crate::judge::ask(
         app,
         "validator",
@@ -198,7 +208,7 @@ pub(crate) async fn ask(app: &AppHandle, message: String) -> Option<String> {
         &message,
         schema(),
         crate::judge::WORD_RETRIES,
-        &|| true,
+        still,
     )
     .await
 }

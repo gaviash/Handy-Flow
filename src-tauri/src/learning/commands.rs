@@ -10,7 +10,7 @@ use super::store::{
 };
 use super::words::{
     add_manual, common_forms, drop_forms, expires_at, forget_word, format_word_list,
-    history_correction, parse_word_list, same_term, unlist, AddError, LearnedNews,
+    history_correction, mirror, parse_word_list, same_term, unlist, AddError, LearnedNews,
 };
 
 /// A word as the Words pages show it.
@@ -35,14 +35,15 @@ pub fn get_learned_words(app: AppHandle) -> Vec<WordRow> {
     })
 }
 
-/// A word of the user's, mirrored in the custom words unless a formula.
-fn keep_user_word(app: &AppHandle, term: &str, kind: WordKind) {
-    if kind == WordKind::Spoken {
-        return;
-    }
+/// The custom words follow the user's words (a formula never in them),
+/// written once.
+fn keep_user_words(app: &AppHandle, words: &[(String, WordKind)]) {
     let mut settings = crate::settings::get_settings(app);
-    if !settings.custom_words.iter().any(|w| same_term(w, term)) {
-        settings.custom_words.push(term.trim().to_string());
+    let mut changed = false;
+    for (term, kind) in words {
+        changed |= mirror(&mut settings.custom_words, term, *kind);
+    }
+    if changed {
         crate::settings::write_settings(app, settings);
     }
 }
@@ -63,7 +64,7 @@ pub fn add_user_word(
         let _ = save(&app, m);
         Ok(())
     })?;
-    keep_user_word(&app, &term, kind);
+    keep_user_words(&app, &[(term, kind)]);
     Ok(common_forms(&heard))
 }
 
@@ -80,6 +81,11 @@ pub struct ImportReport {
 #[tauri::command]
 #[specta::specta]
 pub fn import_word_list(app: AppHandle, path: String) -> Result<ImportReport, String> {
+    // A word list is small: past 1 MB, the file is not one.
+    let size = std::fs::metadata(&path).map_err(|e| e.to_string())?.len();
+    if size > IMPORT_BYTES {
+        return Err("too_large".into());
+    }
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let (lines, bad) = parse_word_list(&text);
     let read = lines.len();
@@ -93,14 +99,14 @@ pub fn import_word_list(app: AppHandle, path: String) -> Result<ImportReport, St
         let _ = save(&app, m);
         added
     });
-    for (term, kind) in &added {
-        keep_user_word(&app, term, *kind);
-    }
+    keep_user_words(&app, &added);
     Ok(ImportReport {
         added: added.len() as u32,
         skipped: (bad + read - added.len()) as u32,
     })
 }
+
+const IMPORT_BYTES: u64 = 1 << 20;
 
 /// Writes the word list as text, to move it or edit it by hand.
 #[tauri::command]
@@ -109,6 +115,9 @@ pub fn export_word_list(app: AppHandle, path: String) -> Result<(), String> {
     let text = with_memory(&app, |m| format_word_list(&m.words));
     std::fs::write(path, text).map_err(|e| e.to_string())
 }
+
+/// Corrections sent from History this session, `(entry, term)`.
+static CORRECTED: std::sync::Mutex<Vec<(i64, String)>> = std::sync::Mutex::new(Vec::new());
 
 /// N9: the user corrects a word of a past dictation; it is learned like a
 /// correction made in the field. A private dictation teaches nothing.
@@ -119,6 +128,7 @@ pub async fn correct_from_history(
     id: i64,
     heard: String,
     term: String,
+    original: bool,
 ) -> Result<(), String> {
     use tauri::Manager;
     if !crate::settings::get_settings(&app).learning_enabled {
@@ -133,11 +143,21 @@ pub async fn correct_from_history(
         .await
         .map_err(|e| e.to_string())?
         .ok_or("missing")?;
-    let text = entry
-        .post_processed_text
-        .clone()
-        .unwrap_or(entry.transcription_text.clone());
+    // The version the user read and selected in.
+    let text = match (&entry.post_processed_text, original) {
+        (Some(rewritten), false) => rewritten.clone(),
+        _ => entry.transcription_text.clone(),
+    };
     let (c, fixed) = history_correction(&text, &heard, &term).ok_or("nothing_to_learn")?;
+    // One dictation is one correction of a word, however often it is sent.
+    let key = (id, c.term.to_lowercase());
+    {
+        let mut done = CORRECTED.lock().unwrap_or_else(|e| e.into_inner());
+        if done.contains(&key) {
+            return Ok(());
+        }
+        done.push(key);
+    }
     let label = entry.app.unwrap_or_default();
     let now = chrono::Utc::now().timestamp();
     let found = with_memory(&app, |m| {
@@ -148,7 +168,10 @@ pub async fn correct_from_history(
     match found {
         Ok(c) => {
             let decided = crate::validator::validate(&app, &text, &fixed, vec![c]).await;
-            super::verdicts::record_decisions(&app, decided, &label);
+            // Turned off while the validator answered: nothing is written.
+            if crate::settings::get_settings(&app).learning_enabled {
+                super::verdicts::record_decisions(&app, decided, &label);
+            }
             Ok(())
         }
         // Already known: one more confirmation, recorded above.

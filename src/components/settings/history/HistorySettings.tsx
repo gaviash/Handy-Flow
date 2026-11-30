@@ -795,6 +795,7 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
             <CorrectWord
               entryId={entry.id}
               selected={correcting}
+              original={showOriginal || entry.post_processed_text === null}
               onDone={() => setCorrecting(null)}
             />
           ))}
