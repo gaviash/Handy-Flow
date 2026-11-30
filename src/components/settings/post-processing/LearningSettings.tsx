@@ -17,27 +17,33 @@ import { EmptyMascot } from "../../shared/Mascot";
 
 /** What Handy Flow learned: words, style rules and the last 30 days' counts. */
 export function useLearning() {
-  const [rows, setRows] = useState<WordRow[]>([]);
+  // `null` until the first read; `failed` when the last read failed.
+  const [rows, setRows] = useState<WordRow[] | null>(null);
+  const [failed, setFailed] = useState(false);
   const [rules, setRules] = useState<StyleRule[]>([]);
   const [stats, setStats] = useState<LearningStats | null>(null);
   const refresh = () =>
     Promise.all([
-      commands.getLearnedWords().then(setRows),
+      commands
+        .getLearnedWords()
+        .then((r) => {
+          setRows(r);
+          setFailed(false);
+        })
+        .catch(() => setFailed(true)),
       commands.getStyleRules().then(setRules),
       commands.getLearningStats().then(setStats),
     ]);
   useEffect(() => {
-    refresh();
     // A word learned, refused or confirmed while the page is open shows up
-    // at once ("learning-changed": every memory write, announced or not).
-    const unlisten = ["learned-words", "learning-changed"].map((e) =>
-      listen(e, () => refresh()),
-    );
+    // at once: every memory write says "learning-changed", announced or not.
+    const unlisten = listen("learning-changed", () => refresh());
+    refresh();
     return () => {
-      unlisten.forEach((u) => u.then((f) => f()));
+      unlisten.then((f) => f());
     };
   }, []);
-  return { rows, rules, stats, refresh };
+  return { rows, failed, rules, stats, refresh };
 }
 
 type Learning = ReturnType<typeof useLearning>;

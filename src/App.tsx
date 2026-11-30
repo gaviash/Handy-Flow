@@ -169,7 +169,8 @@ function App() {
 
   // Handy Adaptive (F95): learned words, grouped, with an undo.
   useEffect(() => {
-    const unlisten = listen<LearnedNews[]>("learned-words", ({ payload }) =>
+    const unlisten = listen<LearnedNews[]>("learned-words", ({ payload }) => {
+      let undoing = false;
       notify({
         title: t("settings.postProcessing.learning.notice", {
           terms: payload
@@ -181,20 +182,35 @@ function App() {
         action: {
           label: t("settings.postProcessing.learning.undo"),
           // Undo exactly what was announced: a form, not its whole word.
-          onClick: () => {
-            // Done once: the notice and its Undo go.
-            useNoticeStore.getState().clearLocal("learned-words");
-            // One call for the words, so one correction comes off each.
-            commands.removeLearnedNews(
-              payload.filter((n) => n.kind !== "rule"),
-            );
-            payload.forEach(
-              (n) => n.kind === "rule" && commands.deleteStyleRule(n.rule),
-            );
+          onClick: async () => {
+            // One click at a time; the Undo goes once it worked, and stays to
+            // be tried again when the memory could not be written.
+            if (undoing) return;
+            undoing = true;
+            const words = payload.filter((n) => n.kind !== "rule");
+            const results = await Promise.all([
+              words.length > 0
+                ? commands
+                    .removeLearnedNews(words)
+                    .catch(() => ({ status: "error" as const }))
+                : { status: "ok" as const },
+              ...payload.flatMap((n) =>
+                n.kind === "rule"
+                  ? [
+                      commands
+                        .deleteStyleRule(n.rule)
+                        .catch(() => ({ status: "error" as const })),
+                    ]
+                  : [],
+              ),
+            ]);
+            undoing = false;
+            if (results.every((r) => r.status === "ok"))
+              useNoticeStore.getState().clearLocal("learned-words");
           },
         },
-      }),
-    );
+      });
+    });
     return () => {
       unlisten.then((f) => f());
     };
