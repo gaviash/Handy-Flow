@@ -706,3 +706,56 @@ fn a_manual_form_is_replaced_without_waiting() {
     add_manual(&mut m, "Qwen", &list(&["Kwenn"]), 0).unwrap();
     assert_eq!(replace_heard("Lance Kwenn.", &m.words), "Lance Qwen.");
 }
+
+#[test]
+fn migrating_keeps_a_pending_form_unconfirmed() {
+    let mut m = Memory::default();
+    m.words.push(word(
+        "HandyFlow",
+        "RandyFlow",
+        1,
+        0,
+        WordKind::Misheard,
+        false,
+    ));
+    sync_manual(&mut m, &list(&["HandyFlow"]), 1);
+    assert_eq!(
+        replace_heard("Ouvre RandyFlow.", &m.words),
+        "Ouvre RandyFlow."
+    );
+}
+
+#[test]
+fn deleting_a_word_matches_its_list_entry() {
+    let mut custom = list(&["Gavriel", "qwen"]);
+    assert!(unlist(&mut custom, "Qwen"));
+    assert_eq!(custom, list(&["Gavriel"]));
+    assert!(!unlist(&mut custom, "Codex"));
+}
+
+#[test]
+fn undoing_a_form_keeps_later_confirmations() {
+    let c = |heard: &str| Candidate {
+        term: "Bérénice".into(),
+        heard: heard.into(),
+        kind: WordKind::Misheard,
+    };
+    let mut m = Memory::default();
+    record_word(&mut m, &c("Bérénisse"), 0);
+    record_word(&mut m, &c("Bérénise"), 1);
+    record_word(&mut m, &c("Bérénisse"), 2);
+    drop_form(&mut m, "Bérénice", "Bérénise", true);
+    assert!(m.words[0].active);
+}
+
+#[test]
+fn merged_forms_are_capped_at_ten() {
+    let mut m = Memory::default();
+    add_manual(&mut m, "Qwen", &list(&["q0"]), 0).unwrap();
+    let more: Vec<String> = (1..=10).map(|i| format!("q{i}")).collect();
+    assert_eq!(
+        add_manual(&mut m, "Qwen", &more, 1),
+        Err(AddError::TooManyForms)
+    );
+    assert_eq!(m.words[0].heard, list(&["q0"]));
+}

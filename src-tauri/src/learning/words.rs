@@ -513,8 +513,10 @@ pub(crate) fn drop_form(m: &mut Memory, term: &str, heard: &str, activated: bool
         w.heard.retain(|h| !same_term(h, heard));
         // Its confirmation goes too.
         w.count = w.count.saturating_sub(1);
+        // Undoing the activation: the word stays usable only if it is still
+        // confirmed twice (a later correction counts).
         if activated && w.source != Source::Manual {
-            w.active = false;
+            w.active = w.count >= 2;
         }
     }
     m.words
@@ -590,7 +592,18 @@ pub(crate) fn add_manual(
     {
         return Err(AddError::TooLong);
     }
-    if heard.len() > MANUAL_FORMS {
+    let known: &[String] = m
+        .words
+        .iter()
+        .find(|w| same_term(&w.term, term))
+        .map_or(&[], |w| &w.heard);
+    let mut forms: Vec<&str> = known.iter().map(String::as_str).collect();
+    for h in &heard {
+        if !forms.iter().any(|f| same_term(f, h)) {
+            forms.push(h);
+        }
+    }
+    if forms.len() > MANUAL_FORMS {
         return Err(AddError::TooManyForms);
     }
     if let Some(w) = heard.iter().find_map(|h| contradicts(&m.words, h, term)) {
@@ -616,12 +629,27 @@ pub(crate) fn add_manual(
     w.source = Source::Manual;
     w.kind = WordKind::Term;
     w.active = true;
+    let mut given = false;
     for h in heard {
         if !w.heard.iter().any(|x| same_term(x, h)) {
             w.heard.push(h.to_string());
+            given = true;
         }
     }
+    // A form the user gives is confirmed: it replaces without waiting. Forms
+    // learned before keep needing their second correction.
+    if given {
+        w.count = w.count.max(2);
+    }
     Ok(())
+}
+
+/// Takes a deleted word of the user's off the custom words list. `true` when
+/// the list changed.
+pub(crate) fn unlist(custom: &mut Vec<String>, term: &str) -> bool {
+    let before = custom.len();
+    custom.retain(|w| !same_term(w, term));
+    custom.len() != before
 }
 
 /// Mirrors the custom words list (`settings.custom_words`, what transcription
@@ -660,11 +688,10 @@ pub(crate) fn sync_manual(m: &mut Memory, terms: &[String], now: i64) -> bool {
 /// rewrite's context check).
 pub(crate) fn replace_heard(text: &str, words: &[Learned]) -> String {
     let mut out = text.to_string();
-    for w in words.iter().filter(|w| {
-        w.active
-            && w.kind == WordKind::Term
-            && (w.count + w.used >= 2 || w.source == Source::Manual)
-    }) {
+    for w in words
+        .iter()
+        .filter(|w| w.active && w.kind == WordKind::Term && w.count + w.used >= 2)
+    {
         for h in w.heard.iter().filter(|h| no_real_word(h)) {
             // `\b` does not consume the separator: "RandyFlow RandyFlow" both match.
             let re = regex::Regex::new(&format!(r"(?i)\b{}\b", regex::escape(h)));

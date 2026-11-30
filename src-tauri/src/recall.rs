@@ -2,7 +2,7 @@
 //! sound like it and the past dictations that look like it. Pure functions:
 //! the rewrite gets a few relevant lines, not the whole memory.
 
-use crate::learning::{distance, key, Learned, WordKind};
+use crate::learning::{distance, key, Learned, Source, WordKind};
 use crate::managers::history::PastDictation;
 
 const DAY: i64 = 86_400;
@@ -49,9 +49,10 @@ pub fn relevant_terms(words: &[Learned], transcription: &str, now: i64, max: usi
         _ => 2,
     };
     // A common word without its heard form says nothing to the rewrite.
+    // The user's own words already go as their custom words.
     let mut rest: Vec<&Learned> = rest
         .into_iter()
-        .filter(|l| l.kind == WordKind::Term)
+        .filter(|l| l.kind == WordKind::Term && l.source != Source::Manual)
         .collect();
     rest.sort_by(|a, b| {
         bucket(a)
@@ -71,6 +72,18 @@ pub fn relevant_terms(words: &[Learned], transcription: &str, now: i64, max: usi
         .chain(rest.into_iter().map(|l| l.term.clone()))
         .take(max)
         .collect()
+}
+
+/// The learned words for the speech model, alone (no heard forms), most
+/// confirmed first.
+pub fn asr_terms(words: &[Learned]) -> Vec<String> {
+    // The user's own words already go first, as their custom words.
+    let mut words: Vec<&Learned> = words
+        .iter()
+        .filter(|w| w.active && w.source != Source::Manual)
+        .collect();
+    words.sort_by(|a, b| b.count.cmp(&a.count).then(b.last_seen.cmp(&a.last_seen)));
+    words.into_iter().map(|w| w.term.clone()).collect()
 }
 
 fn topic_words(text: &str) -> std::collections::HashSet<String> {
@@ -169,6 +182,19 @@ mod tests {
         let out = relevant_terms(&words, "ouvre cloud code", NOW, 80);
         assert_eq!(out, vec![r#"Claude (heard as "Cloud")"#, "Postgres"]);
         assert!(!out.iter().any(|t| t.starts_with("specs")));
+    }
+
+    #[test]
+    fn manual_words_are_not_resent_bare() {
+        let mut gavriel = w("Gavriel", "Gabriel", WordKind::Term, 1, 0, 0);
+        gavriel.source = crate::learning::Source::Manual;
+        let mut qwen = w("Qwen", "Quen", WordKind::Term, 1, 0, 0);
+        qwen.source = crate::learning::Source::Manual;
+        let words = vec![gavriel, qwen, w("Claude", "Cloud", WordKind::Term, 1, 0, 0)];
+        // A user's word is sent as their custom word; its hint stays.
+        let out = relevant_terms(&words, "lance quen", NOW, 80);
+        assert_eq!(out, vec![r#"Qwen (heard as "Quen")"#, "Claude"]);
+        assert_eq!(asr_terms(&words), vec!["Claude"]);
     }
 
     #[test]
