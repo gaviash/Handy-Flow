@@ -1260,3 +1260,52 @@ fn a_word_corrected_in_the_history_is_a_correction() {
     assert!(history_correction("Merci Jeffrey.", "Jeff", "Jev").is_none());
     assert!(history_correction("Merci Jeff.", "Jeff", "Jeff").is_none());
 }
+
+#[test]
+fn a_formula_mark_survives_a_digit_form() {
+    let words = vec![
+        spoken("point MD", ".md", 2),
+        word("Zéro", "0", 2, 0, WordKind::Term, true),
+    ];
+    assert_eq!(written_locally(&words, "crée un point MD"), "crée un .md");
+}
+
+#[test]
+fn an_elided_accented_word_keeps_its_meaning() {
+    let fixed = crate::audio_toolkit::apply_custom_words("Prends l'été.", &list(&["l'ete"]), 0.18);
+    assert_eq!(fixed, "Prends l'été.");
+}
+
+#[test]
+fn a_formula_of_the_users_leaves_the_custom_words() {
+    let mut custom = list(&["Qwen", ".md"]);
+    assert!(mirror(&mut custom, ".md", WordKind::Spoken));
+    assert_eq!(custom, list(&["Qwen"]));
+    assert!(mirror(&mut custom, "Claude", WordKind::Term));
+    assert!(!mirror(&mut custom, "claude", WordKind::Term));
+    assert_eq!(custom, list(&["Qwen", "Claude"]));
+}
+
+#[test]
+fn ambiguous_lines_are_refused() {
+    let (lines, bad) =
+        parse_word_list("point MD => .md => .txt\na ; b ; c\n#tag\n# note\nx | y => .z ; w");
+    assert_eq!(lines, vec![("#tag".to_string(), vec![], WordKind::Term)]);
+    assert_eq!(bad, 3);
+    let mut m = Memory::default();
+    assert_eq!(
+        add_manual(&mut m, "a;b", &[], WordKind::Term, 0),
+        Err(AddError::Separator)
+    );
+    assert_eq!(
+        add_manual(&mut m, "Qwen", &list(&["a|b"]), WordKind::Term, 0),
+        Err(AddError::Separator)
+    );
+}
+
+#[test]
+fn a_formula_glued_to_a_word_is_not_hinted() {
+    let words = vec![spoken("point MD", ".md", 2)];
+    assert!(crate::recall::relevant_terms(&words, "mon_point MD", "", 0, 80).is_empty());
+    assert!(spoken_forms(&words, "mon_point MD").is_empty());
+}

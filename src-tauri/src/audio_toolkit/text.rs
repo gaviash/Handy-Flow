@@ -36,12 +36,16 @@ fn accent_only_change(words: &[&str], replacement: &str) -> bool {
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
         .collect();
+    // Each word as written, elision included: "l'été" is "été".
+    let everyday = words.iter().all(|w| {
+        crate::lexicon::is_common(w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\''))
+    });
     said != custom
         && said
             .chars()
             .map(fold_accent)
             .eq(custom.chars().map(fold_accent))
-        && crate::lexicon::is_common(&said)
+        && everyday
 }
 
 /// "élo" and "Élo" compare as "elo": an accent must not keep a custom word

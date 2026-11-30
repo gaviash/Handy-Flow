@@ -316,6 +316,6 @@ test("a word of a past dictation is corrected from History", async ({
         (await mock.calls()).find((c) => c.cmd === "correct_from_history")
           ?.args,
     )
-    .toEqual({ id: 7, heard: "Jeff", term: "Jev" });
+    .toEqual({ id: 7, heard: "Jeff", term: "Jev", original: false });
   await expect(page.getByLabel("Right spelling")).toHaveCount(0);
 });

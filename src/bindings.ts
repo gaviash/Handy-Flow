@@ -481,9 +481,9 @@ async exportWordList(path: string) : Promise<Result<null, string>> {
  * N9: the user corrects a word of a past dictation; it is learned like a
  * correction made in the field. A private dictation teaches nothing.
  */
-async correctFromHistory(id: number, heard: string, term: string) : Promise<Result<null, string>> {
+async correctFromHistory(id: number, heard: string, term: string, original: boolean) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("correct_from_history", { id, heard, term }) };
+    return { status: "ok", data: await TAURI_INVOKE("correct_from_history", { id, heard, term, original }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1475,7 +1475,11 @@ export type AddError = { kind: "empty" } | { kind: "too_long" } | { kind: "too_m
 /**
  * A formula ("said → written") needs what is said.
  */
-{ kind: "no_form" }
+{ kind: "no_form" } | 
+/**
+ * `;`, `|` or `=>`: the word list's separators.
+ */
+{ kind: "separator" }
 /**
  * The container-level `serde(default)` (backed by the `Default` impl below)
  * guarantees every field — including ones added in the future — falls back to

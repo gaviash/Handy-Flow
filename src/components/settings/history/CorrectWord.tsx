@@ -20,8 +20,10 @@ const KNOWN_ERRORS = new Set([
 export const CorrectWord: React.FC<{
   entryId: number;
   selected: string;
+  /** The transcript is shown, not the rewrite: the word is fixed there. */
+  original: boolean;
   onDone: () => void;
-}> = ({ entryId, selected, onDone }) => {
+}> = ({ entryId, selected, original, onDone }) => {
   const { t } = useTranslation();
   const [heard, setHeard] = useState(selected.trim());
   const [term, setTerm] = useState("");
@@ -32,7 +34,12 @@ export const CorrectWord: React.FC<{
   const send = async () => {
     if (!canSend || busy) return;
     setBusy(true);
-    const result = await commands.correctFromHistory(entryId, heard, term);
+    const result = await commands.correctFromHistory(
+      entryId,
+      heard,
+      term,
+      original,
+    );
     setBusy(false);
     if (result.status === "error") {
       const why = KNOWN_ERRORS.has(result.error) ? result.error : "failed";
@@ -48,13 +55,15 @@ export const CorrectWord: React.FC<{
     if (e.key === "Enter") {
       e.preventDefault();
       void send();
-    } else if (e.key === "Escape") {
-      onDone();
     }
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    // Escape closes the form from any of its controls.
+    <div
+      className="flex flex-wrap items-center gap-2"
+      onKeyDown={(e) => e.key === "Escape" && onDone()}
+    >
       <Input
         type="text"
         className="max-w-40"

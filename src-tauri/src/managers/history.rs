@@ -579,12 +579,13 @@ fn set_learning_end_on(
 fn is_private_on(conn: &Connection, id: i64) -> Result<bool> {
     let private: Option<String> = conn
         .query_row(
-            "SELECT COALESCE(private, '0') FROM transcription_history WHERE id = ?1",
+            "SELECT COALESCE(private, 'unknown') FROM transcription_history WHERE id = ?1",
             [id],
             |r| r.get(0),
         )
         .optional()?;
-    Ok(private.is_none_or(|p| p == "1"))
+    // Only an explicit "0" is public: rows from before the column are private.
+    Ok(private.as_deref() != Some("0"))
 }
 
 fn set_kept_text_on(conn: &Connection, id: i64, text: &str) -> Result<()> {
@@ -1049,11 +1050,26 @@ mod tests {
         let mut conn = Connection::open_in_memory().unwrap();
         HistoryManager::apply_migrations(&mut conn).unwrap();
         insert_entry(&conn, 100, "raw", Some("secret"));
+        conn.execute("UPDATE transcription_history SET private = '0'", [])
+            .unwrap();
         let id: i64 = conn
             .query_row("SELECT id FROM transcription_history", [], |r| r.get(0))
             .unwrap();
         assert!(!is_private_on(&conn, id).unwrap());
         conn.execute("UPDATE transcription_history SET private = '1'", [])
+            .unwrap();
+        assert!(is_private_on(&conn, id).unwrap());
+    }
+
+    #[test]
+    fn an_entry_from_before_privacy_is_private() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        HistoryManager::apply_migrations(&mut conn).unwrap();
+        insert_entry(&conn, 100, "raw", Some("old"));
+        conn.execute("UPDATE transcription_history SET private = NULL", [])
+            .unwrap();
+        let id: i64 = conn
+            .query_row("SELECT id FROM transcription_history", [], |r| r.get(0))
             .unwrap();
         assert!(is_private_on(&conn, id).unwrap());
     }
