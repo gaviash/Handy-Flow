@@ -779,7 +779,7 @@ pub fn run(cli_args: CliArgs) {
             learning::commands::delete_learned_word,
             learning::commands::clear_learned_words,
             learning::commands::clear_style_rules,
-            learning::commands::remove_heard_form,
+            learning::commands::remove_learned_news,
             learning::commands::confirm_word,
             learning::commands::export_learned_words,
             learning::commands::get_style_rules,

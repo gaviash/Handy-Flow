@@ -181,14 +181,15 @@ function App() {
         action: {
           label: t("settings.postProcessing.learning.undo"),
           // Undo exactly what was announced: a form, not its whole word.
-          onClick: () =>
-            payload.forEach((n) =>
-              // A word activated by this correction keeps its older forms
-              // and is pending again; a new form of a word in use goes alone.
-              n.kind === "rule"
-                ? commands.deleteStyleRule(n.rule)
-                : commands.removeHeardForm(n.term, n.heard, n.kind === "word"),
-            ),
+          onClick: () => {
+            // One call for the words, so one correction comes off each.
+            commands.removeLearnedNews(
+              payload.filter((n) => n.kind !== "rule"),
+            );
+            payload.forEach(
+              (n) => n.kind === "rule" && commands.deleteStyleRule(n.rule),
+            );
+          },
         },
       }),
     );
