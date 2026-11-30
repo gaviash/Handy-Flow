@@ -990,7 +990,8 @@
           "learned": "appris",
           "deleteWord": "Supprimer {{word}}",
           "emptyAll": "Aucun mot pour l'instant : ajoutez-en un ci-dessus, ou corrigez une dictée.",
-          "readError": "Impossible de lire les mots."
+          "readError": "Impossible de lire les mots.",
+          "loading": "Chargement…"
         },
         "notice": "Appris : {{terms}}",
         "undo": "Annuler",

@@ -24,11 +24,15 @@ export function useLearning() {
   const [stats, setStats] = useState<LearningStats | null>(null);
   const refresh = () =>
     Promise.all([
-      commands
-        .getLearnedWords()
-        .then((r) => {
+      // Memory that couldn't be read at start still lists the user's words,
+      // but says so.
+      Promise.all([
+        commands.getLearnedWords(),
+        commands.learningMemoryUnreadable(),
+      ])
+        .then(([r, unreadable]) => {
           setRows(r);
-          setFailed(false);
+          setFailed(unreadable);
         })
         .catch(() => setFailed(true)),
       commands.getStyleRules().then(setRules),

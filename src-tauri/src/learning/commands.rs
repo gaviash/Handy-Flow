@@ -192,6 +192,14 @@ pub async fn correct_from_history(
 }
 
 /// EX-7.2: what learning decided over the last 30 days.
+/// The memory couldn't be read at start: the Words page says so.
+#[tauri::command]
+#[specta::specta]
+pub fn learning_memory_unreadable(app: AppHandle) -> bool {
+    // Reading loads the memory first, so the answer is about this start.
+    with_memory(&app, |_| super::store::unreadable())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn get_learning_stats(app: AppHandle) -> LearningStats {
