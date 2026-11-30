@@ -542,7 +542,7 @@ mod tests {
         // Known and active with this form: nothing to ask.
         assert_eq!(memory_guard(&m, &c[0]), Some("known"));
         // The notification's Undo: gone, and refused from now on.
-        drop_form(&mut m, "Jev", "Jeff");
+        drop_form(&mut m, "Jev", "Jeff", true);
         assert!(m.words.is_empty());
         assert_eq!(memory_guard(&m, &c[0]), Some("undone"));
         // Another form of the same word is still welcome.

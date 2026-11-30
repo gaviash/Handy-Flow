@@ -411,9 +411,9 @@ async clearStyleRules() : Promise<Result<null, string>> {
 /**
  * Undoes one heard form of a learned word (the notification's Undo).
  */
-async removeHeardForm(term: string, heard: string) : Promise<Result<null, string>> {
+async removeHeardForm(term: string, heard: string, activated: boolean) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_heard_form", { term, heard }) };
+    return { status: "ok", data: await TAURI_INVOKE("remove_heard_form", { term, heard, activated }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

@@ -145,19 +145,32 @@ pub(crate) fn record_decision(
     if memory_guard(m, &c) == Some("undone") {
         return None;
     }
-    // M2: a refusal waits for a second correction instead of deleting;
-    // a grammar fix never becomes a word, whatever the validator says.
+    // A grammar fix never becomes a word, whatever the validator says.
     if c.kind == WordKind::Misheard && is_grammar_change(&c.heard, &c.term) {
         return None;
+    }
+    if let Decision::Rejected(_) = d {
+        // A refused form never joins a word already in use.
+        if m.words
+            .iter()
+            .any(|w| w.active && same_term(&w.term, &c.term))
+        {
+            return None;
+        }
+        // M2: the refused word waits for the user's second correction, never
+        // for the startup re-validation (EX-5) to ask the validator again.
+        if m.revalidated_at == 0 {
+            m.revalidated_at = now;
+        }
     }
     // The verdict decides whether the word is usable; its kind comes from
     // the candidate, and two common words stay a hint (rule 3).
     let usable = *d == Decision::Active;
-    c.kind = if usable && !both_common(&c) {
-        WordKind::Term
-    } else {
-        WordKind::Misheard
-    };
+    if both_common(&c) {
+        c.kind = WordKind::Misheard;
+    } else if usable {
+        c.kind = WordKind::Term;
+    }
     log::info!(
         "Learned a spelling ({} chars, {:?})",
         c.term.chars().count(),
@@ -265,25 +278,41 @@ pub async fn revalidate_pending(app: AppHandle) {
 
 /// Stores the decided candidates and announces what became usable (F95:
 /// once, grouped, with an undo).
+/// One dictation's verdicts. A word not accepted counts once per dictation:
+/// the same correction made twice in one text is not two corrections.
+pub(crate) fn record_batch(
+    m: &mut Memory,
+    decided: Vec<(Candidate, crate::validator::Decision)>,
+    now: i64,
+) -> Vec<LearnedNews> {
+    use crate::validator::Decision;
+    let mut seen: Vec<String> = Vec::new();
+    decided
+        .into_iter()
+        .filter_map(|(c, d)| {
+            let again = seen.iter().any(|t| same_term(t, &c.term));
+            seen.push(c.term.clone());
+            if again && d != Decision::Active {
+                return None;
+            }
+            let o = match &d {
+                Decision::Active => Outcome::Learned,
+                Decision::Pending => Outcome::Pending,
+                Decision::Rejected(r) => Outcome::Rejected(r),
+            };
+            note(m, o, now);
+            record_decision(m, c, &d, now)
+        })
+        .collect()
+}
+
 pub(super) fn record_decisions(
     app: &AppHandle,
     decided: Vec<(Candidate, crate::validator::Decision)>,
 ) -> Vec<LearnedNews> {
     let now = chrono::Utc::now().timestamp();
     let news: Vec<LearnedNews> = with_memory(app, |m| {
-        let news = decided
-            .into_iter()
-            .filter_map(|(c, d)| {
-                use crate::validator::Decision;
-                let o = match &d {
-                    Decision::Active => Outcome::Learned,
-                    Decision::Pending => Outcome::Pending,
-                    Decision::Rejected(r) => Outcome::Rejected(r),
-                };
-                note(m, o, now);
-                record_decision(m, c, &d, now)
-            })
-            .collect();
+        let news = record_batch(m, decided, now);
         if save(app, m).is_ok() {
             news
         } else {
@@ -401,7 +430,10 @@ mod tests {
         use crate::validator::Decision;
         let mut m = Memory::default();
         let c = cand("polisses", "polish", WordKind::Misheard);
-        assert_eq!(record_decision(&mut m, c.clone(), &Decision::Rejected("refused"), 0), None);
+        assert_eq!(
+            record_decision(&mut m, c.clone(), &Decision::Rejected("refused"), 0),
+            None
+        );
         assert_eq!(m.words.len(), 1);
         assert!(!m.words[0].active);
         let news = record_decision(&mut m, c, &Decision::Rejected("refused"), 1);
@@ -410,11 +442,74 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_form_of_a_known_word_changes_nothing() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        record_decision(
+            &mut m,
+            cand("Quen", "Qwen", WordKind::Term),
+            &Decision::Active,
+            0,
+        );
+        let before = m.words.clone();
+        let refused = cand("Zorblax", "Qwen", WordKind::Term);
+        assert_eq!(
+            record_decision(&mut m, refused, &Decision::Rejected("refused"), 1),
+            None
+        );
+        assert_eq!(m.words, before);
+        assert_eq!(
+            crate::learning::replace_heard("Teste Zorblax", &m.words),
+            "Teste Zorblax"
+        );
+    }
+
+    #[test]
+    fn one_dictation_counts_once_per_word() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let refused = |heard| {
+            (
+                cand(heard, "specs", WordKind::Misheard),
+                Decision::Rejected("refused"),
+            )
+        };
+        assert!(record_batch(&mut m, vec![refused("spikes"), refused("spics")], 0).is_empty());
+        assert_eq!((m.words[0].count, m.words[0].active), (1, false));
+    }
+
+    #[test]
+    fn a_refused_name_survives_pruning() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let c = cand("vu", "Vue", WordKind::Term);
+        record_decision(&mut m, c.clone(), &Decision::Rejected("refused"), 0);
+        crate::learning::prune(&mut m, 0);
+        assert_eq!(m.words.len(), 1);
+        assert!(!m.words[0].active);
+        assert!(record_decision(&mut m, c, &Decision::Rejected("refused"), 1).is_some());
+        assert_eq!((m.words[0].active, m.words[0].kind), (true, WordKind::Term));
+    }
+
+    #[test]
+    fn a_refused_word_is_never_asked_again_at_startup() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let c = cand("polisses", "polish", WordKind::Misheard);
+        record_decision(&mut m, c, &Decision::Rejected("refused"), 7);
+        assert!(pending_candidates(&m).is_empty());
+    }
+
+    #[test]
     fn a_grammar_pair_never_activates() {
         use crate::validator::Decision;
         let mut m = Memory::default();
         let c = cand("et", "est", WordKind::Misheard);
-        for d in [Decision::Rejected("refused"), Decision::Rejected("refused"), Decision::Active] {
+        for d in [
+            Decision::Rejected("refused"),
+            Decision::Rejected("refused"),
+            Decision::Active,
+        ] {
             assert_eq!(record_decision(&mut m, c.clone(), &d, 0), None);
         }
         assert!(m.words.is_empty());
@@ -424,10 +519,16 @@ mod tests {
     fn an_accepted_common_pair_stays_misheard() {
         use crate::validator::Decision;
         let mut m = Memory::default();
-        let c = super::super::words::candidates("Les modes du jeu marchent.", "Les mods du jeu marchent.");
+        let c = super::super::words::candidates(
+            "Les modes du jeu marchent.",
+            "Les mods du jeu marchent.",
+        );
         assert_eq!(c.len(), 1);
         assert!(record_decision(&mut m, c[0].clone(), &Decision::Active, 0).is_some());
-        assert_eq!((m.words[0].active, m.words[0].kind), (true, WordKind::Misheard));
+        assert_eq!(
+            (m.words[0].active, m.words[0].kind),
+            (true, WordKind::Misheard)
+        );
         assert_eq!(
             crate::learning::replace_heard("Les modes du jeu.", &m.words),
             "Les modes du jeu."
@@ -438,7 +539,10 @@ mod tests {
     fn a_capitalised_name_is_not_common() {
         use crate::validator::Decision;
         let mut m = Memory::default();
-        let c = super::super::words::candidates("J'ai parlé à Stéphane hier.", "J'ai parlé à Stefan hier.");
+        let c = super::super::words::candidates(
+            "J'ai parlé à Stéphane hier.",
+            "J'ai parlé à Stefan hier.",
+        );
         assert_eq!(c.len(), 1);
         record_decision(&mut m, c[0].clone(), &Decision::Active, 0);
         assert_eq!((m.words[0].active, m.words[0].kind), (true, WordKind::Term));
@@ -448,15 +552,24 @@ mod tests {
     fn a_sentence_start_capital_is_still_common() {
         use crate::validator::Decision;
         let mut m = Memory::default();
-        let c = super::super::words::candidates("Modes installés, le jeu démarre.", "Mods installés, le jeu démarre.");
+        let c = super::super::words::candidates(
+            "Modes installés, le jeu démarre.",
+            "Mods installés, le jeu démarre.",
+        );
         assert_eq!(c.len(), 1);
         record_decision(&mut m, c[0].clone(), &Decision::Active, 0);
-        assert_eq!((m.words[0].active, m.words[0].kind), (true, WordKind::Misheard));
+        assert_eq!(
+            (m.words[0].active, m.words[0].kind),
+            (true, WordKind::Misheard)
+        );
     }
 
     #[test]
     fn vu_to_vue_is_still_learned() {
-        let c = super::super::words::candidates("J'utilise vu pour le front.", "J'utilise Vue pour le front.");
+        let c = super::super::words::candidates(
+            "J'utilise vu pour le front.",
+            "J'utilise Vue pour le front.",
+        );
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].kind, WordKind::Term);
     }

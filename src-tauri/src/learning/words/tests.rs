@@ -41,7 +41,7 @@ fn undoing_an_activation_keeps_the_forms_learned_before() {
         panic!("{news:?}");
     };
     // The Undo drops this pair only, and the word is pending again.
-    drop_form(&mut m, &term, &heard);
+    drop_form(&mut m, &term, &heard, true);
     assert_eq!(m.words[0].heard, vec!["Bérénisse"]);
     assert!(!m.words[0].active);
 }
@@ -390,9 +390,9 @@ fn undo_a_new_form_keeps_the_word() {
         heard: "Quinn".into(),
     };
     assert_eq!(record_word(&mut m, &c("Quinn"), 1), Some(form));
-    drop_form(&mut m, "Qwen", "Quinn");
+    drop_form(&mut m, "Qwen", "Quinn", false);
     assert_eq!(m.words[0].heard, vec!["Quen"]);
-    drop_form(&mut m, "qwen", "quen");
+    drop_form(&mut m, "qwen", "quen", true);
     assert!(m.words.is_empty());
 }
 
@@ -563,4 +563,20 @@ fn alignment_skips_identical_ends() {
             (Tag::Same, Some(3), Some(4)),
         ]
     );
+}
+
+#[test]
+fn undoing_a_new_form_keeps_an_accepted_hint_usable() {
+    let mut m = Memory::default();
+    let hint = |heard: &str| Candidate {
+        term: "mods".into(),
+        heard: heard.into(),
+        kind: WordKind::Misheard,
+    };
+    record_word_as(&mut m, &hint("modes"), true, 0);
+    let news = record_word_as(&mut m, &hint("moods"), true, 1);
+    assert!(matches!(news, Some(LearnedNews::Form { .. })));
+    drop_form(&mut m, "mods", "moods", false);
+    assert_eq!(m.words[0].heard, vec!["modes"]);
+    assert!(m.words[0].active);
 }

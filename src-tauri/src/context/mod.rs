@@ -1122,7 +1122,13 @@ mod tests {
         );
         assert_eq!(
             terms,
-            v(&["Quorvantis", "Gavriel", "Handy Flow", "Claude (heard as \"Cloud\")", "Qwen"])
+            v(&[
+                "Quorvantis",
+                "Gavriel",
+                "Handy Flow",
+                "Claude (heard as \"Cloud\")",
+                "Qwen"
+            ])
         );
     }
 
