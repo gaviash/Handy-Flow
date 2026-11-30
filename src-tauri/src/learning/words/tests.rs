@@ -1098,7 +1098,7 @@ fn a_formula_is_said_to_the_rewrite_and_never_to_whisper() {
     assert!(asr_terms(&words).is_empty());
     assert_eq!(
         relevant_terms(&words, "crée un point MD", "", 0, 80),
-        vec![r#".md (said as "point MD")"#]
+        vec![r#".md (heard as "point MD")"#]
     );
     assert!(relevant_terms(&words, "bonjour", "", 0, 80).is_empty());
 }
@@ -1122,4 +1122,58 @@ fn accented_names_are_replaced() {
     assert_eq!(replace_heard("Merci Eloh.", &m.words), "Merci Élo.");
     let fixed = crate::audio_toolkit::apply_custom_words("merci elo", &list(&["Élo"]), 0.18);
     assert_eq!(fixed, "merci Élo");
+}
+
+#[test]
+fn a_name_with_a_dot_inside_stays_a_name() {
+    let c = super::candidates(
+        "Demain j'installe Node Jay S sur le serveur.",
+        "Demain j'installe Node.js sur le serveur.",
+    );
+    assert_eq!(c[0].kind, WordKind::Term);
+    let c = super::candidates("Tape point MD ici.", "Tape (.md) ici.");
+    assert_eq!((c[0].term.as_str(), c[0].kind), (".md", WordKind::Spoken));
+}
+
+#[test]
+fn a_formula_hint_needs_the_formula_itself() {
+    use crate::recall::relevant_terms;
+    let words = vec![
+        spoken("point MD", ".md", 2),
+        spoken("slash alpha bravo", "/alpha/bravo", 2),
+    ];
+    assert!(relevant_terms(&words, "c'est un point MDR", "", 0, 80).is_empty());
+    assert_eq!(
+        relevant_terms(&words, "tape slash alpha bravo", "", 0, 80),
+        vec![r#"/alpha/bravo (heard as "slash alpha bravo")"#]
+    );
+}
+
+#[test]
+fn a_formula_needs_two_corrections_not_a_paste() {
+    let mut w = spoken("point MD", ".md", 1);
+    w.used = 1;
+    assert!(spoken_forms(&[w], "crée un point MD").is_empty());
+}
+
+#[test]
+fn a_written_formula_is_left_alone_by_learned_names() {
+    let words = vec![
+        spoken("slash corvanti", "/corvanti", 2),
+        word("Corvantix", "corvanti", 2, 0, WordKind::Term, true),
+    ];
+    assert_eq!(
+        written_locally(&words, "tape slash corvanti puis corvanti"),
+        "tape /corvanti puis Corvantix"
+    );
+}
+
+#[test]
+fn an_accented_everyday_word_keeps_its_meaning() {
+    let fixed = crate::audio_toolkit::apply_custom_words(
+        "Le pécheur se repent.",
+        &list(&["pêcheur"]),
+        0.18,
+    );
+    assert_eq!(fixed, "Le pécheur se repent.");
 }
