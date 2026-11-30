@@ -250,6 +250,7 @@ pub(crate) fn apply_revalidation(
 /// EX-5: once after startup, the words still pending go to the validator.
 pub async fn revalidate_pending(app: AppHandle) {
     let now = chrono::Utc::now().timestamp();
+    let epoch = super::epoch();
     let sent = with_memory(&app, |m| {
         let sent = pending_candidates(m);
         if sent.is_empty() && m.revalidated_at == 0 {
@@ -263,6 +264,9 @@ pub async fn revalidate_pending(app: AppHandle) {
     }
     let reply = crate::validator::ask(&app, crate::validator::message("", "", &sent)).await;
     let news = with_memory(&app, |m| {
+        if epoch != super::epoch() {
+            return Vec::new();
+        }
         let news = apply_revalidation(m, &sent, reply.as_deref(), now);
         if reply.is_some() {
             if save(&app, m).is_err() {
@@ -347,9 +351,14 @@ pub(super) fn record_decisions(
     app: &AppHandle,
     decided: Vec<(Candidate, crate::validator::Decision)>,
     app_name: &str,
+    epoch: u64,
 ) -> Vec<LearnedNews> {
     let now = chrono::Utc::now().timestamp();
     let news: Vec<LearnedNews> = with_memory(app, |m| {
+        // Asked before "Forget all": the answer is outdated.
+        if epoch != super::epoch() {
+            return Vec::new();
+        }
         let news = record_batch(m, decided, app_name, now);
         if save(app, m).is_ok() {
             news
@@ -640,16 +649,44 @@ mod tests {
         s.learning_enabled = true;
         s.context_send_enabled = true;
         s.rewrite_context.screen = true;
+        s.context_enabled = true;
         assert!(crate::learning::context_allowed(&s));
-        for off in 0..3 {
+        for off in 0..4 {
             let mut t = s.clone();
             match off {
                 0 => t.learning_enabled = false,
                 1 => t.context_send_enabled = false,
+                2 => t.context_enabled = false,
                 _ => t.rewrite_context.screen = false,
             }
             assert!(!crate::learning::context_allowed(&t));
         }
+    }
+
+    #[test]
+    fn an_excluded_destination_is_known_by_its_label() {
+        let mut s = crate::settings::AppSettings::default();
+        s.context_excluded_apps = vec!["keepass.exe".into()];
+        s.context_excluded_domains = vec!["bank.com".into()];
+        let excluded = |label| crate::learning::destination_excluded(label, &s);
+        assert!(excluded("chrome.exe · bank.com"));
+        assert!(excluded("KeePass.exe"));
+        assert!(!excluded("chrome.exe · claude.ai"));
+        assert!(!excluded(""));
+    }
+
+    #[test]
+    fn a_dictation_counts_once_across_field_and_history() {
+        assert!(crate::learning::first_correction(9_001, "Mods"));
+        assert!(!crate::learning::first_correction(9_001, "mods"));
+        assert!(crate::learning::first_correction(9_002, "mods"));
+    }
+
+    #[test]
+    fn forgetting_all_outdates_answers_still_coming() {
+        let before = crate::learning::epoch();
+        crate::learning::forget_epoch();
+        assert_ne!(crate::learning::epoch(), before);
     }
 
     #[test]

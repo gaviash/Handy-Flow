@@ -23,29 +23,14 @@ fn build_match_key(word: &str) -> String {
         .collect()
 }
 
-/// An everyday word written with other accents ("pécheur" for a custom
-/// "pêcheur") is another word: it keeps its meaning.
-fn accent_only_change(words: &[&str], replacement: &str) -> bool {
-    let said: String = words
+/// Words written with accents stay out of the fuzzy pass, as before accents
+/// were folded ("développeur", "pécheur", "l'été" keep their meaning): only
+/// custom words with accents (Élo) gained it, matched by plain words.
+fn accented(words: &[&str]) -> bool {
+    // Letters only: CJK or typographic punctuation around a word is no accent.
+    words
         .iter()
-        .flat_map(|w| w.chars().filter(|c| c.is_alphanumeric()))
-        .flat_map(char::to_lowercase)
-        .collect();
-    let custom: String = replacement
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .flat_map(char::to_lowercase)
-        .collect();
-    // Each word as written, elision included: "l'été" is "été".
-    let everyday = words.iter().all(|w| {
-        crate::lexicon::is_common(w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\''))
-    });
-    said != custom
-        && said
-            .chars()
-            .map(fold_accent)
-            .eq(custom.chars().map(fold_accent))
-        && everyday
+        .any(|w| w.chars().any(|c| c.is_alphabetic() && !c.is_ascii()))
 }
 
 /// "élo" and "Élo" compare as "elo": an accent must not keep a custom word
@@ -239,7 +224,7 @@ pub fn apply_custom_words(text: &str, custom_words: &[String], threshold: f64) -
 
             if let Some((replacement, score)) =
                 find_best_match(&ngram, custom_words, &custom_word_match_keys, threshold)
-                    .filter(|(r, _)| !accent_only_change(ngram_words, r))
+                    .filter(|_| !accented(ngram_words))
             {
                 let is_better = best_match
                     .as_ref()

@@ -220,7 +220,18 @@ pub async fn validate(
     kept: &str,
     cands: Vec<Candidate>,
 ) -> Vec<(Candidate, Decision)> {
-    let reply = ask(app, message(inserted, kept, &cands)).await;
+    validate_while(app, inserted, kept, cands, &|| true).await
+}
+
+/// [`validate`], each try only while `still` holds.
+pub async fn validate_while(
+    app: &AppHandle,
+    inserted: &str,
+    kept: &str,
+    cands: Vec<Candidate>,
+    still: &(dyn Fn() -> bool + Sync),
+) -> Vec<(Candidate, Decision)> {
+    let reply = ask_while(app, message(inserted, kept, &cands), still).await;
     decide(cands, reply.as_deref())
 }
 
