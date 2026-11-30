@@ -45,8 +45,9 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
   );
   const learningOn = getSetting("learning_enabled") ?? true;
   const asr = getSetting("asr_context");
-  const mine = learning.rows.filter((r) => r.word.source === "manual").length;
-  const pending = learning.rows.filter((r) => !r.word.active).length;
+  const rows = learning.rows ?? [];
+  const mine = rows.filter((r) => r.word.source === "manual").length;
+  const pending = rows.filter((r) => !r.word.active).length;
   // A model that does not reason is usable, but makes more mistakes.
   const noReasoning =
     !!validator && !validator.problem && !validator.model_reasons;
@@ -65,6 +66,7 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
       <SettingsGroup>
         <Words
           rows={learning.rows}
+          failed={learning.failed}
           stats={learning.stats}
           refresh={learning.refresh}
         />
@@ -107,7 +109,7 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
         tone={learningOn ? "ok" : "off"}
         title={t(v(learningOn ? "statusOn" : "statusPaused"), {
           custom: mine,
-          learned: learning.rows.length - mine,
+          learned: rows.length - mine,
         })}
       />
       <SettingsGroup>
@@ -140,7 +142,7 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
           icon={BookA}
           title={t(v("words"))}
           summary={t(v("learnedSummary"), {
-            count: learning.rows.length,
+            count: rows.length,
             pending,
           })}
           onOpen={() => sub.show("words")}

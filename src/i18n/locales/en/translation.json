@@ -986,7 +986,11 @@
           "said": "said: {{heard}}",
           "mine": "added by you",
           "exportAll": "Export all (JSON)",
-          "clearLearned": "Forget learned words"
+          "clearLearned": "Forget learned words",
+          "learned": "learned",
+          "deleteWord": "Delete {{word}}",
+          "emptyAll": "No words yet: add one above, or correct a dictation.",
+          "readError": "Couldn't read the words."
         },
         "notice": "Learned: {{terms}}",
         "undo": "Undo",
