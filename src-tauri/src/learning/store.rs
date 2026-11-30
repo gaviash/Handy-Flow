@@ -98,6 +98,10 @@ pub struct Memory {
     /// Pairs the user undid, `(heard, term)` lowercased: never learned again (EX-6.2).
     #[serde(default)]
     pub refused: Vec<(String, String)>,
+    /// Terms the validator refused as context words (N11), lowercased: never
+    /// asked again from the screen; a correction still teaches them.
+    #[serde(default)]
+    pub context_refused: Vec<String>,
     /// What learning decided over the last 30 days (EX-7.2).
     #[serde(default)]
     pub events: Vec<Event>,
