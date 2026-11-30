@@ -457,6 +457,7 @@ fn load_or_default(app: &AppHandle) -> Memory {
     match result {
         Ok((memory, backup)) => {
             if let Some(backup) = backup {
+                MEMORY_SET_ASIDE.store(true, Ordering::SeqCst);
                 log::warn!(
                     "Unreadable learned memory preserved at {}",
                     backup.display()
@@ -488,11 +489,14 @@ fn load_or_default(app: &AppHandle) -> Memory {
     }
 }
 
-/// The memory on disk couldn't be read at start: what is shown is a stand-in
-/// (the user's words only), and nothing is written over the file.
+/// The memory on disk couldn't be read at start, whether it was set aside
+/// (`learned.bad-…`) or left untouched: what is shown is a stand-in.
 pub(super) fn unreadable() -> bool {
-    MEMORY_UNSAFE_TO_SAVE.load(Ordering::SeqCst)
+    MEMORY_UNSAFE_TO_SAVE.load(Ordering::SeqCst) || MEMORY_SET_ASIDE.load(Ordering::SeqCst)
 }
+
+/// The memory file was unreadable and set aside at start.
+static MEMORY_SET_ASIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub(super) fn save(app: &AppHandle, m: &mut Memory) -> Result<(), String> {
     let result = if MEMORY_UNSAFE_TO_SAVE.load(Ordering::SeqCst) {

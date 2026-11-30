@@ -990,7 +990,7 @@
           "learned": "learned",
           "deleteWord": "Delete {{word}}",
           "emptyAll": "No words yet: add one above, or correct a dictation.",
-          "readError": "Couldn't read the words.",
+          "readError": "Couldn't read the saved words (the file is kept). Your own words are still used.",
           "loading": "Loading…"
         },
         "notice": "Learned: {{terms}}",
