@@ -4,7 +4,7 @@
 
 **Branchement (plan 16).** Détection des candidats, dictionnaire et listes de mots dans `learning/words.rs` ; validation et annonce dans `learning/verdicts.rs` ; données (`Memory`, `Learned`, `Source`, `WordKind`) et migration dans `learning/store.rs` ; commandes dans `learning/commands.rs`. Le vocabulaire envoyé à l'ASR reste lu par `TranscriptionManager` via `learning::plain_terms`. Toute logique nouvelle est une fonction sur `&mut Memory` et `now` (voir `AGENTS.md`).
 
-Idées : K3, M1 à M5, W7, W8, W33, H8, V8. Dépend du plan 3. Durée : 4 à 5 j pour les tâches 0 à 7 (estimation du 30/11), plus le lot séparé de la tâche 8. Rien n'est codé.
+Idées : K3, M1 à M5, W7, W8, W33, H8, V8. Dépend du plan 3. Durée : 4 à 5 j pour les tâches 0 à 7 (estimation du 30/11), plus le lot séparé de la tâche 8. Tâches 0 à 6 codées le 30/11–01/12.
 **Goal :** des mots appris une fois, gardés, utilisés à bon escient. **Architecture :** une seule liste `Learned` avec trois sortes (mot, mal entendu, dit → écrit). **Tech Stack :** Rust, DPAPI, React.
 
 ## A. But
@@ -81,7 +81,7 @@ Branche `feat/mots`, créée depuis `main` à jour (le plan précédent y est fu
 
 ## I. Tâches (réécrites le 30/11)
 
-Réécrites après les décisions du 30/11 ; elles remplacent les tâches du 25/11. Ordre : chaque tâche s'appuie sur la précédente. Chemins relatifs à `src-tauri/src/`. Rien n'est codé.
+**État au 01/12 : tâches 0 à 6 faites, fusionnées dans `main` (`d118c4e`) ; page « Mots » unique ajoutée à ta demande. Manquent le benchmark (labo de prompt de la tâche 3, banc de la tâche 8), la tâche 7 (release, installation, essai) et la tâche 8. Détail : `00-SUIVI.md`, « Plan 4 ».** Réécrites après les décisions du 30/11 ; elles remplacent les tâches du 25/11. Ordre : chaque tâche s'appuie sur la précédente. Chemins relatifs à `src-tauri/src/`. Rien n'est codé.
 
 **Décisions du 30/11 qui fixent ce qui suit** : règle 1 abandonnée ; mot écrit tout de suite avec « Annuler » exact (comportement actuel, l'ancienne tâche 3 « annonce puis écriture » est supprimée) ; « mot courant » = la règle actuelle `looks_like_term` (majuscule hors début de phrase, chiffre, `_`, `.`) ; « dit → écrit » remplacé localement sans reformulation, formules confirmées seulement ; `clef-omni` dans un lot séparé (tâche 8) ; N4, N6, N7, N14, N15 en section K.
 
