@@ -1372,3 +1372,32 @@ fn an_unreadable_line_is_skipped_not_fatal() {
     assert_eq!(text, "Qwen ; Quen\nClaude\n");
     assert_eq!(bad, 1);
 }
+
+#[test]
+fn an_everyday_word_is_not_given_a_custom_accent() {
+    let custom = list(&["sûr", "Élo"]);
+    let fix = |t: &str| crate::audio_toolkit::apply_custom_words(t, &custom, 0.18);
+    assert_eq!(fix("Il est sur la table."), "Il est sur la table.");
+    assert_eq!(fix("merci elo"), "merci Élo");
+}
+
+#[test]
+fn a_history_correction_stays_within_the_judged_length() {
+    let text = format!("{}Jeff", "ab ".repeat(1_332));
+    assert_eq!(text.chars().count(), 4_000);
+    assert!(history_correction(&text, "Jeff", "Jeffren").is_none());
+}
+
+#[test]
+fn several_forms_of_a_word_in_one_dictation_all_go() {
+    let mut admitted = Vec::new();
+    assert!(crate::learning::admit(Some(9_101), "Qwen", &mut admitted));
+    assert!(crate::learning::admit(Some(9_101), "Qwen", &mut admitted));
+    // The next look at the same dictation: already counted.
+    assert!(!crate::learning::admit(
+        Some(9_101),
+        "qwen",
+        &mut Vec::new()
+    ));
+    assert!(crate::learning::admit(None, "Qwen", &mut Vec::new()));
+}

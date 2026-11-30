@@ -33,6 +33,28 @@ fn accented(words: &[&str]) -> bool {
         .any(|w| w.chars().any(|c| c.is_alphabetic() && !c.is_ascii()))
 }
 
+/// An everyday word that only lacks the custom word's accents is another
+/// word ("sur" is not a custom "sûr"): it keeps its meaning.
+fn accent_only_change(words: &[&str], replacement: &str) -> bool {
+    let letters = |s: &str| -> String {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let said: String = words.iter().map(|w| letters(w)).collect();
+    let custom = letters(replacement);
+    let everyday = words.iter().all(|w| {
+        crate::lexicon::is_common(w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\''))
+    });
+    said != custom
+        && said
+            .chars()
+            .map(fold_accent)
+            .eq(custom.chars().map(fold_accent))
+        && everyday
+}
+
 /// "élo" and "Élo" compare as "elo": an accent must not keep a custom word
 /// out of the ASCII matcher (Bérénice, Élo).
 // shortcut: Latin-1 vowels, ç, ñ and ÿ only; upgrade to a Unicode
@@ -224,7 +246,7 @@ pub fn apply_custom_words(text: &str, custom_words: &[String], threshold: f64) -
 
             if let Some((replacement, score)) =
                 find_best_match(&ngram, custom_words, &custom_word_match_keys, threshold)
-                    .filter(|_| !accented(ngram_words))
+                    .filter(|(r, _)| !accented(ngram_words) && !accent_only_change(ngram_words, r))
             {
                 let is_better = best_match
                     .as_ref()

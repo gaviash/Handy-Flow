@@ -1101,16 +1101,16 @@ pub(crate) fn history_correction(
 ) -> Option<(Candidate, String)> {
     let (heard, term) = (heard.trim(), term.trim());
     // Past the judged length, a dictation is not sent (as in the field).
-    if heard.is_empty()
-        || term.is_empty()
-        || heard == term
-        || text.chars().count() > super::text::JUDGED_CHARS
-    {
+    if heard.is_empty() || term.is_empty() || heard == term {
         return None;
     }
     let re = regex::Regex::new(&format!(r"\b{}\b", regex::escape(heard))).ok()?;
     let found = re.find(text)?;
     let fixed = format!("{}{term}{}", &text[..found.start()], &text[found.end()..]);
+    // Both versions within the judged length, as in the field.
+    if !super::text::worth_judging(text, &fixed) {
+        return None;
+    }
     let c = local_candidates(text, &fixed)
         .into_iter()
         .find_map(|l| match l {
