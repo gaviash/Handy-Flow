@@ -48,7 +48,7 @@ Branche locale `feat/mots`, depuis `main` (`55be350`), exécutée en natif par C
 3. **Mots à l'essai** : un mot appris sans correction (signaux A et B) n'est envoyé ni à Whisper ni au LLM avant 3 dictées gardées, une correction ou « Valider ».
 4. **Apprendre davantage** : « de me → dummy » (validateur seul juge) ; signaux A et B depuis l'écran, termes seuls envoyés au validateur, jamais le texte, arrêt dès que tu coupes l'écran ou l'apprentissage.
 5. **Dit → écrit** : « point MD » → « .md », « slash help » → « /help » ; jamais envoyé à Whisper ; le prompt de reformulation est inchangé.
-6. **Écran** : formes entendues et formules dans « Mots personnels », import et export texte, états des mots appris (en attente, à l'essai, appris du contexte, Valider), « Corriger un mot » depuis l'historique (jamais une dictée privée).
+6. **Écran** : une seule page « Mots » (tes mots d'abord, puis les appris, chacun avec son état : ajouté par vous, appris, en attente, à l'essai + Valider, appris du contexte), formes entendues et formules, import et export texte, « Oublier les mots appris » (tes mots restent), liste à jour à chaque changement ; « Corriger un mot » depuis l'historique (jamais une dictée privée).
 
 **Décisions prises en codant (à connaître)**
 - Groupe 2 de N6 (mots proches en tête) **retiré** en attendant le labo de prompt : l'ordre des noms envoyés au LLM est celui d'aujourd'hui.
