@@ -746,7 +746,28 @@
         "placeholder": "Lägg till ett ord",
         "add": "Lägg till",
         "remove": "Ta bort {{word}}",
-        "duplicate": "\"{{word}}\" finns redan"
+        "duplicate": "\"{{word}}\" finns redan",
+        "kindLabel": "Kind of word",
+        "kindWord": "Word",
+        "kindSpoken": "Said → written",
+        "heardPlaceholder": "Heard as (optional, commas)",
+        "writtenPlaceholder": "Written as (.md)",
+        "saidPlaceholder": "Said as (point MD)",
+        "heard": "heard as: {{heard}}",
+        "said": "said: {{heard}}",
+        "commonWarning": "Everyday word, also said for itself: {{forms}}",
+        "errors": {
+          "empty": "Type the word first.",
+          "too_long": "50 characters at most per field.",
+          "too_many_forms": "10 heard forms at most per word.",
+          "contradicts": "Already learned the other way round: {{word}}.",
+          "no_form": "A formula needs what is said."
+        },
+        "import": "Import list",
+        "export": "Export list",
+        "imported": "{{added}} added, {{skipped}} skipped",
+        "importError": "Couldn't read the list.",
+        "exportError": "Couldn't write the list."
       },
       "voiceActivityDetection": {
         "title": "Filtrera tystnad",
@@ -956,7 +977,11 @@
           "export": "Export",
           "confirmClear": "Clear all learned words?",
           "expires": "Forgotten on {{date}} unless you dictate it again",
-          "exportError": "Couldn't export what Handy Flow learned."
+          "exportError": "Couldn't export what Handy Flow learned.",
+          "onTrial": "on trial",
+          "fromContext": "learned from context",
+          "confirm": "Confirm",
+          "said": "said: {{heard}}"
         },
         "notice": "Learned: {{terms}}",
         "undo": "Undo",
@@ -1093,6 +1118,21 @@
         "excluded": "Not watched: excluded app",
         "learning_off": "Not watched: learning off",
         "no_paste": "Not watched: nothing pasted"
+      },
+      "correct": {
+        "action": "Correct a word",
+        "heard": "Word as written",
+        "term": "Right spelling",
+        "send": "Learn",
+        "cancel": "Cancel",
+        "sent": "Sent for learning: {{term}}",
+        "errors": {
+          "private": "A private dictation teaches nothing.",
+          "nothing_to_learn": "Nothing to learn from this change.",
+          "learning_off": "Learning is off.",
+          "missing": "This dictation no longer exists.",
+          "failed": "Couldn't send the correction."
+        }
       }
     },
     "debug": {

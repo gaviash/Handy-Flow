@@ -29,13 +29,13 @@ test("undo removes only what was announced", async ({ page }) => {
   await expect
     .poll(async () => (await mock.calls()).map((c) => c.cmd))
     .toEqual(
-      expect.arrayContaining(["remove_heard_form", "delete_style_rule"]),
+      expect.arrayContaining(["remove_learned_news", "delete_style_rule"]),
     );
   const calls = await mock.calls();
   expect(calls.map((c) => c.cmd)).not.toContain("delete_learned_word");
-  expect(calls.find((c) => c.cmd === "remove_heard_form")?.args).toEqual({
-    term: "Qwen",
-    heard: "Quinn",
+  // One call for the words: one correction comes off each.
+  expect(calls.find((c) => c.cmd === "remove_learned_news")?.args).toEqual({
+    news: [{ kind: "form", term: "Qwen", heard: "Quinn" }],
   });
 });
 
@@ -218,4 +218,90 @@ test("an automatic validator with nothing to resolve decides locally", async ({
   await expect(
     page.getByText("No model · decided on your PC (lexicon)"),
   ).toBeVisible();
+});
+
+const row = (
+  word: Record<string, unknown>,
+  expires_at: number | null = null,
+) => ({
+  word: { heard: [], count: 1, last_seen: 0, active: true, ...word },
+  expires_at,
+});
+
+test("a word on trial says so and can be confirmed", async ({ page }) => {
+  const mock = await mockTauri(page, {
+    results: {
+      get_learned_words: [
+        row({ term: "Codex Sol", source: "app_context", trial: true }),
+        row({ term: "Raycast", source: "app_context", active: false }, 2e9),
+        row({ term: ".md", kind: "spoken", heard: ["point MD"] }),
+        row({ term: "Gavriel", source: "manual" }),
+      ],
+    },
+  });
+  await openLearning(page, "Learned words");
+  const trial = page.locator("li", { hasText: "Codex Sol" });
+  await expect(trial).toContainText("on trial");
+  await expect(trial).toContainText("learned from context");
+  await expect(page.locator("li", { hasText: "Raycast" })).toContainText(
+    "pending",
+  );
+  await expect(page.locator("li", { hasText: ".md" })).toContainText(
+    "said: point MD",
+  );
+  // The user's own words live on their page.
+  await expect(page.locator("li", { hasText: "Gavriel" })).toHaveCount(0);
+  await trial.getByRole("button", { name: "Confirm" }).click();
+  await expect
+    .poll(
+      async () =>
+        (await mock.calls()).find((c) => c.cmd === "confirm_word")?.args,
+    )
+    .toEqual({ term: "Codex Sol" });
+});
+
+test("a personal word is added with its heard forms, a formula with what is said", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, {
+    results: {
+      get_learned_words: [
+        row({ term: "Qwen", source: "manual", heard: ["Quen"] }),
+        row({
+          term: ".md",
+          source: "manual",
+          kind: "spoken",
+          heard: ["point MD"],
+        }),
+      ],
+    },
+  });
+  await openLearning(page, "Personal words");
+  await expect(page.locator("li", { hasText: "Qwen" })).toContainText(
+    "heard as: Quen",
+  );
+  await expect(page.locator("li", { hasText: ".md" })).toContainText(
+    "said: point MD",
+  );
+  await page.getByPlaceholder("Add a word").fill("Claude");
+  await page
+    .getByPlaceholder("Heard as (optional, commas)")
+    .fill("Cloud, Klode");
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await expect
+    .poll(
+      async () =>
+        (await mock.calls()).find((c) => c.cmd === "add_user_word")?.args,
+    )
+    .toEqual({ term: "Claude", heard: ["Cloud", "Klode"], kind: "term" });
+  // A formula can't be added without what is said.
+  await page.getByRole("radio", { name: "Said → written" }).click();
+  await page.getByPlaceholder("Written as (.md)").fill(".env");
+  await expect(
+    page.getByRole("button", { name: "Add", exact: true }),
+  ).toBeDisabled();
+  await page.getByPlaceholder("Said as (point MD)").fill("point env");
+  await expect(
+    page.getByRole("button", { name: "Add", exact: true }),
+  ).toBeEnabled();
 });
