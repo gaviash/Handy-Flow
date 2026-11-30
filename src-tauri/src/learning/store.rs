@@ -488,6 +488,12 @@ fn load_or_default(app: &AppHandle) -> Memory {
     }
 }
 
+/// The memory on disk couldn't be read at start: what is shown is a stand-in
+/// (the user's words only), and nothing is written over the file.
+pub(super) fn unreadable() -> bool {
+    MEMORY_UNSAFE_TO_SAVE.load(Ordering::SeqCst)
+}
+
 pub(super) fn save(app: &AppHandle, m: &mut Memory) -> Result<(), String> {
     let result = if MEMORY_UNSAFE_TO_SAVE.load(Ordering::SeqCst) {
         Err("Learned memory could not be safely loaded".to_string())

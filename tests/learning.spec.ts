@@ -422,3 +422,62 @@ test("the Words page tells an empty list from a failed read", async ({
   await expect(page.getByText("Couldn't read the words.")).toBeVisible();
   await expect(page.getByText(/No words yet/)).toHaveCount(0);
 });
+
+test("undoing one announcement leaves the next one", async ({ page }) => {
+  const mock = await mockTauri(page, { delays: { remove_learned_news: 800 } });
+  await page.goto("/");
+  await mock.emit("learned-words", [
+    { kind: "form", term: "Qwen", heard: "Quinn" },
+  ]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await mock.emit("learned-words", [
+    { kind: "form", term: "Kiro", heard: "Quiro" },
+  ]);
+  await page.waitForTimeout(1_200);
+  await expect(page.getByText(/Learned: Kiro/).first()).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Undo" }).first(),
+  ).toBeVisible();
+});
+
+test("a retried Undo only redoes what failed", async ({ page }) => {
+  const mock = await mockTauri(page);
+  await page.addInitScript(() => {
+    const ipc = (window as any).__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    let failed = false;
+    ipc.invoke = (cmd: string, args: any) => {
+      if (cmd === "delete_style_rule" && args.rule === "B" && !failed) {
+        failed = true;
+        return Promise.reject("disk full");
+      }
+      return invoke(cmd, args);
+    };
+  });
+  await page.goto("/");
+  await mock.emit("learned-words", [
+    { kind: "rule", rule: "A" },
+    { kind: "rule", rule: "B" },
+  ]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+  const deleted = (await mock.calls())
+    .filter((c) => c.cmd === "delete_style_rule")
+    .map((c) => (c.args as { rule: string }).rule);
+  expect(deleted).toEqual(["A", "B"]);
+});
+
+test("the Words page says when memory could not be read", async ({ page }) => {
+  await mockTauri(page, { results: { learning_memory_unreadable: true } });
+  await openLearning(page, "Words");
+  await expect(page.getByText("Couldn't read the words.")).toBeVisible();
+});
+
+test("the Words page says it is loading", async ({ page }) => {
+  await mockTauri(page, { delays: { get_learned_words: 1_500 } });
+  await openLearning(page, "Words");
+  await expect(
+    page.getByRole("status").filter({ hasText: "Loading" }),
+  ).toBeVisible();
+});

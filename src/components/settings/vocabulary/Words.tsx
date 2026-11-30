@@ -214,7 +214,13 @@ export const Words: React.FC<{
             {t(w_("readError"))}
           </p>
         ) : read === null ? (
-          <Spinner />
+          <p
+            role="status"
+            className="flex items-center gap-2 text-sm text-mid-gray"
+          >
+            <Spinner />
+            {t(w_("loading"))}
+          </p>
         ) : sorted.length === 0 ? (
           <div className="py-2 text-center">
             <EmptyMascot page="learned-words" size={36} />

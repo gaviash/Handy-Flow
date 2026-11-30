@@ -775,6 +775,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_transforms_setting,
             commands::history::get_dictation_stats,
             learning::commands::get_learned_words,
+            learning::commands::learning_memory_unreadable,
             learning::commands::get_learning_stats,
             learning::commands::delete_learned_word,
             learning::commands::clear_learned_words,

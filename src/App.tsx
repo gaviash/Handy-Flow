@@ -170,7 +170,36 @@ function App() {
   // Handy Adaptive (F95): learned words, grouped, with an undo.
   useEffect(() => {
     const unlisten = listen<LearnedNews[]>("learned-words", ({ payload }) => {
+      // What is left to undo: the words in one call (one correction off each),
+      // each rule in its own. A retry redoes only what failed.
+      const words = payload.filter((n) => n.kind !== "rule");
+      let left: (() => Promise<{ status: string }>)[] = [
+        ...(words.length > 0 ? [() => commands.removeLearnedNews(words)] : []),
+        ...payload.flatMap((n) =>
+          n.kind === "rule" ? [() => commands.deleteStyleRule(n.rule)] : [],
+        ),
+      ];
       let undoing = false;
+      const action = {
+        label: t("settings.postProcessing.learning.undo"),
+        // Undo exactly what was announced: a form, not its whole word.
+        onClick: async () => {
+          if (undoing) return;
+          undoing = true;
+          const results = await Promise.all(
+            left.map((undo) =>
+              undo().catch(() => ({ status: "error" as const })),
+            ),
+          );
+          left = left.filter((_, i) => results[i].status !== "ok");
+          undoing = false;
+          // Done: this announcement goes, not a newer one shown meanwhile.
+          const store = useNoticeStore.getState();
+          const shown = store.local.find((n) => n.id === "learned-words");
+          if (left.length === 0 && shown?.action === action)
+            store.clearLocal("learned-words");
+        },
+      };
       notify({
         title: t("settings.postProcessing.learning.notice", {
           terms: payload
@@ -179,36 +208,7 @@ function App() {
         }),
         level: "info",
         key: "learned-words",
-        action: {
-          label: t("settings.postProcessing.learning.undo"),
-          // Undo exactly what was announced: a form, not its whole word.
-          onClick: async () => {
-            // One click at a time; the Undo goes once it worked, and stays to
-            // be tried again when the memory could not be written.
-            if (undoing) return;
-            undoing = true;
-            const words = payload.filter((n) => n.kind !== "rule");
-            const results = await Promise.all([
-              words.length > 0
-                ? commands
-                    .removeLearnedNews(words)
-                    .catch(() => ({ status: "error" as const }))
-                : { status: "ok" as const },
-              ...payload.flatMap((n) =>
-                n.kind === "rule"
-                  ? [
-                      commands
-                        .deleteStyleRule(n.rule)
-                        .catch(() => ({ status: "error" as const })),
-                    ]
-                  : [],
-              ),
-            ]);
-            undoing = false;
-            if (results.every((r) => r.status === "ok"))
-              useNoticeStore.getState().clearLocal("learned-words");
-          },
-        },
+        action,
       });
     });
     return () => {
