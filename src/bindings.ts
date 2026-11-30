@@ -2277,7 +2277,11 @@ export type WindowsMicrophonePermissionStatus = { supported: boolean; overall_ac
 /**
  * A name or technical term, or a common word the recognizer mishears.
  */
-export type WordKind = "term" | "misheard"
+export type WordKind = "term" | "misheard" | 
+/**
+ * Rules 12–13: said one way, written another ("point MD" → ".md").
+ */
+"spoken"
 
 /** tauri-specta globals **/
 

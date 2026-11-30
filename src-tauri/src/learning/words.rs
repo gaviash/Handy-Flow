@@ -17,7 +17,17 @@ use super::text::{align, distance, letters, no_real_word, unify, Tag};
 pub fn local_candidates(inserted: &str, fin: &str) -> Vec<Local> {
     let a: Vec<&str> = inserted.split_whitespace().collect();
     let b: Vec<&str> = fin.split_whitespace().collect();
-    let tags = align(&a, &b);
+    let mut tags = align(&a, &b);
+    // "point MD" → ".md": the alignment pairs "MD" with ".md" (same letters);
+    // after a dropped word, a symbol written in front is part of the change.
+    for k in 1..tags.len() {
+        if let (Tag::Same | Tag::Case, Some(i), Some(j)) = tags[k] {
+            let symbol = |w: &str| w.starts_with(['.', '/', '_']);
+            if matches!(tags[k - 1].0, Tag::Del | Tag::Sub) && symbol(b[j]) && !symbol(a[i]) {
+                tags[k].0 = Tag::Sub;
+            }
+        }
+    }
     // Dictated words that changed; text typed after the dictation (Ins) is
     // no rewrite of it.
     let edited = tags
@@ -67,6 +77,24 @@ pub fn local_candidates(inserted: &str, fin: &str) -> Vec<Local> {
             || !(ends_item(&tags[k - 1]) || bounded(tags.get(k)))
         {
             out.push(Local::Guarded("unbounded"));
+            continue;
+        }
+        // Rules 12–13: words said for a written symbol ("point MD" → ".md"),
+        // read before the punctuation trim, which would drop a lone "/".
+        let said = run
+            .iter()
+            .filter_map(|t| t.1)
+            .map(|i| trim(a[i]))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let raw: Vec<&str> = run.iter().filter_map(|t| t.2).map(|j| b[j]).collect();
+        let written = as_written(&raw.join(" "));
+        if is_formula(&said, &written) {
+            out.push(Local::Candidate(Candidate {
+                term: written,
+                heard: said,
+                kind: WordKind::Spoken,
+            }));
             continue;
         }
         let heard = run
@@ -479,6 +507,64 @@ pub(crate) fn context_candidates(
                 heard: String::new(),
                 kind: WordKind::Term,
             });
+        }
+    }
+    out
+}
+
+/// A written form without the sentence's punctuation around it: ".md." at
+/// a sentence end is ".md".
+fn as_written(w: &str) -> String {
+    let w = w
+        .trim_start_matches(['(', '"', '«', '“'])
+        .trim_end_matches([',', ';', ':', '!', '?', ')', '"', '»', '”']);
+    let w = match w.strip_suffix('.') {
+        Some(rest) if rest.chars().any(char::is_alphanumeric) => rest,
+        _ => w,
+    };
+    w.to_string()
+}
+
+/// Rule 12: several spoken words written as one form holding a dot, a slash
+/// or an underscore. A single word ("slash" → "/") is only added by hand
+/// (rule 13); a name with a digit ("GPT-4") stays a name.
+fn is_formula(said: &str, written: &str) -> bool {
+    said.contains(' ')
+        && said
+            .chars()
+            .all(|c| c.is_alphabetic() || c == ' ' || c == '\'')
+        && !written.is_empty()
+        && !written.contains(' ')
+        && written.contains(['.', '/', '_'])
+}
+
+/// The confirmed formulas said in `transcription`, longest first: what is
+/// written locally when no rewrite ran (rule 13).
+pub fn spoken_forms(words: &[Learned], transcription: &str) -> Vec<(String, String)> {
+    let text = unify(transcription).to_lowercase();
+    let mut forms: Vec<(String, String)> = words
+        .iter()
+        .filter(|w| {
+            w.active
+                && !w.trial
+                && w.kind == WordKind::Spoken
+                && (w.count + w.used >= 2 || w.source == Source::Manual)
+        })
+        .flat_map(|w| w.heard.iter().map(|h| (h.clone(), w.term.clone())))
+        .filter(|(said, _)| contains_word(&text, &unify(said).to_lowercase()))
+        .collect();
+    forms.sort_by_key(|(said, _)| std::cmp::Reverse(said.chars().count()));
+    forms
+}
+
+/// Writes each formula said in `text`, in whole words and whatever the case.
+pub fn apply_spoken(text: &str, forms: &[(String, String)]) -> String {
+    let mut out = text.to_string();
+    for (said, written) in forms {
+        let words: Vec<String> = said.split_whitespace().map(regex::escape).collect();
+        let re = regex::Regex::new(&format!(r"(?i)\b{}\b", words.join(r"\s+")));
+        if let Ok(re) = re {
+            out = re.replace_all(&out, regex::NoExpand(written)).into_owned();
         }
     }
     out

@@ -75,6 +75,7 @@ pub fn relevant_terms(
         let label = match l.kind {
             WordKind::Term => "heard as",
             WordKind::Misheard => "maybe heard as",
+            WordKind::Spoken => "said as",
         };
         format!("{} ({label} {})", l.term, forms.join(", "))
     });
@@ -90,7 +91,9 @@ pub fn asr_terms(words: &[Learned]) -> Vec<String> {
     // The user's own words already go first, as their custom words.
     let mut words: Vec<&Learned> = words
         .iter()
-        .filter(|w| w.active && w.source != Source::Manual && !w.trial)
+        .filter(|w| {
+            w.active && w.source != Source::Manual && !w.trial && w.kind != WordKind::Spoken
+        })
         .collect();
     words.sort_by(|a, b| b.count.cmp(&a.count).then(b.last_seen.cmp(&a.last_seen)));
     words.into_iter().map(|w| w.term.clone()).collect()

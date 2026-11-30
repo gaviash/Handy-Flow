@@ -71,6 +71,8 @@ pub enum WordKind {
     #[default]
     Term,
     Misheard,
+    /// Rules 12–13: said one way, written another ("point MD" → ".md").
+    Spoken,
 }
 
 /// A phrasing preference drawn from the user's corrections by the judge.
