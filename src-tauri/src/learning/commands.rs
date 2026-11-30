@@ -6,7 +6,7 @@ use specta::Type;
 use tauri::AppHandle;
 
 use super::store::{
-    change_saved, clear_rules, clear_words, save, stats, with_memory, Learned, LearningStats,
+    change_saved, clear_rules, forget_all, save, stats, with_memory, Learned, LearningStats,
     StyleRule, WordKind,
 };
 use super::words::{
@@ -238,11 +238,8 @@ pub fn delete_style_rule(app: AppHandle, rule: String) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub fn clear_learned_words(app: AppHandle) -> Result<(), String> {
-    with_memory(&app, |m| {
-        // Answers still coming were asked about what is now forgotten.
-        super::forget_epoch();
-        change_saved(m, clear_words, |m| save(&app, m))
-    })
+    // Answers still coming were asked about what is now forgotten.
+    with_memory(&app, |m| forget_all(m, |m| save(&app, m)))
 }
 
 /// Clears the style rules only; the learned words stay.

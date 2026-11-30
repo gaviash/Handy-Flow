@@ -514,6 +514,17 @@ pub(super) fn change_saved<T>(
     Ok(out)
 }
 
+/// "Forget all": the learned words go once saved, and only then are the
+/// answers still coming outdated.
+pub(super) fn forget_all(
+    m: &mut Memory,
+    save: impl FnOnce(&mut Memory) -> Result<(), String>,
+) -> Result<(), String> {
+    change_saved(m, clear_words, save)?;
+    super::forget_epoch();
+    Ok(())
+}
+
 pub(super) fn save(app: &AppHandle, m: &mut Memory) -> Result<(), String> {
     let result = if MEMORY_UNSAFE_TO_SAVE.load(Ordering::SeqCst) {
         Err("Learned memory could not be safely loaded".to_string())
@@ -599,6 +610,20 @@ mod tests {
         assert_eq!(failed, Err("disk full".to_string()));
         assert_eq!(m.words.len(), 1);
         change_saved(&mut m, |m| m.words.clear(), |_| Ok(())).unwrap();
+        assert!(m.words.is_empty());
+    }
+
+    #[test]
+    fn a_forget_all_that_cannot_be_saved_keeps_answers_coming() {
+        let mut m = Memory::default();
+        m.words
+            .push(word("Qwen", "Quen", 1, 0, WordKind::Term, true));
+        let before = crate::learning::epoch();
+        assert!(forget_all(&mut m, |_| Err("disk full".into())).is_err());
+        assert_eq!(crate::learning::epoch(), before);
+        assert_eq!(m.words.len(), 1);
+        forget_all(&mut m, |_| Ok(())).unwrap();
+        assert_ne!(crate::learning::epoch(), before);
         assert!(m.words.is_empty());
     }
 
