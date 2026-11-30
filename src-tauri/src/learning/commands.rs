@@ -3,7 +3,9 @@
 
 use tauri::AppHandle;
 
-use super::store::{clear_rules, save, stats, with_memory, Learned, LearningStats, StyleRule};
+use super::store::{
+    clear_rules, clear_words, save, stats, with_memory, Learned, LearningStats, StyleRule,
+};
 use super::words::{drop_form, forget_word};
 
 #[tauri::command]
@@ -25,7 +27,15 @@ pub fn delete_learned_word(app: AppHandle, term: String) -> Result<(), String> {
     with_memory(&app, |m| {
         forget_word(m, &term);
         save(&app, m)
-    })
+    })?;
+    // One of the user's words leaves their custom words too.
+    let mut settings = crate::settings::get_settings(&app);
+    let before = settings.custom_words.len();
+    settings.custom_words.retain(|w| w != &term);
+    if settings.custom_words.len() != before {
+        crate::settings::write_settings(&app, settings);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -47,7 +57,7 @@ pub fn delete_style_rule(app: AppHandle, rule: String) -> Result<(), String> {
 #[specta::specta]
 pub fn clear_learned_words(app: AppHandle) -> Result<(), String> {
     with_memory(&app, |m| {
-        m.words.clear();
+        clear_words(m);
         save(&app, m)
     })
 }

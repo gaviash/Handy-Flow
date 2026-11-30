@@ -35,7 +35,10 @@ export function useLearning() {
   const [stats, setStats] = useState<LearningStats | null>(null);
   const refresh = () =>
     Promise.all([
-      commands.getLearnedWords().then(setWords),
+      // The user's own words have their page (Custom words).
+      commands
+        .getLearnedWords()
+        .then((all) => setWords(all.filter((w) => w.source !== "manual"))),
       commands.getStyleRules().then(setRules),
       commands.getLearningStats().then(setStats),
     ]);

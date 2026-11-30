@@ -513,11 +513,12 @@ pub(crate) fn drop_form(m: &mut Memory, term: &str, heard: &str, activated: bool
         w.heard.retain(|h| !same_term(h, heard));
         // Its confirmation goes too.
         w.count = w.count.saturating_sub(1);
-        if activated {
+        if activated && w.source != Source::Manual {
             w.active = false;
         }
     }
-    m.words.retain(|w| !w.heard.is_empty());
+    m.words
+        .retain(|w| !w.heard.is_empty() || w.source != Source::UserEdits);
 }
 
 /// Deletes a word (the Undo of a new word, or the list's delete); its pairs are
@@ -542,6 +543,115 @@ fn refuse(m: &mut Memory, heard: &str, term: &str) {
     }
 }
 
+/// Why a word the user adds is not kept.
+#[derive(Debug, Clone, PartialEq, Serialize, Type)]
+#[serde(tag = "kind", content = "word", rename_all = "snake_case")]
+pub enum AddError {
+    Empty,
+    TooLong,
+    TooManyForms,
+    /// A learned pair already goes the other way (W33).
+    Contradicts(String),
+}
+
+/// 50 characters a field, 10 heard forms a word (W8).
+const MANUAL_CHARS: usize = 50;
+const MANUAL_FORMS: usize = 10;
+
+/// The word that a pair `heard → term` would undo: a word spelled `heard`
+/// that is heard as `term`.
+pub(crate) fn contradicts(words: &[Learned], heard: &str, term: &str) -> Option<String> {
+    words
+        .iter()
+        .find(|w| same_term(&w.term, heard) && w.heard.iter().any(|h| same_term(h, term)))
+        .map(|w| w.term.clone())
+}
+
+/// Adds a word of the user's, with the forms it is heard as; one already
+/// learned becomes theirs and keeps its forms.
+pub(crate) fn add_manual(
+    m: &mut Memory,
+    term: &str,
+    heard: &[String],
+    now: i64,
+) -> Result<(), AddError> {
+    let term = term.trim();
+    let heard: Vec<&str> = heard
+        .iter()
+        .map(|h| h.trim())
+        .filter(|h| !h.is_empty() && !same_term(h, term))
+        .collect();
+    if term.is_empty() {
+        return Err(AddError::Empty);
+    }
+    if std::iter::once(term)
+        .chain(heard.iter().copied())
+        .any(|f| f.chars().count() > MANUAL_CHARS)
+    {
+        return Err(AddError::TooLong);
+    }
+    if heard.len() > MANUAL_FORMS {
+        return Err(AddError::TooManyForms);
+    }
+    if let Some(w) = heard.iter().find_map(|h| contradicts(&m.words, h, term)) {
+        return Err(AddError::Contradicts(w));
+    }
+    let i = match m.words.iter().position(|w| same_term(&w.term, term)) {
+        Some(i) => i,
+        None => {
+            m.words.push(Learned {
+                term: term.to_string(),
+                heard: Vec::new(),
+                count: 1,
+                last_seen: now,
+                kind: WordKind::Term,
+                active: true,
+                used: 0,
+                source: Source::Manual,
+            });
+            m.words.len() - 1
+        }
+    };
+    let w = &mut m.words[i];
+    w.source = Source::Manual;
+    w.kind = WordKind::Term;
+    w.active = true;
+    for h in heard {
+        if !w.heard.iter().any(|x| same_term(x, h)) {
+            w.heard.push(h.to_string());
+        }
+    }
+    Ok(())
+}
+
+/// Mirrors the custom words list (`settings.custom_words`, what transcription
+/// and the rewrite read) into memory, where their heard forms live: a listed
+/// word becomes the user's, an unlisted one of theirs is forgotten. `true`
+/// when memory changed.
+pub(crate) fn sync_manual(m: &mut Memory, terms: &[String], now: i64) -> bool {
+    let before = m.words.clone();
+    let gone: Vec<String> = m
+        .words
+        .iter()
+        .filter(|w| w.source == Source::Manual && !terms.iter().any(|t| same_term(t, &w.term)))
+        .map(|w| w.term.clone())
+        .collect();
+    for term in gone {
+        forget_word(m, &term);
+    }
+    for term in terms {
+        let known = m
+            .words
+            .iter()
+            .any(|w| w.source == Source::Manual && same_term(&w.term, term));
+        if !known {
+            // A listed word that doesn't fit (too long) stays a custom word only.
+            let _ = add_manual(m, term, &[], now);
+        }
+    }
+    m.words != before
+}
+
 // ---------------------------------------------------------------- memory
 
 /// Spec §6 rule 5, §9.4: when no rewrite ran, a confirmed name replaces its
@@ -550,10 +660,11 @@ fn refuse(m: &mut Memory, heard: &str, term: &str) {
 /// rewrite's context check).
 pub(crate) fn replace_heard(text: &str, words: &[Learned]) -> String {
     let mut out = text.to_string();
-    for w in words
-        .iter()
-        .filter(|w| w.active && w.kind == WordKind::Term && w.count + w.used >= 2)
-    {
+    for w in words.iter().filter(|w| {
+        w.active
+            && w.kind == WordKind::Term
+            && (w.count + w.used >= 2 || w.source == Source::Manual)
+    }) {
         for h in w.heard.iter().filter(|h| no_real_word(h)) {
             // `\b` does not consume the separator: "RandyFlow RandyFlow" both match.
             let re = regex::Regex::new(&format!(r"(?i)\b{}\b", regex::escape(h)));

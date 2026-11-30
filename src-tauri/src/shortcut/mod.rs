@@ -1001,8 +1001,11 @@ pub fn change_whats_new_last_seen_version_setting(
 #[specta::specta]
 pub fn update_custom_words(app: AppHandle, words: Vec<String>) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
-    settings.custom_words = words;
+    settings.custom_words = words.clone();
     settings::write_settings(&app, settings);
+    // Memory keeps the words' heard forms; a failed save is told and healed
+    // from the settings at the next start.
+    let _ = crate::learning::sync_manual_words(&app, &words);
     Ok(())
 }
 

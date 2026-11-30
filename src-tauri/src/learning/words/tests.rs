@@ -580,3 +580,129 @@ fn undoing_a_new_form_keeps_an_accepted_hint_usable() {
     assert_eq!(m.words[0].heard, vec!["modes"]);
     assert!(m.words[0].active);
 }
+
+fn terms(m: &Memory) -> Vec<(&str, Vec<&str>, bool, Source)> {
+    m.words
+        .iter()
+        .map(|w| {
+            let heard = w.heard.iter().map(String::as_str).collect();
+            (w.term.as_str(), heard, w.active, w.source)
+        })
+        .collect()
+}
+
+fn list(words: &[&str]) -> Vec<String> {
+    words.iter().map(|w| w.to_string()).collect()
+}
+
+#[test]
+fn custom_words_become_manual_words_once() {
+    let mut m = Memory::default();
+    m.words
+        .push(word("Qwen", "Quen", 1, 0, WordKind::Misheard, false));
+    assert!(sync_manual(&mut m, &list(&["Gavriel", "Qwen"]), 5));
+    assert_eq!(
+        terms(&m),
+        vec![
+            ("Qwen", vec!["Quen"], true, Source::Manual),
+            ("Gavriel", vec![], true, Source::Manual),
+        ]
+    );
+    let before = m.words.clone();
+    assert!(!sync_manual(&mut m, &list(&["Gavriel", "Qwen"]), 6));
+    assert_eq!(m.words, before);
+}
+
+#[test]
+fn a_word_removed_from_the_list_is_forgotten() {
+    let mut m = Memory::default();
+    sync_manual(&mut m, &list(&["Gavriel", "Qwen"]), 0);
+    assert!(sync_manual(&mut m, &list(&["Qwen"]), 1));
+    assert_eq!(terms(&m), vec![("Qwen", vec![], true, Source::Manual)]);
+    // A learned word is never touched by the list.
+    m.words
+        .push(word("Codex", "Conex", 1, 0, WordKind::Term, true));
+    sync_manual(&mut m, &list(&["Qwen"]), 2);
+    assert_eq!(m.words.len(), 2);
+}
+
+#[test]
+fn a_manual_word_is_never_pruned_or_renamed() {
+    let mut m = Memory::default();
+    sync_manual(&mut m, &list(&["Gavriel"]), 0);
+    crate::learning::prune(&mut m, 400 * 86_400);
+    let misheard = Candidate {
+        term: "Gavriel".into(),
+        heard: "Gabriel".into(),
+        kind: WordKind::Misheard,
+    };
+    record_word(&mut m, &misheard, 1);
+    assert_eq!((m.words[0].kind, m.words[0].active), (WordKind::Term, true));
+    assert_eq!(m.words[0].source, Source::Manual);
+    // Over the cap, the user's words stay whatever their use.
+    let mut many: Vec<Learned> = (0..crate::learning::store::WORDS_MAX + 5)
+        .map(|i| word(&format!("w{i}"), "x", 1, i as i64, WordKind::Term, true))
+        .collect();
+    many.iter_mut().for_each(|w| w.used = 9);
+    m.words.extend(many);
+    crate::learning::prune(&mut m, 0);
+    assert!(m.words.iter().any(|w| w.term == "Gavriel"));
+}
+
+#[test]
+fn a_manual_word_without_heard_form_survives() {
+    let mut m = Memory::default();
+    add_manual(&mut m, "Qwen", &list(&["Quen"]), 0).unwrap();
+    drop_form(&mut m, "Qwen", "Quen", false);
+    crate::learning::prune(&mut m, 0);
+    assert_eq!(terms(&m), vec![("Qwen", vec![], true, Source::Manual)]);
+}
+
+#[test]
+fn adding_a_learned_word_merges_forms() {
+    let mut m = Memory::default();
+    m.words
+        .push(word("Qwen", "Quen", 1, 0, WordKind::Misheard, false));
+    add_manual(&mut m, "qwen", &list(&["Coen", "quen"]), 1).unwrap();
+    assert_eq!(
+        terms(&m),
+        vec![("Qwen", vec!["Quen", "Coen"], true, Source::Manual)]
+    );
+}
+
+#[test]
+fn a_chain_back_is_refused() {
+    let mut m = Memory::default();
+    m.words
+        .push(word("Gavriel", "Gabriel", 1, 0, WordKind::Term, true));
+    assert_eq!(
+        add_manual(&mut m, "Gabriel", &list(&["Gavriel"]), 1),
+        Err(AddError::Contradicts("Gavriel".into()))
+    );
+    assert_eq!(m.words.len(), 1);
+}
+
+#[test]
+fn a_manual_word_is_checked_before_it_is_kept() {
+    let mut m = Memory::default();
+    assert_eq!(add_manual(&mut m, "  ", &[], 0), Err(AddError::Empty));
+    let long = "x".repeat(51);
+    assert_eq!(add_manual(&mut m, &long, &[], 0), Err(AddError::TooLong));
+    assert_eq!(
+        add_manual(&mut m, "Qwen", &list(&[&long]), 0),
+        Err(AddError::TooLong)
+    );
+    let forms: Vec<String> = (0..11).map(|i| format!("q{i}")).collect();
+    assert_eq!(
+        add_manual(&mut m, "Qwen", &forms, 0),
+        Err(AddError::TooManyForms)
+    );
+    assert!(m.words.is_empty());
+}
+
+#[test]
+fn a_manual_form_is_replaced_without_waiting() {
+    let mut m = Memory::default();
+    add_manual(&mut m, "Qwen", &list(&["Kwenn"]), 0).unwrap();
+    assert_eq!(replace_heard("Lance Kwenn.", &m.words), "Lance Qwen.");
+}
