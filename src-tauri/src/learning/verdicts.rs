@@ -313,22 +313,28 @@ pub(crate) fn record_batch(
             };
             let before = count(m);
             let news = record_decision(m, c.clone(), &d, now);
+            let recorded = count(m) != before;
             if let Some(w) = m.words.iter_mut().find(|w| same_term(&w.term, &c.term)) {
                 // Another form in the same text is not another correction.
                 if let (true, Some(n)) = (again, before) {
                     w.count = n;
                 }
-                // Rule 3: where it was corrected. A word from before the rule
-                // (no app) stays everywhere.
-                let new_word = before.is_none();
-                let listed = w.apps.iter().any(|a| a == app);
-                if !app.is_empty() && !listed && (new_word || !w.apps.is_empty()) {
-                    w.apps.push(app.to_string());
+                if recorded {
+                    note_app(w, app, before.is_none());
                 }
             }
             news
         })
         .collect()
+}
+
+/// Rule 3: where a word was corrected. A word from before the rule (no app)
+/// stays everywhere.
+fn note_app(w: &mut super::store::Learned, app: &str, new_word: bool) {
+    let listed = w.apps.iter().any(|a| a == app);
+    if !app.is_empty() && !listed && (new_word || !w.apps.is_empty()) {
+        w.apps.push(app.to_string());
+    }
 }
 
 pub(super) fn record_decisions(
@@ -359,11 +365,15 @@ pub(super) fn record_decisions(
 pub(crate) fn screen_candidate(
     m: &mut Memory,
     c: Candidate,
+    app: &str,
     now: i64,
 ) -> Result<Candidate, &'static str> {
     match memory_guard(m, &c) {
         Some("known") => {
             record_word(m, &c, now);
+            if let Some(w) = m.words.iter_mut().find(|w| same_term(&w.term, &c.term)) {
+                note_app(w, app, false);
+            }
             Err("known")
         }
         Some(reason) => Err(reason),
@@ -554,6 +564,60 @@ mod tests {
         m.words[0].apps.clear();
         record_batch(&mut m, vec![mods("modds")], "Code.exe", 2);
         assert!(m.words[0].apps.is_empty());
+    }
+
+    #[test]
+    fn a_refused_form_adds_no_app() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let mods = |heard, d| (cand(heard, "mods", WordKind::Misheard), d);
+        record_batch(&mut m, vec![mods("modes", Decision::Active)], "Code.exe", 0);
+        let refused = mods("mode", Decision::Rejected("refused"));
+        record_batch(&mut m, vec![refused], "chrome.exe", 1);
+        assert_eq!(m.words[0].apps, vec!["Code.exe".to_string()]);
+    }
+
+    #[test]
+    fn a_known_correction_in_a_new_app_extends_its_hint() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let modes = cand("modes", "mods", WordKind::Misheard);
+        record_batch(
+            &mut m,
+            vec![(modes.clone(), Decision::Active)],
+            "Code.exe",
+            0,
+        );
+        assert_eq!(
+            screen_candidate(&mut m, modes, "chrome.exe", 1),
+            Err("known")
+        );
+        assert_eq!(
+            m.words[0].apps,
+            vec!["Code.exe".to_string(), "chrome.exe".into()]
+        );
+    }
+
+    #[test]
+    fn undoing_a_dictation_takes_one_correction_off() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let qwen = |heard| (cand(heard, "Qwen", WordKind::Term), Decision::Active);
+        record_batch(&mut m, vec![qwen("Quen")], "", 0);
+        let news = record_batch(&mut m, vec![qwen("Coen"), qwen("Kwen")], "", 1);
+        assert_eq!((m.words[0].count, news.len()), (2, 2));
+        crate::learning::words::drop_forms(&mut m, &news);
+        assert_eq!(m.words[0].heard, vec!["Quen".to_string()]);
+        assert_eq!((m.words[0].count, m.words[0].active), (1, true));
+    }
+
+    #[test]
+    fn an_emptied_field_confirms_no_trial_word() {
+        use crate::learning::watch::End;
+        assert!(!crate::learning::confirms_trial(End::Emptied, true));
+        assert!(!crate::learning::confirms_trial(End::Window, false));
+        assert!(crate::learning::confirms_trial(End::Sent, true));
+        assert!(crate::learning::confirms_trial(End::NextDictation, true));
     }
 
     #[test]

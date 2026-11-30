@@ -6,7 +6,7 @@ use tauri::AppHandle;
 use super::store::{
     clear_rules, clear_words, save, stats, with_memory, Learned, LearningStats, StyleRule,
 };
-use super::words::{drop_form, forget_word, same_term, unlist};
+use super::words::{drop_forms, forget_word, same_term, unlist, LearnedNews};
 
 #[tauri::command]
 #[specta::specta]
@@ -70,18 +70,12 @@ pub fn clear_style_rules(app: AppHandle) -> Result<(), String> {
     })
 }
 
-/// Undoes one heard form of a learned word (the notification's Undo).
-/// `activated`: the news was a new word, not a new form of one in use.
+/// The notification's Undo: the words and forms one announcement brought.
 #[tauri::command]
 #[specta::specta]
-pub fn remove_heard_form(
-    app: AppHandle,
-    term: String,
-    heard: String,
-    activated: bool,
-) -> Result<(), String> {
+pub fn remove_learned_news(app: AppHandle, news: Vec<LearnedNews>) -> Result<(), String> {
     with_memory(&app, |m| {
-        drop_form(m, &term, &heard, activated);
+        drop_forms(m, &news);
         save(&app, m)
     })
 }
