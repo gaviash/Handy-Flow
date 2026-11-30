@@ -98,6 +98,10 @@ pub fn parse_reply(reply: &str, sent: &[Candidate]) -> Option<Vec<(Candidate, Ac
 /// No usable validator: active when the term looks like a name or is rare,
 /// and stays close to what was heard; otherwise pending a second sighting.
 pub fn fallback(c: &Candidate) -> Decision {
+    // N8: small words heard for one word are the validator's call alone.
+    if c.kind == WordKind::Misheard && crate::learning::merged(&c.heard, &c.term) {
+        return Decision::Pending;
+    }
     let rare = c.term.split(' ').any(|w| !crate::lexicon::is_common(w));
     let close = crate::learning::distance(&c.heard.to_lowercase(), &c.term.to_lowercase()) <= 0.6;
     if (c.kind == WordKind::Term || rare) && close {

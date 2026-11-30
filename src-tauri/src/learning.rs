@@ -35,6 +35,7 @@ use watch::{motif, End, Watch};
 pub use words::candidates;
 #[cfg(test)]
 pub(crate) use words::mark_used;
+pub(crate) use words::merged;
 pub(crate) use words::replace_heard;
 use words::{local_candidates, Local};
 pub use words::{touch_used, Candidate, LearnedNews};
@@ -143,6 +144,9 @@ impl Drop for Stop {
 
 /// F80–F83: watches the field the text was pasted into (in `window`, the
 /// foreground window at release), then learns from what the user kept.
+/// `raw` (the transcription) and `screen` (terms read on screen) feed
+/// learning without a correction (N10, N11).
+#[allow(clippy::too_many_arguments)]
 pub fn observe(
     app: &AppHandle,
     field: &crate::context::Field,
@@ -151,6 +155,8 @@ pub fn observe(
     app_name: String,
     terminal: bool,
     window: isize,
+    raw: &str,
+    screen: &[String],
 ) {
     if !crate::settings::get_settings(app).learning_enabled {
         mark_end(app, history_id, "learning_off", None);
@@ -164,6 +170,7 @@ pub fn observe(
     let started = Instant::now();
     let mut watch = Watch::new(inserted, terminal, &field.before, &field.after, started);
     let inserted = unify(inserted.trim());
+    let (raw, screen) = (unify(raw.trim()), screen.to_vec());
     let id = OBSERVATION.fetch_add(1, Ordering::SeqCst) + 1;
     let failed = app.clone();
     let app = app.clone();
@@ -247,8 +254,11 @@ pub fn observe(
             let kept = last
                 .as_ref()
                 .filter(|_| confirms_trial(end, watch.may_learn(end, final_read.as_deref())));
+            let context = kept
+                .map(|fin| words::context_candidates(&raw, &inserted, fin, &screen))
+                .unwrap_or_default();
             // Guards decide first: local rules, then what memory already says.
-            let found: Vec<Candidate> = with_memory(&app, |m| {
+            let (found, ask): (Vec<Candidate>, Vec<Candidate>) = with_memory(&app, |m| {
                 if edited.is_some() {
                     note(m, Outcome::Observed, now);
                 }
@@ -269,11 +279,35 @@ pub fn observe(
                         }
                     }
                 }
-                if edited.is_some() || confirmed {
+                let ask = words::note_context(m, &context, now);
+                if edited.is_some() || confirmed || !context.is_empty() {
                     let _ = save(&app, m);
                 }
-                found
+                (found, ask)
             });
+            log::debug!(
+                "Learning: {} context word(s) seen, {} to validate",
+                context.len(),
+                ask.len()
+            );
+            if !ask.is_empty() {
+                // N11: a context word is learned only on the validator's word,
+                // judged alone (no text sent).
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let message = crate::validator::message("", "", &ask);
+                    let reply = crate::validator::ask(&app, message).await;
+                    let accepted: Option<Vec<Candidate>> = reply
+                        .and_then(|r| crate::validator::parse_reply(&r, &ask))
+                        .map(|v| v.into_iter().map(|(c, _)| c).collect());
+                    if crate::settings::get_settings(&app).learning_enabled {
+                        with_memory(&app, |m| {
+                            words::record_context(m, &ask, accepted.as_deref());
+                            let _ = save(&app, m);
+                        });
+                    }
+                });
+            }
             log::debug!(
                 "Learning: observation ended ({end:?}) after {} readings in {} ms; \
                  edited: {}, candidates: {}",
