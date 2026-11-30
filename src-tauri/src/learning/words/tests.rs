@@ -820,3 +820,123 @@ fn a_correction_confirms_a_trial_word() {
     record_word(&mut m, &c, 1);
     assert!(!m.words[0].trial);
 }
+
+#[test]
+fn de_me_becomes_dummy() {
+    let c = super::candidates(
+        "Crée un fichier de me pour tester.",
+        "Crée un fichier dummy pour tester.",
+    );
+    assert_eq!(c.len(), 1);
+    assert_eq!(
+        (c[0].heard.as_str(), c[0].term.as_str()),
+        ("de me", "dummy")
+    );
+    assert_eq!(c[0].kind, WordKind::Misheard);
+}
+
+#[test]
+fn a_merged_word_falls_back_to_pending() {
+    // "pytorch" is rare and close: without N8 the fallback would learn it.
+    let c = super::candidates(
+        "On installe pi torch ce soir.",
+        "On installe pytorch ce soir.",
+    );
+    assert_eq!(c.len(), 1);
+    assert_eq!(
+        crate::validator::fallback(&c[0]),
+        crate::validator::Decision::Pending
+    );
+}
+
+fn screen(terms: &[&str]) -> Vec<String> {
+    list(terms)
+}
+
+#[test]
+fn signal_a_needs_the_screen_and_the_kept_text() {
+    let (raw, rewritten) = ("demande à clause de relire", "Demande à Claude de relire.");
+    let a = context_candidates(raw, rewritten, rewritten, &screen(&["Claude"]));
+    assert_eq!(
+        a,
+        vec![Candidate {
+            term: "Claude".into(),
+            heard: "clause".into(),
+            kind: WordKind::Term,
+        }]
+    );
+    assert!(context_candidates(raw, rewritten, rewritten, &[]).is_empty());
+    let erased = "Demande à quelqu'un de relire.";
+    assert!(context_candidates(raw, rewritten, erased, &screen(&["Claude"])).is_empty());
+}
+
+#[test]
+fn signal_b_takes_a_name_from_the_screen_kept_in_the_text() {
+    let text = "On lance Codex Sol demain, le feux passe.";
+    let b = context_candidates(text, text, text, &screen(&["Codex Sol", "Feux", "Gmail"]));
+    // A single common word is noise ("Feux"); absent from the text: nothing.
+    assert_eq!(
+        b,
+        vec![Candidate {
+            term: "Codex Sol".into(),
+            heard: String::new(),
+            kind: WordKind::Term,
+        }]
+    );
+}
+
+#[test]
+fn signal_b_needs_two_dictations_then_the_validator() {
+    let mut m = Memory::default();
+    let b = Candidate {
+        term: "Codex Sol".into(),
+        heard: String::new(),
+        kind: WordKind::Term,
+    };
+    assert!(note_context(&mut m, std::slice::from_ref(&b), 0).is_empty());
+    assert_eq!(
+        (m.words[0].active, m.words[0].source),
+        (false, Source::AppContext)
+    );
+    assert_eq!(
+        note_context(&mut m, std::slice::from_ref(&b), 1),
+        vec![b.clone()]
+    );
+    // A word already known, the user's or learned, is never a context word.
+    let mut m = Memory::default();
+    add_manual(&mut m, "Codex Sol", &[], 0).unwrap();
+    assert!(note_context(&mut m, &[b], 1).is_empty());
+    assert_eq!(m.words[0].source, Source::Manual);
+}
+
+#[test]
+fn a_context_word_is_on_trial_once_accepted() {
+    let mut m = Memory::default();
+    let b = |term: &str| Candidate {
+        term: term.into(),
+        heard: String::new(),
+        kind: WordKind::Term,
+    };
+    for _ in 0..2 {
+        note_context(&mut m, &[b("Codex Sol"), b("Raycast")], 0);
+    }
+    record_context(
+        &mut m,
+        &[b("Codex Sol"), b("Raycast")],
+        Some(&[b("Codex Sol")]),
+    );
+    assert_eq!(
+        terms(&m),
+        vec![("Codex Sol", vec![], true, Source::AppContext)]
+    );
+    assert!(m.words[0].trial);
+    // Refused: forgotten, and never asked again.
+    for _ in 0..2 {
+        assert!(note_context(&mut m, &[b("Raycast")], 1).is_empty());
+    }
+    // No reply: nothing decided, asked again next time.
+    note_context(&mut m, &[b("Linear")], 2);
+    let sent = note_context(&mut m, &[b("Linear")], 3);
+    record_context(&mut m, &sent, None);
+    assert_eq!(note_context(&mut m, &[b("Linear")], 4), sent);
+}

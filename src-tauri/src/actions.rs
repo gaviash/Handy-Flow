@@ -1020,6 +1020,9 @@ struct WatchPlan {
     kept: String,
     /// The field, text, history entry and app to watch; `None`: not watched.
     observed: Option<(crate::context::Field, String, Option<i64>, String)>,
+    /// Terms and names read on screen, as the rewrite may see them: what
+    /// learning without a correction draws from (N10, N11).
+    screen: Vec<String>,
     /// What the history says when the paste worked but isn't watched; no
     /// field read (context off): unreadable.
     unwatched: Option<&'static str>,
@@ -1039,6 +1042,7 @@ fn watch_plan(
     final_text: &str,
     history_id: Option<i64>,
     observed_app: String,
+    screen: Vec<String>,
 ) -> WatchPlan {
     let watch = why_unwatched(sensitive, excluded, unchecked, paste_on, learning);
     let unwatched = match (&watch, &field) {
@@ -1053,6 +1057,7 @@ fn watch_plan(
         history_id,
         kept: final_text.to_string(),
         observed,
+        screen,
         unwatched,
         skipped_why: not_pasted(sensitive, true, learning),
         failed_why: not_pasted(sensitive, false, learning),
@@ -1088,7 +1093,17 @@ fn follow_paste(
     if let Ok(utils::PasteOutcome::Pasted) = pasted {
         crate::learning::touch_used(app, spoken, &plan.kept);
         if let Some((f, text, id, app_name)) = &plan.observed {
-            crate::learning::observe(app, f, text, *id, app_name.clone(), terminal, window);
+            crate::learning::observe(
+                app,
+                f,
+                text,
+                *id,
+                app_name.clone(),
+                terminal,
+                window,
+                spoken,
+                &plan.screen,
+            );
         } else if let Some(why) = plan.unwatched {
             crate::learning::mark_end(app, plan.history_id, why, None);
         }
@@ -1636,6 +1651,20 @@ impl ShortcutAction for TranscribeAction {
                             let (field, terminal) = (capture.field.clone(), capture.terminal);
                             let window = capture.window;
                             let (screen_names, content) = (capture.names.clone(), capture.content);
+                            // Only what the user lets the rewrite read on screen.
+                            let screen_terms: Vec<String> = {
+                                let s = get_settings(&ah);
+                                if s.context_send_enabled && s.rewrite_context.screen {
+                                    capture
+                                        .terms
+                                        .iter()
+                                        .chain(&capture.names)
+                                        .cloned()
+                                        .collect()
+                                } else {
+                                    Vec::new()
+                                }
+                            };
                             let ctx_settings = get_settings(&ah);
                             // F120: a trigger said on its own inserts its snippet as is.
                             let snippet = (!sensitive)
@@ -1962,6 +1991,7 @@ impl ShortcutAction for TranscribeAction {
                                     &final_text,
                                     history_id,
                                     observed_app,
+                                    screen_terms,
                                 );
                                 // Taken before the paste thread exists, and so
                                 // before the next session can start.
@@ -2806,6 +2836,7 @@ mod tests {
             "Merci Jev.",
             Some(7),
             "code".into(),
+            Vec::new(),
         )
     }
 

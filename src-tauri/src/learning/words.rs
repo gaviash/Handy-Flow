@@ -29,17 +29,6 @@ pub fn local_candidates(inserted: &str, fin: &str) -> Vec<Local> {
     if edited > 30 || (a.len() >= 4 && edited * 2 > a.len()) {
         return vec![Local::Guarded("rewrite")];
     }
-    // A leading dot stays: `.env` is a file name.
-    let trim = |w: &str| {
-        let w = w
-            .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')
-            .trim_start_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '.');
-        if w.chars().any(char::is_alphanumeric) {
-            w.to_string()
-        } else {
-            String::new()
-        }
-    };
     let mut out = Vec::new();
     let mut k = 0;
     let changed = |t: &(Tag, Option<usize>, Option<usize>)| !matches!(t.0, Tag::Same | Tag::Case);
@@ -138,6 +127,10 @@ pub fn local_candidates(inserted: &str, fin: &str) -> Vec<Local> {
             None
         } else if run.len() > 3 {
             Some("too_long")
+        } else if merged(&hk, &tk) {
+            // N8: small words heard for one ("de me" → "dummy"): the
+            // validator decides, never the meaning-word or grammar guards.
+            None
         } else if has_meaning_word(&hk) || has_meaning_word(&tk) {
             Some("meaning_word")
         } else if is_grammar_change(&hk, &tk) {
@@ -188,6 +181,29 @@ pub fn candidates(inserted: &str, fin: &str) -> Vec<Candidate> {
         })
         .collect()
 }
+
+/// A word as written, without the punctuation around it; a leading dot
+/// stays: `.env` is a file name.
+fn trim(w: &str) -> String {
+    let w = w
+        .trim_end_matches(|c: char| !c.is_alphanumeric() && c != '_')
+        .trim_start_matches(|c: char| !c.is_alphanumeric() && c != '_' && c != '.');
+    if w.chars().any(char::is_alphanumeric) {
+        w.to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// N8: several heard words for one written word, close once joined
+/// ("de me" → "dummy").
+pub(crate) fn merged(heard: &str, term: &str) -> bool {
+    heard.contains(' ')
+        && !term.contains(' ')
+        && distance(&heard.replace(' ', ""), term) <= MERGED_DISTANCE
+}
+
+const MERGED_DISTANCE: f64 = 0.6;
 
 /// A local verdict on one changed run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -402,6 +418,127 @@ pub(crate) fn mark_used(m: &mut Memory, spoken: &str, kept: &str, now: i64) -> b
     changed
 }
 
+/// Learning without a correction, from a dictation the user kept. Signal A
+/// (N10): the rewrite swapped one word for a term on screen ("clause" →
+/// "Claude"). Signal B (N11, Wispr `app_context`): a term on screen is in
+/// the text. Both need the term in what the user kept; B leaves out a single
+/// everyday word, the screen's noise ("Feux").
+pub(crate) fn context_candidates(
+    raw: &str,
+    rewritten: &str,
+    kept: &str,
+    screen: &[String],
+) -> Vec<Candidate> {
+    let kept = unify(kept).to_lowercase();
+    let in_kept = |t: &str| contains_word(&kept, &unify(t).to_lowercase());
+    let on_screen = |t: &str| screen.iter().any(|s| same_term(s, t));
+    let (a, b): (Vec<&str>, Vec<&str>) = (
+        raw.split_whitespace().collect(),
+        rewritten.split_whitespace().collect(),
+    );
+    let tags = align(&a, &b);
+    let unchanged = |k: Option<usize>| {
+        k.and_then(|k| tags.get(k))
+            .is_none_or(|t| matches!(t.0, Tag::Same | Tag::Case))
+    };
+    let mut out: Vec<Candidate> = Vec::new();
+    for (k, t) in tags.iter().enumerate() {
+        let (Tag::Sub, Some(i), Some(j)) = *t else {
+            continue;
+        };
+        let (heard, term) = (trim(a[i]), trim(b[j]));
+        if unchanged(k.checked_sub(1))
+            && unchanged(Some(k + 1))
+            && !heard.is_empty()
+            && on_screen(&term)
+            && in_kept(&term)
+        {
+            out.push(Candidate {
+                term,
+                heard,
+                kind: WordKind::Term,
+            });
+        }
+    }
+    for t in screen {
+        let noise = !t.contains(' ') && crate::lexicon::is_common(t);
+        if !noise && in_kept(t) && !out.iter().any(|c| same_term(&c.term, t)) {
+            out.push(Candidate {
+                term: t.clone(),
+                heard: String::new(),
+                kind: WordKind::Term,
+            });
+        }
+    }
+    out
+}
+
+/// N11: a context word is noted as pending; seen in a second kept
+/// dictation, it goes to the validator (returned). A word already known
+/// (the user's, learned, or in use) or refused is left alone.
+pub(crate) fn note_context(m: &mut Memory, cands: &[Candidate], now: i64) -> Vec<Candidate> {
+    let mut ask = Vec::new();
+    for c in cands {
+        let pair = (c.heard.to_lowercase(), c.term.to_lowercase());
+        if m.refused.contains(&pair) {
+            continue;
+        }
+        match m.words.iter_mut().find(|w| same_term(&w.term, &c.term)) {
+            Some(w) if w.source == Source::AppContext && !w.active => {
+                w.count += 1;
+                w.last_seen = now;
+                if !c.heard.is_empty() {
+                    add_heard(w, c.heard.clone());
+                }
+                if w.count >= 2 {
+                    ask.push(c.clone());
+                }
+            }
+            Some(_) => {}
+            None => m.words.push(Learned {
+                term: c.term.clone(),
+                heard: (!c.heard.is_empty())
+                    .then(|| c.heard.clone())
+                    .into_iter()
+                    .collect(),
+                count: 1,
+                last_seen: now,
+                kind: WordKind::Term,
+                active: false,
+                used: 0,
+                source: Source::AppContext,
+                apps: Vec::new(),
+                trial: false,
+                kept_count: 0,
+            }),
+        }
+    }
+    ask
+}
+
+/// The validator's answer on context words (`None`: no answer, asked again
+/// next time). Accepted: usable, on trial (N14). Refused: forgotten and
+/// never asked again.
+pub(crate) fn record_context(m: &mut Memory, sent: &[Candidate], accepted: Option<&[Candidate]>) {
+    let Some(accepted) = accepted else {
+        return;
+    };
+    for c in sent {
+        let pending = |w: &Learned| {
+            w.source == Source::AppContext && !w.active && same_term(&w.term, &c.term)
+        };
+        if accepted.iter().any(|a| same_term(&a.term, &c.term)) {
+            if let Some(w) = m.words.iter_mut().find(|w| pending(w)) {
+                w.active = true;
+                w.trial = true;
+            }
+        } else {
+            m.words.retain(|w| !pending(w));
+            refuse(m, &c.heard, &c.term);
+        }
+    }
+}
+
 /// N14: one dictation the user kept, with each word on trial it holds
 /// intact; three confirm the word. `true` when a word changed.
 pub(crate) fn note_kept(m: &mut Memory, kept: &str) -> bool {
@@ -525,7 +662,8 @@ pub(crate) fn record_word_as(
     }
 }
 
-/// Undoes one heard form: [`drop_forms`] for a single news.
+/// Undoes one heard form: [`drop_forms`] for a single news (tests' shorthand).
+#[cfg(test)]
 pub(crate) fn drop_form(m: &mut Memory, term: &str, heard: &str, activated: bool) {
     let (term, heard) = (term.to_string(), heard.to_string());
     let news = if activated {
