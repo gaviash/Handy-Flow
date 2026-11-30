@@ -324,8 +324,13 @@ pub(crate) fn prune(m: &mut Memory, now: i64) {
     });
     m.rules.retain(|r| r.active || r.last_seen >= expired);
     prune_lessons(m, now);
-    if m.words.len() > WORDS_MAX {
-        // The user's own words first: the cap never drops them.
+    // The cap counts learned words only: the user's own words never go.
+    let mine = m
+        .words
+        .iter()
+        .filter(|w| w.source == Source::Manual)
+        .count();
+    if m.words.len() - mine > WORDS_MAX {
         m.words.sort_by(|a, b| {
             (b.source == Source::Manual)
                 .cmp(&(a.source == Source::Manual))
@@ -333,7 +338,7 @@ pub(crate) fn prune(m: &mut Memory, now: i64) {
                 .then(b.count.cmp(&a.count))
                 .then(b.last_seen.cmp(&a.last_seen))
         });
-        m.words.truncate(WORDS_MAX);
+        m.words.truncate(mine + WORDS_MAX);
     }
     if m.rules.len() > RULES_MAX {
         m.rules
@@ -769,6 +774,22 @@ mod tests {
         clear_words(&mut m);
         assert_eq!(m.words.len(), 1);
         assert_eq!(m.words[0].term, "Gavriel");
+    }
+
+    #[test]
+    fn the_cap_only_counts_learned_words() {
+        let mut m = Memory::default();
+        m.words = (0..WORDS_MAX)
+            .map(|i| word(&format!("w{i}"), "x", 1, i as i64, WordKind::Term, true))
+            .collect();
+        let mut mine = word("Gavriel", "", 1, 0, WordKind::Term, true);
+        mine.source = Source::Manual;
+        m.words.extend((0..3).map(|i| Learned {
+            term: format!("mine{i}"),
+            ..mine.clone()
+        }));
+        prune(&mut m, 0);
+        assert_eq!(m.words.len(), WORDS_MAX + 3);
     }
 
     #[test]
