@@ -286,6 +286,9 @@ pub(crate) fn record_batch(
     now: i64,
 ) -> Vec<LearnedNews> {
     use crate::validator::Decision;
+    let mut decided = decided;
+    // Accepted forms first, so an order never lets a refused form ride along.
+    decided.sort_by_key(|(_, d)| *d != Decision::Active);
     let mut seen: Vec<String> = Vec::new();
     decided
         .into_iter()
@@ -301,7 +304,21 @@ pub(crate) fn record_batch(
                 Decision::Rejected(r) => Outcome::Rejected(r),
             };
             note(m, o, now);
-            record_decision(m, c, &d, now)
+            let count = |m: &Memory| {
+                m.words
+                    .iter()
+                    .find(|w| same_term(&w.term, &c.term))
+                    .map(|w| w.count)
+            };
+            let before = count(m);
+            let news = record_decision(m, c.clone(), &d, now);
+            // Another form in the same text is not another correction.
+            if let (true, Some(n)) = (again, before) {
+                if let Some(w) = m.words.iter_mut().find(|w| same_term(&w.term, &c.term)) {
+                    w.count = n;
+                }
+            }
+            news
         })
         .collect()
 }
@@ -476,6 +493,40 @@ mod tests {
         };
         assert!(record_batch(&mut m, vec![refused("spikes"), refused("spics")], 0).is_empty());
         assert_eq!((m.words[0].count, m.words[0].active), (1, false));
+    }
+
+    #[test]
+    fn a_mixed_verdict_does_not_depend_on_order() {
+        use crate::validator::Decision;
+        let refused = (
+            cand("spikes", "specs", WordKind::Misheard),
+            Decision::Rejected("refused"),
+        );
+        let accepted = (cand("spics", "specs", WordKind::Misheard), Decision::Active);
+        for batch in [
+            vec![refused.clone(), accepted.clone()],
+            vec![accepted, refused],
+        ] {
+            let mut m = Memory::default();
+            record_batch(&mut m, batch, 0);
+            assert_eq!(m.words[0].heard, vec!["spics".to_string()]);
+            assert_eq!((m.words[0].count, m.words[0].active), (1, true));
+        }
+    }
+
+    #[test]
+    fn a_skipped_repeat_never_lowers_the_count() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        // A pair the user undid is not recorded again, and the count stays.
+        m.refused.push(("spikes".into(), "specs".into()));
+        let first = (cand("spics", "specs", WordKind::Misheard), Decision::Active);
+        let undone = (
+            cand("spikes", "specs", WordKind::Misheard),
+            Decision::Active,
+        );
+        record_batch(&mut m, vec![first, undone], 0);
+        assert_eq!(m.words[0].count, 1);
     }
 
     #[test]
