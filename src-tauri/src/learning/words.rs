@@ -504,14 +504,18 @@ pub(crate) fn record_word_as(
 }
 
 /// Undoes one heard form; a word left with none goes. The pair is refused
-/// from now on.
-pub(crate) fn drop_form(m: &mut Memory, term: &str, heard: &str) {
+/// from now on. `activated`: this form made the word usable (its news was a
+/// new word), so the word is pending again; a new form of a word already in
+/// use leaves it usable.
+pub(crate) fn drop_form(m: &mut Memory, term: &str, heard: &str, activated: bool) {
     refuse(m, heard, term);
     for w in m.words.iter_mut().filter(|w| same_term(&w.term, term)) {
         w.heard.retain(|h| !same_term(h, heard));
-        // Its confirmation goes too: a word this one activated is pending again.
+        // Its confirmation goes too.
         w.count = w.count.saturating_sub(1);
-        w.active = w.kind == WordKind::Term || w.count >= 2;
+        if activated {
+            w.active = false;
+        }
     }
     m.words.retain(|w| !w.heard.is_empty());
 }

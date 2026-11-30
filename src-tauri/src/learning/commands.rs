@@ -63,11 +63,17 @@ pub fn clear_style_rules(app: AppHandle) -> Result<(), String> {
 }
 
 /// Undoes one heard form of a learned word (the notification's Undo).
+/// `activated`: the news was a new word, not a new form of one in use.
 #[tauri::command]
 #[specta::specta]
-pub fn remove_heard_form(app: AppHandle, term: String, heard: String) -> Result<(), String> {
+pub fn remove_heard_form(
+    app: AppHandle,
+    term: String,
+    heard: String,
+    activated: bool,
+) -> Result<(), String> {
     with_memory(&app, |m| {
-        drop_form(m, &term, &heard);
+        drop_form(m, &term, &heard, activated);
         save(&app, m)
     })
 }
