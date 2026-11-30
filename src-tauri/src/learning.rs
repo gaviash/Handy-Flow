@@ -74,8 +74,25 @@ pub fn active_rules(app: &AppHandle, app_name: &str) -> Vec<String> {
     })
 }
 
+/// The custom words list changed: the user's words in memory follow it.
+pub fn sync_manual_words(app: &AppHandle, words: &[String]) -> Result<(), String> {
+    with_memory(app, |m| {
+        if words::sync_manual(m, words, chrono::Utc::now().timestamp()) {
+            save(app, m)
+        } else {
+            Ok(())
+        }
+    })
+}
+
+/// The learned words, not the ones the user added.
 pub fn count(app: &AppHandle) -> usize {
-    with_memory(app, |m| m.words.len())
+    with_memory(app, |m| {
+        m.words
+            .iter()
+            .filter(|w| w.source != store::Source::Manual)
+            .count()
+    })
 }
 
 /// The current observation; a newer dictation ends the older one.

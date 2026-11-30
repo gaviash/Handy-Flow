@@ -2133,7 +2133,12 @@ export type Source = "user_edits" |
 /**
  * Reserved: words read on screen (Wispr `app_context`, off there too).
  */
-"app_context"
+"app_context" | 
+/**
+ * Added by the user (the custom words): never forgotten, never changed
+ * by learning, mirrored in `settings.custom_words`.
+ */
+"manual"
 /**
  * Phase of the streaming overlay card, emitted to drive its UI state.
  */
