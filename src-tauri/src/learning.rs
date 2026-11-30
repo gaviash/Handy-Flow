@@ -35,7 +35,7 @@ use watch::{motif, End, Watch};
 pub use words::candidates;
 #[cfg(test)]
 pub(crate) use words::mark_used;
-pub(crate) use words::merged;
+pub(crate) use words::needs_validator;
 pub(crate) use words::replace_heard;
 use words::{local_candidates, Local};
 pub use words::{touch_used, Candidate, LearnedNews};
@@ -96,6 +96,15 @@ pub fn count(app: &AppHandle) -> usize {
 /// a field emptied without Enter may have been erased.
 pub(crate) fn confirms_trial(end: End, may_learn: bool) -> bool {
     may_learn && end != End::Emptied
+}
+
+/// A batch of context words is with the validator (N11): one at a time.
+static CONTEXT_ASKING: AtomicBool = AtomicBool::new(false);
+
+/// Learning may still read the screen: the user hasn't turned it off since.
+fn screen_allowed(app: &AppHandle) -> bool {
+    let s = crate::settings::get_settings(app);
+    s.learning_enabled && s.context_send_enabled && s.rewrite_context.screen
 }
 
 /// The current observation; a newer dictation ends the older one.
@@ -290,22 +299,28 @@ pub fn observe(
                 context.len(),
                 ask.len()
             );
-            if !ask.is_empty() {
-                // N11: a context word is learned only on the validator's word,
-                // judged alone (no text sent).
+            // N11: a context word is learned only on the validator's explicit
+            // word, judged alone: its term, never the text nor a dictated word.
+            // One batch at a time; skipped words wait for a next dictation.
+            if !ask.is_empty() && !CONTEXT_ASKING.swap(true, Ordering::SeqCst) {
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
-                    let message = crate::validator::message("", "", &ask);
-                    let reply = crate::validator::ask(&app, message).await;
+                    let sent = words::judged_alone(&ask);
+                    let reply = if screen_allowed(&app) {
+                        crate::validator::ask(&app, crate::validator::message("", "", &sent)).await
+                    } else {
+                        None
+                    };
                     let accepted: Option<Vec<Candidate>> = reply
-                        .and_then(|r| crate::validator::parse_reply(&r, &ask))
+                        .and_then(|r| crate::validator::parse_reply(&r, &sent))
                         .map(|v| v.into_iter().map(|(c, _)| c).collect());
                     if crate::settings::get_settings(&app).learning_enabled {
                         with_memory(&app, |m| {
-                            words::record_context(m, &ask, accepted.as_deref());
+                            words::record_context(m, &sent, accepted.as_deref());
                             let _ = save(&app, m);
                         });
                     }
+                    CONTEXT_ASKING.store(false, Ordering::SeqCst);
                 });
             }
             log::debug!(

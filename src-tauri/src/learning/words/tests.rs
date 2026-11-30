@@ -836,17 +836,28 @@ fn de_me_becomes_dummy() {
 }
 
 #[test]
-fn a_merged_word_falls_back_to_pending() {
-    // "pytorch" is rare and close: without N8 the fallback would learn it.
+fn a_merged_word_needs_the_validator_when_a_guard_would_stop_it() {
+    use crate::learning::verdicts::record_decision;
+    use crate::validator::{fallback, Decision};
+    let c = super::candidates(
+        "Crée un fichier de me pour tester.",
+        "Crée un fichier dummy pour tester.",
+    );
+    assert_eq!(fallback(&c[0]), Decision::Pending);
+    let mut m = Memory::default();
+    for _ in 0..2 {
+        assert_eq!(
+            record_decision(&mut m, c[0].clone(), &Decision::Pending, 0),
+            None
+        );
+    }
+    assert!(!m.words.iter().any(|w| w.active));
+    // A merge no guard ever stopped falls back as before.
     let c = super::candidates(
         "On installe pi torch ce soir.",
         "On installe pytorch ce soir.",
     );
-    assert_eq!(c.len(), 1);
-    assert_eq!(
-        crate::validator::fallback(&c[0]),
-        crate::validator::Decision::Pending
-    );
+    assert_eq!(fallback(&c[0]), Decision::Active);
 }
 
 fn screen(terms: &[&str]) -> Vec<String> {
@@ -939,4 +950,97 @@ fn a_context_word_is_on_trial_once_accepted() {
     let sent = note_context(&mut m, &[b("Linear")], 3);
     record_context(&mut m, &sent, None);
     assert_eq!(note_context(&mut m, &[b("Linear")], 4), sent);
+}
+
+#[test]
+fn a_context_word_is_judged_without_what_was_dictated() {
+    let a = Candidate {
+        term: "Claude".into(),
+        heard: "438271".into(),
+        kind: WordKind::Term,
+    };
+    let sent = judged_alone(&[a]);
+    assert!(!crate::validator::message("", "", &sent).contains("438271"));
+    assert_eq!(sent[0].term, "Claude");
+}
+
+#[test]
+fn a_context_refusal_never_blocks_a_correction() {
+    let mut m = Memory::default();
+    let a = Candidate {
+        term: "Claude".into(),
+        heard: "clause".into(),
+        kind: WordKind::Term,
+    };
+    for _ in 0..2 {
+        note_context(&mut m, std::slice::from_ref(&a), 0);
+    }
+    record_context(&mut m, std::slice::from_ref(&a), Some(&[]));
+    assert_eq!(crate::learning::verdicts::memory_guard(&m, &a), None);
+    // The term stays refused as a context word, whatever the signal.
+    let b = Candidate {
+        heard: String::new(),
+        ..a
+    };
+    for _ in 0..3 {
+        assert!(note_context(&mut m, std::slice::from_ref(&b), 1).is_empty());
+    }
+}
+
+#[test]
+fn a_correction_on_a_context_word_starts_its_own_count() {
+    use crate::learning::verdicts::record_decision;
+    use crate::validator::Decision;
+    let mut m = Memory::default();
+    let b = Candidate {
+        term: "Codex Sol".into(),
+        heard: String::new(),
+        kind: WordKind::Term,
+    };
+    note_context(&mut m, &[b], 0);
+    let fix = Candidate {
+        term: "Codex Sol".into(),
+        heard: "codex sole".into(),
+        kind: WordKind::Term,
+    };
+    record_decision(&mut m, fix, &Decision::Pending, 1);
+    assert!(!m.words[0].active);
+    assert_eq!(m.words[0].source, Source::UserEdits);
+}
+
+#[test]
+fn context_words_are_counted_once_and_asked_five_at_most() {
+    let rewritten = "Claude et Claude relisent.";
+    let a = context_candidates(
+        "clause et cloze relisent",
+        rewritten,
+        rewritten,
+        &screen(&["Claude"]),
+    );
+    assert_eq!(a.len(), 1);
+    let mut m = Memory::default();
+    let b: Vec<Candidate> = (0..7)
+        .map(|i| Candidate {
+            term: format!("Outil{i}"),
+            heard: String::new(),
+            kind: WordKind::Term,
+        })
+        .collect();
+    note_context(&mut m, &b, 0);
+    assert_eq!(note_context(&mut m, &b, 1).len(), 5);
+}
+
+#[test]
+fn undoing_twice_takes_one_correction_off() {
+    let mut m = Memory::default();
+    let qwen = |heard: &str| Candidate {
+        term: "Qwen".into(),
+        heard: heard.into(),
+        kind: WordKind::Term,
+    };
+    record_word(&mut m, &qwen("Quen"), 0);
+    let news = record_word(&mut m, &qwen("Coen"), 1).unwrap();
+    drop_forms(&mut m, std::slice::from_ref(&news));
+    drop_forms(&mut m, &[news]);
+    assert_eq!(m.words[0].count, 1);
 }

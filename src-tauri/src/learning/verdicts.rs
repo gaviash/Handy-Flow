@@ -8,7 +8,8 @@ use super::store::{
     answered, note, save, with_memory, Lesson, Memory, Outcome, StyleRule, WordKind,
 };
 use super::words::{
-    both_common, is_grammar_change, record_word, record_word_as, same_term, Candidate, LearnedNews,
+    both_common, is_grammar_change, needs_validator, record_word, record_word_as, same_term,
+    Candidate, LearnedNews,
 };
 
 /// Applies the judge's style verdicts; returns the rules that became usable.
@@ -145,8 +146,12 @@ pub(crate) fn record_decision(
     if memory_guard(m, &c) == Some("undone") {
         return None;
     }
-    // A grammar fix never becomes a word, whatever the validator says.
+    // A grammar fix never becomes a word, whatever the validator says; small
+    // words merged into one (N8) only on its explicit acceptance.
     if c.kind == WordKind::Misheard && is_grammar_change(&c.heard, &c.term) {
+        return None;
+    }
+    if needs_validator(&c) && *d != Decision::Active {
         return None;
     }
     if let Decision::Rejected(_) = d {
@@ -185,9 +190,10 @@ pub(crate) fn pending_candidates(m: &Memory) -> Vec<Candidate> {
     if m.revalidated_at != 0 {
         return Vec::new();
     }
+    // The user's corrections only: a context word waits for its own validation.
     m.words
         .iter()
-        .filter(|w| !w.active)
+        .filter(|w| !w.active && w.source == super::store::Source::UserEdits)
         .filter_map(|w| {
             Some(Candidate {
                 term: w.term.clone(),
@@ -618,6 +624,14 @@ mod tests {
         assert!(!crate::learning::confirms_trial(End::Window, false));
         assert!(crate::learning::confirms_trial(End::Sent, true));
         assert!(crate::learning::confirms_trial(End::NextDictation, true));
+    }
+
+    #[test]
+    fn context_words_are_not_revalidated_at_startup() {
+        let mut m = Memory::default();
+        let a = cand("clause", "Claude", WordKind::Term);
+        crate::learning::words::note_context(&mut m, &[a], 0);
+        assert!(pending_candidates(&m).is_empty());
     }
 
     #[test]

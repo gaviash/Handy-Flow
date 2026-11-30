@@ -99,7 +99,7 @@ pub fn parse_reply(reply: &str, sent: &[Candidate]) -> Option<Vec<(Candidate, Ac
 /// and stays close to what was heard; otherwise pending a second sighting.
 pub fn fallback(c: &Candidate) -> Decision {
     // N8: small words heard for one word are the validator's call alone.
-    if c.kind == WordKind::Misheard && crate::learning::merged(&c.heard, &c.term) {
+    if crate::learning::needs_validator(c) {
         return Decision::Pending;
     }
     let rare = c.term.split(' ').any(|w| !crate::lexicon::is_common(w));
