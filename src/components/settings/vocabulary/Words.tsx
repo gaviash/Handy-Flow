@@ -224,7 +224,7 @@ export const Words: React.FC<{
         <p
           role="status"
           data-words-status
-          className="flex items-center gap-2 text-sm text-mid-gray empty:hidden"
+          className="flex items-center gap-2 text-sm text-mid-gray empty:sr-only"
         >
           {read === null && !failed && speaking && (
             <>

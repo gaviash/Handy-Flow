@@ -6,7 +6,8 @@ use specta::Type;
 use tauri::AppHandle;
 
 use super::store::{
-    clear_rules, clear_words, save, stats, with_memory, Learned, LearningStats, StyleRule, WordKind,
+    change_saved, clear_rules, clear_words, save, stats, with_memory, Learned, LearningStats,
+    StyleRule, WordKind,
 };
 use super::words::{
     add_manual, common_forms, drop_forms, expires_at, forget_word, format_word_list, has_separator,
@@ -210,8 +211,7 @@ pub fn get_learning_stats(app: AppHandle) -> LearningStats {
 #[specta::specta]
 pub fn delete_learned_word(app: AppHandle, term: String) -> Result<(), String> {
     with_memory(&app, |m| {
-        forget_word(m, &term);
-        save(&app, m)
+        change_saved(m, |m| forget_word(m, &term), |m| save(&app, m))
     })?;
     // One of the user's words leaves their custom words too.
     let mut settings = crate::settings::get_settings(&app);
@@ -231,8 +231,7 @@ pub fn get_style_rules(app: AppHandle) -> Vec<StyleRule> {
 #[specta::specta]
 pub fn delete_style_rule(app: AppHandle, rule: String) -> Result<(), String> {
     with_memory(&app, |m| {
-        m.rules.retain(|r| r.rule != rule);
-        save(&app, m)
+        change_saved(m, |m| m.rules.retain(|r| r.rule != rule), |m| save(&app, m))
     })
 }
 
@@ -242,8 +241,7 @@ pub fn clear_learned_words(app: AppHandle) -> Result<(), String> {
     with_memory(&app, |m| {
         // Answers still coming were asked about what is now forgotten.
         super::forget_epoch();
-        clear_words(m);
-        save(&app, m)
+        change_saved(m, clear_words, |m| save(&app, m))
     })
 }
 
@@ -251,10 +249,7 @@ pub fn clear_learned_words(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 #[specta::specta]
 pub fn clear_style_rules(app: AppHandle) -> Result<(), String> {
-    with_memory(&app, |m| {
-        clear_rules(m);
-        save(&app, m)
-    })
+    with_memory(&app, |m| change_saved(m, clear_rules, |m| save(&app, m)))
 }
 
 /// The notification's Undo: the words and forms one announcement brought.
@@ -262,8 +257,7 @@ pub fn clear_style_rules(app: AppHandle) -> Result<(), String> {
 #[specta::specta]
 pub fn remove_learned_news(app: AppHandle, news: Vec<LearnedNews>) -> Result<(), String> {
     with_memory(&app, |m| {
-        drop_forms(m, &news);
-        save(&app, m)
+        change_saved(m, |m| drop_forms(m, &news), |m| save(&app, m))
     })
 }
 
@@ -272,11 +266,16 @@ pub fn remove_learned_news(app: AppHandle, news: Vec<LearnedNews>) -> Result<(),
 #[specta::specta]
 pub fn confirm_word(app: AppHandle, term: String) -> Result<(), String> {
     with_memory(&app, |m| {
-        m.words
-            .iter_mut()
-            .filter(|w| same_term(&w.term, &term))
-            .for_each(|w| w.trial = false);
-        save(&app, m)
+        change_saved(
+            m,
+            |m| {
+                m.words
+                    .iter_mut()
+                    .filter(|w| same_term(&w.term, &term))
+                    .for_each(|w| w.trial = false)
+            },
+            |m| save(&app, m),
+        )
     })
 }
 
