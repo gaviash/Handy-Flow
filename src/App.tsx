@@ -41,7 +41,7 @@ import { useSettings } from "./hooks/useSettings";
 import { useSettingsStore } from "./stores/settingsStore";
 import { commands, type LearnedNews } from "@/bindings";
 import { listen } from "@tauri-apps/api/event";
-import { notify } from "@/stores/noticeStore";
+import { notify, useNoticeStore } from "@/stores/noticeStore";
 import { deleteRetiredModel } from "@/lib/models/retired";
 import { NoticePanel } from "@/components/notices/NoticePanel";
 import { getLanguageDirection, initializeRTL } from "@/lib/utils/rtl";
@@ -182,6 +182,8 @@ function App() {
           label: t("settings.postProcessing.learning.undo"),
           // Undo exactly what was announced: a form, not its whole word.
           onClick: () => {
+            // Done once: the notice and its Undo go.
+            useNoticeStore.getState().clearLocal("learned-words");
             // One call for the words, so one correction comes off each.
             commands.removeLearnedNews(
               payload.filter((n) => n.kind !== "rule"),

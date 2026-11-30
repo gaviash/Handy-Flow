@@ -102,16 +102,14 @@ test("Vocabulary opens personal words, adds one, and goes back to its card", asy
   const mock = await mockTauri(page);
   await page.goto("/");
   await page.getByRole("button", { name: "Vocabulary", exact: true }).click();
-  await page.getByRole("button", { name: /^Personal words/ }).click();
+  await page.getByRole("button", { name: /^Words/ }).click();
   await page.getByPlaceholder("Add a word").fill("Qwen");
   await page.getByRole("button", { name: "Add", exact: true }).click();
   await expect
     .poll(async () => (await mock.calls()).map((c) => c.cmd))
     .toContain("add_user_word");
   await page.getByRole("button", { name: "Vocabulary" }).last().click();
-  await expect(
-    page.getByRole("button", { name: /^Personal words/ }),
-  ).toBeFocused();
+  await expect(page.getByRole("button", { name: /^Words/ })).toBeFocused();
 });
 
 test("only a pending learned word shows when it expires", async ({ page }) => {
@@ -127,7 +125,7 @@ test("only a pending learned word shows when it expires", async ({ page }) => {
   });
   await page.goto("/");
   await page.getByRole("button", { name: "Vocabulary", exact: true }).click();
-  await page.getByRole("button", { name: /^Learned words/i }).click();
+  await page.getByRole("button", { name: /^Words/ }).click();
   await expect(page.locator("li", { hasText: "Qwen" })).not.toHaveAttribute(
     "title",
     /.+/,
