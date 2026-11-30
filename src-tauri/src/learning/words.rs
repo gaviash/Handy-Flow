@@ -541,7 +541,6 @@ fn is_formula(said: &str, written: &str) -> bool {
 /// The confirmed formulas said in `transcription`, longest first: what is
 /// written locally when no rewrite ran (rule 13).
 pub fn spoken_forms(words: &[Learned], transcription: &str) -> Vec<(String, String)> {
-    let text = unify(transcription).to_lowercase();
     let mut forms: Vec<(String, String)> = words
         .iter()
         .filter(|w| {
@@ -551,7 +550,7 @@ pub fn spoken_forms(words: &[Learned], transcription: &str) -> Vec<(String, Stri
                 && (w.count >= 2 || w.source == Source::Manual)
         })
         .flat_map(|w| w.heard.iter().map(|h| (h.clone(), w.term.clone())))
-        .filter(|(said, _)| contains_word(&text, &unify(said).to_lowercase()))
+        .filter(|(said, _)| says(transcription, said))
         .collect();
     forms.sort_by_key(|(said, _)| std::cmp::Reverse(said.chars().count()));
     forms
@@ -561,13 +560,25 @@ pub fn spoken_forms(words: &[Learned], transcription: &str) -> Vec<(String, Stri
 pub fn apply_spoken(text: &str, forms: &[(String, String)]) -> String {
     let mut out = text.to_string();
     for (said, written) in forms {
-        let words: Vec<String> = said.split_whitespace().map(regex::escape).collect();
-        let re = regex::Regex::new(&format!(r"(?i)\b{}\b", words.join(r"\s+")));
-        if let Ok(re) = re {
+        if let Some(re) = said_regex(said) {
             out = re.replace_all(&out, regex::NoExpand(written)).into_owned();
         }
     }
     out
+}
+
+/// A formula said as whole words, whatever the case and spacing: the one
+/// rule for hinting it and for writing it ("mon_point MD" is not it).
+fn said_regex(said: &str) -> Option<regex::Regex> {
+    let words: Vec<String> = said.split_whitespace().map(regex::escape).collect();
+    (!words.is_empty())
+        .then(|| regex::Regex::new(&format!(r"(?i)\b{}\b", words.join(r"\s+"))).ok())
+        .flatten()
+}
+
+/// `text` says the formula `said`.
+pub(crate) fn says(text: &str, said: &str) -> bool {
+    said_regex(said).is_some_and(|re| re.is_match(text))
 }
 
 /// No rewrite ran: the confirmed formulas, then the learned names, written
@@ -576,7 +587,8 @@ pub fn apply_spoken(text: &str, forms: &[(String, String)]) -> String {
 /// as a private-use mark meanwhile.
 pub(crate) fn written_locally(words: &[Learned], text: &str) -> String {
     let forms = spoken_forms(words, text);
-    let mark = |i: usize| format!("\u{E000}{i}\u{E001}");
+    // No word character in a mark: no learned form can reach into it.
+    let mark = |i: usize| format!("\u{E001}{}\u{E001}", "\u{E000}".repeat(i + 1));
     let marked: Vec<(String, String)> = forms
         .iter()
         .enumerate()
@@ -878,6 +890,8 @@ pub enum AddError {
     Contradicts(String),
     /// A formula ("said → written") needs what is said.
     NoForm,
+    /// `;`, `|` or `=>`: the word list's separators.
+    Separator,
 }
 
 /// 50 characters a field, 10 heard forms a word (W8).
@@ -910,6 +924,12 @@ pub(crate) fn add_manual(
         .collect();
     if term.is_empty() {
         return Err(AddError::Empty);
+    }
+    if std::iter::once(term)
+        .chain(heard.iter().copied())
+        .any(|f| f.contains([';', '|']) || f.contains("=>"))
+    {
+        return Err(AddError::Separator);
     }
     if std::iter::once(term)
         .chain(heard.iter().copied())
@@ -1031,14 +1051,24 @@ pub(crate) fn parse_word_list(text: &str) -> (Vec<(String, Vec<String>, WordKind
     };
     let (mut lines, mut bad) = (Vec::new(), 0);
     for line in text.lines().map(str::trim) {
-        if line.is_empty() || line.starts_with('#') {
+        // A note: "#" then a space; "#tag" is a word.
+        if line.is_empty() || line == "#" || line.starts_with("# ") {
             continue;
         }
-        let parsed = if let Some((said, written)) = line.split_once("=>") {
-            Some((written.trim().to_string(), forms(said), WordKind::Spoken))
-        } else {
-            let (term, heard) = line.split_once(';').unwrap_or((line, ""));
-            Some((term.trim().to_string(), forms(heard), WordKind::Term))
+        // One separator kind, once: anything else is ambiguous.
+        let arrows = line.matches("=>").count();
+        let semis = line.matches(';').count();
+        let parsed = match (arrows, semis) {
+            (1, 0) => line
+                .split_once("=>")
+                .map(|(said, written)| (written.trim().to_string(), forms(said), WordKind::Spoken))
+                .filter(|(w, _, _)| !w.contains('|')),
+            (0, 0 | 1) => {
+                let (term, heard) = line.split_once(';').unwrap_or((line, ""));
+                Some((term.trim().to_string(), forms(heard), WordKind::Term))
+                    .filter(|(t, _, _)| !t.contains('|'))
+            }
+            _ => None,
         };
         match parsed {
             Some((term, heard, kind))
@@ -1074,6 +1104,20 @@ pub(crate) fn history_correction(
             Local::Guarded(_) => None,
         })?;
     Some((c, fixed))
+}
+
+/// The custom words follow a word of the user's: a word is in the list, a
+/// formula never (Whisper and the fuzzy pass would get ".md"). `true` when
+/// the list changed.
+pub(crate) fn mirror(custom: &mut Vec<String>, term: &str, kind: WordKind) -> bool {
+    if kind == WordKind::Spoken {
+        return unlist(custom, term);
+    }
+    if custom.iter().any(|w| same_term(w, term)) {
+        return false;
+    }
+    custom.push(term.trim().to_string());
+    true
 }
 
 /// Takes a deleted word of the user's off the custom words list. `true` when

@@ -761,7 +761,8 @@
           "too_long": "50 characters at most per field.",
           "too_many_forms": "10 heard forms at most per word.",
           "contradicts": "Already learned the other way round: {{word}}.",
-          "no_form": "A formula needs what is said."
+          "no_form": "A formula needs what is said.",
+          "separator": "\";\", \"|\" and \"=>\" separate the list's words: not in a word."
         },
         "import": "Import list",
         "export": "Export list",

@@ -33,12 +33,12 @@ pub use verdicts::{record_verdicts, revalidate_pending};
 use watch::{motif, End, Watch};
 #[cfg(test)]
 pub use words::candidates;
-pub(crate) use words::contains_word;
 #[cfg(test)]
 pub(crate) use words::mark_used;
 pub(crate) use words::needs_validator;
 #[cfg(test)]
 pub(crate) use words::replace_heard;
+pub(crate) use words::says;
 use words::{local_candidates, Local};
 pub use words::{touch_used, Candidate, LearnedNews};
 
@@ -315,11 +315,10 @@ pub fn observe(
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
                     let sent = words::judged_alone(&ask);
-                    let reply = if screen_allowed(&app) {
-                        crate::validator::ask(&app, crate::validator::message("", "", &sent)).await
-                    } else {
-                        None
-                    };
+                    // Checked before each try: the user may turn the screen off.
+                    let still = || screen_allowed(&app);
+                    let message = crate::validator::message("", "", &sent);
+                    let reply = crate::validator::ask_while(&app, message, &still).await;
                     let accepted: Option<Vec<Candidate>> = reply
                         .and_then(|r| crate::validator::parse_reply(&r, &sent))
                         .map(|v| v.into_iter().map(|(c, _)| c).collect());
