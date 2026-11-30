@@ -507,9 +507,23 @@ test("unreadable memory still shows the user's own words", async ({ page }) => {
 });
 
 test("the loading status is there before it speaks", async ({ page }) => {
-  await mockTauri(page, { delays: { get_learned_words: 1_500 } });
+  await mockTauri(page, { delays: { get_learned_words: 3_000 } });
+  // Frames wait until the test lets them run.
+  await page.addInitScript(() => {
+    const queued: FrameRequestCallback[] = [];
+    let held = true;
+    (window as any).__releaseFrames = () => {
+      held = false;
+      queued.splice(0).forEach((f) => f(performance.now()));
+    };
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (f) => (held ? (queued.push(f), 0) : raf(f));
+  });
   await openLearning(page, "Words");
-  const region = page.locator("[data-words-status]");
-  await expect(region).toHaveAttribute("role", "status");
-  await expect(region).toContainText("Loading");
+  const status = page.locator("[data-words-status]");
+  await expect(status).toHaveText("");
+  // Empty, it is still in the accessibility tree, ready to speak.
+  await expect(page.getByRole("status").and(status)).toHaveCount(1);
+  await page.evaluate(() => (window as any).__releaseFrames());
+  await expect(status).toContainText("Loading");
 });
