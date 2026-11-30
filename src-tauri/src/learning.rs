@@ -23,8 +23,8 @@ use store::{note, save, store_lesson, with_memory, Outcome};
 #[cfg(test)]
 pub(crate) use store::{prune, Memory};
 pub use text::distance;
-pub(crate) use text::key;
-use text::{unify, worth_judging};
+use text::worth_judging;
+pub(crate) use text::{key, unify};
 pub(crate) use verdicts::learned_end;
 #[cfg(test)]
 pub(crate) use verdicts::record_decision;
@@ -33,9 +33,11 @@ pub use verdicts::{record_verdicts, revalidate_pending};
 use watch::{motif, End, Watch};
 #[cfg(test)]
 pub use words::candidates;
+pub(crate) use words::contains_word;
 #[cfg(test)]
 pub(crate) use words::mark_used;
 pub(crate) use words::needs_validator;
+#[cfg(test)]
 pub(crate) use words::replace_heard;
 use words::{local_candidates, Local};
 pub use words::{touch_used, Candidate, LearnedNews};
@@ -103,7 +105,12 @@ static CONTEXT_ASKING: AtomicBool = AtomicBool::new(false);
 
 /// Learning may still read the screen: the user hasn't turned it off since.
 fn screen_allowed(app: &AppHandle) -> bool {
-    let s = crate::settings::get_settings(app);
+    context_allowed(&crate::settings::get_settings(app))
+}
+
+/// Learning from the screen needs learning, context sending and the
+/// rewrite's screen part all on.
+pub(crate) fn context_allowed(s: &crate::settings::AppSettings) -> bool {
     s.learning_enabled && s.context_send_enabled && s.rewrite_context.screen
 }
 
@@ -118,10 +125,7 @@ pub fn end_observation() {
 /// No rewrite ran: the user's confirmed formulas, then their learned names,
 /// written locally.
 pub fn apply_learned(app: &AppHandle, text: &str) -> String {
-    with_memory(app, |m| {
-        let text = words::apply_spoken(text, &words::spoken_forms(&m.words, text));
-        replace_heard(&text, &m.words)
-    })
+    with_memory(app, |m| words::written_locally(&m.words, text))
 }
 
 /// A terminal's caret offset doesn't map to the tail it is read from, so a
@@ -268,6 +272,7 @@ pub fn observe(
                 .as_ref()
                 .filter(|_| confirms_trial(end, watch.may_learn(end, final_read.as_deref())));
             let context = kept
+                .filter(|_| screen_allowed(&app))
                 .map(|fin| words::context_candidates(&raw, &inserted, fin, &screen))
                 .unwrap_or_default();
             // Guards decide first: local rules, then what memory already says.
@@ -318,7 +323,8 @@ pub fn observe(
                     let accepted: Option<Vec<Candidate>> = reply
                         .and_then(|r| crate::validator::parse_reply(&r, &sent))
                         .map(|v| v.into_iter().map(|(c, _)| c).collect());
-                    if crate::settings::get_settings(&app).learning_enabled {
+                    // Still allowed once answered: the user may have turned it off.
+                    if screen_allowed(&app) {
                         with_memory(&app, |m| {
                             words::record_context(m, &sent, accepted.as_deref());
                             let _ = save(&app, m);

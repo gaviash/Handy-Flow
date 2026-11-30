@@ -22,7 +22,7 @@ pub fn local_candidates(inserted: &str, fin: &str) -> Vec<Local> {
     // after a dropped word, a symbol written in front is part of the change.
     for k in 1..tags.len() {
         if let (Tag::Same | Tag::Case, Some(i), Some(j)) = tags[k] {
-            let symbol = |w: &str| w.starts_with(['.', '/', '_']);
+            let symbol = |w: &str| as_written(w).starts_with(['.', '/', '_']);
             if matches!(tags[k - 1].0, Tag::Del | Tag::Sub) && symbol(b[j]) && !symbol(a[i]) {
                 tags[k].0 = Tag::Sub;
             }
@@ -525,17 +525,17 @@ fn as_written(w: &str) -> String {
     w.to_string()
 }
 
-/// Rule 12: several spoken words written as one form holding a dot, a slash
-/// or an underscore. A single word ("slash" → "/") is only added by hand
-/// (rule 13); a name with a digit ("GPT-4") stays a name.
+/// Rule 12: several spoken words written as one form that opens with a dot,
+/// a slash or an underscore (".md", "/help", "_id"). A single word ("slash"
+/// → "/") is only added by hand (rule 13); a name with a dot or a digit
+/// inside ("Node.js", "GPT-4") stays a name, for Whisper too.
 fn is_formula(said: &str, written: &str) -> bool {
     said.contains(' ')
         && said
             .chars()
             .all(|c| c.is_alphabetic() || c == ' ' || c == '\'')
-        && !written.is_empty()
         && !written.contains(' ')
-        && written.contains(['.', '/', '_'])
+        && written.starts_with(['.', '/', '_'])
 }
 
 /// The confirmed formulas said in `transcription`, longest first: what is
@@ -548,7 +548,7 @@ pub fn spoken_forms(words: &[Learned], transcription: &str) -> Vec<(String, Stri
             w.active
                 && !w.trial
                 && w.kind == WordKind::Spoken
-                && (w.count + w.used >= 2 || w.source == Source::Manual)
+                && (w.count >= 2 || w.source == Source::Manual)
         })
         .flat_map(|w| w.heard.iter().map(|h| (h.clone(), w.term.clone())))
         .filter(|(said, _)| contains_word(&text, &unify(said).to_lowercase()))
@@ -566,6 +566,25 @@ pub fn apply_spoken(text: &str, forms: &[(String, String)]) -> String {
         if let Ok(re) = re {
             out = re.replace_all(&out, regex::NoExpand(written)).into_owned();
         }
+    }
+    out
+}
+
+/// No rewrite ran: the confirmed formulas, then the learned names, written
+/// locally. A written formula is no word for the names to rewrite
+/// ("/corvanti" stays when "corvanti" is a name's heard form): each is held
+/// as a private-use mark meanwhile.
+pub(crate) fn written_locally(words: &[Learned], text: &str) -> String {
+    let forms = spoken_forms(words, text);
+    let mark = |i: usize| format!("\u{E000}{i}\u{E001}");
+    let marked: Vec<(String, String)> = forms
+        .iter()
+        .enumerate()
+        .map(|(i, (said, _))| (said.clone(), mark(i)))
+        .collect();
+    let mut out = replace_heard(&apply_spoken(text, &marked), words);
+    for (i, (_, written)) in forms.iter().enumerate() {
+        out = out.replace(&mark(i), written);
     }
     out
 }
