@@ -635,6 +635,24 @@ mod tests {
     }
 
     #[test]
+    fn learning_from_the_screen_needs_all_three_switches() {
+        let mut s = crate::settings::AppSettings::default();
+        s.learning_enabled = true;
+        s.context_send_enabled = true;
+        s.rewrite_context.screen = true;
+        assert!(crate::learning::context_allowed(&s));
+        for off in 0..3 {
+            let mut t = s.clone();
+            match off {
+                0 => t.learning_enabled = false,
+                1 => t.context_send_enabled = false,
+                _ => t.rewrite_context.screen = false,
+            }
+            assert!(!crate::learning::context_allowed(&t));
+        }
+    }
+
+    #[test]
     fn a_refused_name_survives_pruning() {
         use crate::validator::Decision;
         let mut m = Memory::default();

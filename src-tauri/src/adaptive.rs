@@ -63,9 +63,7 @@ into the heard form. With \"Claude (heard as \"Cloud\")\": \"demande à cloud de
 Claude de relire le code\", but \"on héberge ça dans le cloud\" keeps \"cloud\". A person with another full name \
 keeps it (\"Jordan Peterson\" stays even with \"Jordane (heard as \"Jordan\")\"). A form listed as \
 \"maybe heard as\" becomes that term only when the sentence makes no \
-sense otherwise. A term listed as \"said as\" is how the user writes a spoken formula: write it when the \
-dictation uses the formula (\"crée un point MD\" → \"crée un .md\"), not when the words mean themselves \
-(\"un point important\"). \"app\", \"window\" and \"site\" tell where the text goes: adapt the register to them. \
+sense otherwise. \"app\", \"window\" and \"site\" tell where the text goes: adapt the register to them. \
 \"past dictations\" are texts the user wrote before: use them to recognize the user's words and turns of phrase, \
 never copy them. \"style rules\" are the user's own preferences: apply them unless they change the meaning of the \
 dictation.

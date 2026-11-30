@@ -38,8 +38,14 @@ pub fn relevant_terms(
     // "cloud code" also matches a heard "Cloudcode".
     let pairs = said.windows(2).map(|w| format!("{}{}", w[0], w[1]));
     let said: Vec<String> = said.iter().cloned().chain(pairs).collect();
+    let whole = crate::learning::unify(transcription).to_lowercase();
     let heard_now = |l: &Learned| {
         l.heard.iter().any(|h| {
+            // A formula only when it is said as is ("point MD", not "point MDR").
+            if l.kind == WordKind::Spoken {
+                let h = crate::learning::unify(h).to_lowercase();
+                return crate::learning::contains_word(&whole, &h);
+            }
             let h = key(h);
             said.iter().any(|s| distance(&h, s) <= HEARD_DISTANCE)
         })
@@ -73,9 +79,10 @@ pub fn relevant_terms(
     let mapped = heard.into_iter().map(|l| {
         let forms: Vec<String> = l.heard.iter().map(|h| format!("\"{h}\"")).collect();
         let label = match l.kind {
-            WordKind::Term => "heard as",
+            // A formula follows the rewrite's "heard as" rule: written only
+            // when the sentence means it.
+            WordKind::Term | WordKind::Spoken => "heard as",
             WordKind::Misheard => "maybe heard as",
-            WordKind::Spoken => "said as",
         };
         format!("{} ({label} {})", l.term, forms.join(", "))
     });

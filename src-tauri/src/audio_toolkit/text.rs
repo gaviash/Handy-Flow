@@ -23,6 +23,27 @@ fn build_match_key(word: &str) -> String {
         .collect()
 }
 
+/// An everyday word written with other accents ("pécheur" for a custom
+/// "pêcheur") is another word: it keeps its meaning.
+fn accent_only_change(words: &[&str], replacement: &str) -> bool {
+    let said: String = words
+        .iter()
+        .flat_map(|w| w.chars().filter(|c| c.is_alphanumeric()))
+        .flat_map(char::to_lowercase)
+        .collect();
+    let custom: String = replacement
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect();
+    said != custom
+        && said
+            .chars()
+            .map(fold_accent)
+            .eq(custom.chars().map(fold_accent))
+        && crate::lexicon::is_common(&said)
+}
+
 /// "élo" and "Élo" compare as "elo": an accent must not keep a custom word
 /// out of the ASCII matcher (Bérénice, Élo).
 // shortcut: Latin-1 vowels, ç, ñ and ÿ only; upgrade to a Unicode
@@ -214,6 +235,7 @@ pub fn apply_custom_words(text: &str, custom_words: &[String], threshold: f64) -
 
             if let Some((replacement, score)) =
                 find_best_match(&ngram, custom_words, &custom_word_match_keys, threshold)
+                    .filter(|(r, _)| !accent_only_change(ngram_words, r))
             {
                 let is_better = best_match
                     .as_ref()
