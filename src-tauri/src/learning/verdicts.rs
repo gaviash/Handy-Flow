@@ -7,7 +7,9 @@ use tauri::{AppHandle, Emitter};
 use super::store::{
     answered, note, save, with_memory, Lesson, Memory, Outcome, StyleRule, WordKind,
 };
-use super::words::{record_word, same_term, Candidate, LearnedNews};
+use super::words::{
+    both_common, is_grammar_change, record_word, record_word_as, same_term, Candidate, LearnedNews,
+};
 
 /// Applies the judge's style verdicts; returns the rules that became usable.
 pub(crate) fn apply_verdicts(
@@ -143,17 +145,25 @@ pub(crate) fn record_decision(
     if memory_guard(m, &c) == Some("undone") {
         return None;
     }
-    c.kind = match d {
-        Decision::Active => WordKind::Term,
-        Decision::Pending => WordKind::Misheard,
-        Decision::Rejected(_) => return None,
+    // M2: a refusal waits for a second correction instead of deleting;
+    // a grammar fix never becomes a word, whatever the validator says.
+    if c.kind == WordKind::Misheard && is_grammar_change(&c.heard, &c.term) {
+        return None;
+    }
+    // The verdict decides whether the word is usable; its kind comes from
+    // the candidate, and two common words stay a hint (rule 3).
+    let usable = *d == Decision::Active;
+    c.kind = if usable && !both_common(&c) {
+        WordKind::Term
+    } else {
+        WordKind::Misheard
     };
     log::info!(
         "Learned a spelling ({} chars, {:?})",
         c.term.chars().count(),
         d
     );
-    record_word(m, &c, now)
+    record_word_as(m, &c, usable, now)
 }
 
 /// EX-5: pending words sent once to the validator, one candidate per word
@@ -197,14 +207,16 @@ pub(crate) fn apply_revalidation(
         {
             if ok {
                 w.active = true;
-                w.kind = WordKind::Term;
+                if !both_common(c) {
+                    w.kind = WordKind::Term;
+                }
                 note_later.push(Outcome::Learned);
                 news.push(LearnedNews::Word {
                     term: w.term.clone(),
                     heard: c.heard.clone(),
                 });
             } else if w.heard.last() == Some(&c.heard) {
-                w.heard.clear();
+                // M2: refused, it waits for a second correction (30 days).
                 note_later.push(Outcome::Rejected("refused"));
             }
         }
@@ -212,7 +224,6 @@ pub(crate) fn apply_revalidation(
     for o in note_later {
         note(m, o, now);
     }
-    m.words.retain(|w| !w.heard.is_empty());
     m.revalidated_at = now;
     news
 }
@@ -377,6 +388,79 @@ mod tests {
     use super::*;
     use crate::learning::store::Learned;
 
+    fn cand(heard: &str, term: &str, kind: WordKind) -> Candidate {
+        Candidate {
+            term: term.into(),
+            heard: heard.into(),
+            kind,
+        }
+    }
+
+    #[test]
+    fn a_refused_word_waits_and_a_second_fix_activates_it() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let c = cand("polisses", "polish", WordKind::Misheard);
+        assert_eq!(record_decision(&mut m, c.clone(), &Decision::Rejected("refused"), 0), None);
+        assert_eq!(m.words.len(), 1);
+        assert!(!m.words[0].active);
+        let news = record_decision(&mut m, c, &Decision::Rejected("refused"), 1);
+        assert!(matches!(news, Some(LearnedNews::Word { .. })));
+        assert!(m.words[0].active);
+    }
+
+    #[test]
+    fn a_grammar_pair_never_activates() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let c = cand("et", "est", WordKind::Misheard);
+        for d in [Decision::Rejected("refused"), Decision::Rejected("refused"), Decision::Active] {
+            assert_eq!(record_decision(&mut m, c.clone(), &d, 0), None);
+        }
+        assert!(m.words.is_empty());
+    }
+
+    #[test]
+    fn an_accepted_common_pair_stays_misheard() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let c = super::super::words::candidates("Les modes du jeu marchent.", "Les mods du jeu marchent.");
+        assert_eq!(c.len(), 1);
+        assert!(record_decision(&mut m, c[0].clone(), &Decision::Active, 0).is_some());
+        assert_eq!((m.words[0].active, m.words[0].kind), (true, WordKind::Misheard));
+        assert_eq!(
+            crate::learning::replace_heard("Les modes du jeu.", &m.words),
+            "Les modes du jeu."
+        );
+    }
+
+    #[test]
+    fn a_capitalised_name_is_not_common() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let c = super::super::words::candidates("J'ai parlé à Stéphane hier.", "J'ai parlé à Stefan hier.");
+        assert_eq!(c.len(), 1);
+        record_decision(&mut m, c[0].clone(), &Decision::Active, 0);
+        assert_eq!((m.words[0].active, m.words[0].kind), (true, WordKind::Term));
+    }
+
+    #[test]
+    fn a_sentence_start_capital_is_still_common() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let c = super::super::words::candidates("Modes installés, le jeu démarre.", "Mods installés, le jeu démarre.");
+        assert_eq!(c.len(), 1);
+        record_decision(&mut m, c[0].clone(), &Decision::Active, 0);
+        assert_eq!((m.words[0].active, m.words[0].kind), (true, WordKind::Misheard));
+    }
+
+    #[test]
+    fn vu_to_vue_is_still_learned() {
+        let c = super::super::words::candidates("J'utilise vu pour le front.", "J'utilise Vue pour le front.");
+        assert_eq!(c.len(), 1);
+        assert_eq!(c[0].kind, WordKind::Term);
+    }
+
     #[test]
     fn a_corrected_name_is_active_at_once() {
         let mut m = Memory::default();
@@ -427,13 +511,16 @@ mod tests {
             .iter()
             .map(|w| (w.term.as_str(), w.active, w.kind))
             .collect();
+        // Two common words stay a hint (rule 3); a refusal waits, never deletes.
         assert_eq!(
             terms,
             vec![
-                ("specs", true, WordKind::Term),
-                ("slop", true, WordKind::Term)
+                ("specs", true, WordKind::Misheard),
+                ("slop", true, WordKind::Misheard),
+                ("devra correspondre", false, WordKind::Misheard)
             ]
         );
+        assert_eq!(m.words[2].heard, vec!["devrait correspondre".to_string()]);
         assert_eq!(m.revalidated_at, 5);
         // Done once: nothing is sent again.
         assert!(pending_candidates(&m).is_empty());
