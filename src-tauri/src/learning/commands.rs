@@ -182,9 +182,7 @@ pub async fn correct_from_history(
             };
             let decided =
                 crate::validator::validate_while(&app, &text, &fixed, vec![c], &still).await;
-            if still() {
-                super::verdicts::record_decisions(&app, decided, &label, prepared);
-            }
+            super::verdicts::record_decisions(&app, decided, &label, &[], prepared, &still);
             Ok(())
         }
         // Already known: one more confirmation, recorded above.

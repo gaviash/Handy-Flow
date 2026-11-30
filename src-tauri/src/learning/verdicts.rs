@@ -294,13 +294,15 @@ pub(crate) fn record_batch(
     m: &mut Memory,
     decided: Vec<(Candidate, crate::validator::Decision)>,
     app: &str,
+    counted: &[String],
     now: i64,
 ) -> Vec<LearnedNews> {
     use crate::validator::Decision;
     let mut decided = decided;
     // Accepted forms first, so an order never lets a refused form ride along.
     decided.sort_by_key(|(_, d)| *d != Decision::Active);
-    let mut seen: Vec<String> = Vec::new();
+    // Terms memory already counted for this dictation ("known" forms).
+    let mut seen: Vec<String> = counted.to_vec();
     decided
         .into_iter()
         .filter_map(|(c, d)| {
@@ -351,15 +353,18 @@ pub(super) fn record_decisions(
     app: &AppHandle,
     decided: Vec<(Candidate, crate::validator::Decision)>,
     app_name: &str,
+    counted: &[String],
     epoch: u64,
+    allowed: &dyn Fn() -> bool,
 ) -> Vec<LearnedNews> {
     let now = chrono::Utc::now().timestamp();
     let news: Vec<LearnedNews> = with_memory(app, |m| {
-        // Asked before "Forget all": the answer is outdated.
-        if epoch != super::epoch() {
+        // Asked before "Forget all", or no longer allowed (checked under the
+        // lock, so nothing changes between the check and the write).
+        if epoch != super::epoch() || !allowed() {
             return Vec::new();
         }
-        let news = record_batch(m, decided, app_name, now);
+        let news = record_batch(m, decided, app_name, counted, now);
         if save(app, m).is_ok() {
             news
         } else {
@@ -525,7 +530,14 @@ mod tests {
                 Decision::Rejected("refused"),
             )
         };
-        assert!(record_batch(&mut m, vec![refused("spikes"), refused("spics")], "", 0).is_empty());
+        assert!(record_batch(
+            &mut m,
+            vec![refused("spikes"), refused("spics")],
+            "",
+            &[],
+            0
+        )
+        .is_empty());
         assert_eq!((m.words[0].count, m.words[0].active), (1, false));
     }
 
@@ -542,7 +554,7 @@ mod tests {
             vec![accepted, refused],
         ] {
             let mut m = Memory::default();
-            record_batch(&mut m, batch, "", 0);
+            record_batch(&mut m, batch, "", &[], 0);
             assert_eq!(m.words[0].heard, vec!["spics".to_string()]);
             assert_eq!((m.words[0].count, m.words[0].active), (1, true));
         }
@@ -559,7 +571,7 @@ mod tests {
             cand("spikes", "specs", WordKind::Misheard),
             Decision::Active,
         );
-        record_batch(&mut m, vec![first, undone], "", 0);
+        record_batch(&mut m, vec![first, undone], "", &[], 0);
         assert_eq!(m.words[0].count, 1);
     }
 
@@ -568,16 +580,16 @@ mod tests {
         use crate::validator::Decision;
         let mut m = Memory::default();
         let mods = |heard| (cand(heard, "mods", WordKind::Misheard), Decision::Active);
-        record_batch(&mut m, vec![mods("modes")], "Code.exe", 0);
+        record_batch(&mut m, vec![mods("modes")], "Code.exe", &[], 0);
         assert_eq!(m.words[0].apps, vec!["Code.exe".to_string()]);
-        record_batch(&mut m, vec![mods("mode")], "chrome.exe", 1);
+        record_batch(&mut m, vec![mods("mode")], "chrome.exe", &[], 1);
         assert_eq!(
             m.words[0].apps,
             vec!["Code.exe".to_string(), "chrome.exe".into()]
         );
         // Learned before the rule (no app): stays everywhere.
         m.words[0].apps.clear();
-        record_batch(&mut m, vec![mods("modds")], "Code.exe", 2);
+        record_batch(&mut m, vec![mods("modds")], "Code.exe", &[], 2);
         assert!(m.words[0].apps.is_empty());
     }
 
@@ -586,9 +598,15 @@ mod tests {
         use crate::validator::Decision;
         let mut m = Memory::default();
         let mods = |heard, d| (cand(heard, "mods", WordKind::Misheard), d);
-        record_batch(&mut m, vec![mods("modes", Decision::Active)], "Code.exe", 0);
+        record_batch(
+            &mut m,
+            vec![mods("modes", Decision::Active)],
+            "Code.exe",
+            &[],
+            0,
+        );
         let refused = mods("mode", Decision::Rejected("refused"));
-        record_batch(&mut m, vec![refused], "chrome.exe", 1);
+        record_batch(&mut m, vec![refused], "chrome.exe", &[], 1);
         assert_eq!(m.words[0].apps, vec!["Code.exe".to_string()]);
     }
 
@@ -601,6 +619,7 @@ mod tests {
             &mut m,
             vec![(modes.clone(), Decision::Active)],
             "Code.exe",
+            &[],
             0,
         );
         assert_eq!(
@@ -618,8 +637,8 @@ mod tests {
         use crate::validator::Decision;
         let mut m = Memory::default();
         let qwen = |heard| (cand(heard, "Qwen", WordKind::Term), Decision::Active);
-        record_batch(&mut m, vec![qwen("Quen")], "", 0);
-        let news = record_batch(&mut m, vec![qwen("Coen"), qwen("Kwen")], "", 1);
+        record_batch(&mut m, vec![qwen("Quen")], "", &[], 0);
+        let news = record_batch(&mut m, vec![qwen("Coen"), qwen("Kwen")], "", &[], 1);
         assert_eq!((m.words[0].count, news.len()), (2, 2));
         crate::learning::words::drop_forms(&mut m, &news);
         assert_eq!(m.words[0].heard, vec!["Quen".to_string()]);
@@ -687,6 +706,46 @@ mod tests {
         let before = crate::learning::epoch();
         crate::learning::forget_epoch();
         assert_ne!(crate::learning::epoch(), before);
+    }
+
+    #[test]
+    fn a_known_form_and_a_new_one_are_one_correction() {
+        use crate::validator::Decision;
+        let mut m = Memory::default();
+        let qwen = |heard| cand(heard, "Qwen", WordKind::Term);
+        record_batch(&mut m, vec![(qwen("Quen"), Decision::Active)], "", &[], 0);
+        // "Quen" again (counted by memory alone), "Coen" through the validator.
+        assert_eq!(screen_candidate(&mut m, qwen("Quen"), "", 1), Err("known"));
+        record_batch(
+            &mut m,
+            vec![(qwen("Coen"), Decision::Active)],
+            "",
+            &["Qwen".into()],
+            1,
+        );
+        assert_eq!(m.words[0].count, 2);
+        assert_eq!(m.words[0].heard, vec!["Quen".to_string(), "Coen".into()]);
+    }
+
+    #[tokio::test]
+    async fn a_revoked_ask_stops_mid_flight() {
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let f = flag.clone();
+        let still = move || f.load(std::sync::atomic::Ordering::SeqCst);
+        let slow = async {
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            "sent again"
+        };
+        let flip = async {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            flag.store(false, std::sync::atomic::Ordering::SeqCst);
+        };
+        let (out, ()) = tokio::join!(crate::judge::unless_revoked(slow, &still), flip);
+        assert_eq!(out, None);
+        assert_eq!(
+            crate::judge::unless_revoked(async { 1 }, &|| true).await,
+            Some(1)
+        );
     }
 
     #[test]
