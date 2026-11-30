@@ -21,9 +21,10 @@
 | **3 — Suivi des corrections** | **Fait.** Codé, relu par Codex à chaque étape, corrigé après ton essai dans claude.ai, fusionné dans `main` et publié en **0.3.2** le 29/11. Les corrections claude.ai faites après la release (17 h 38) sont publiées en **0.3.3** le 29/11. 660 tests Rust, Playwright 108 réussis. Voir « Plan 3 : ce qui a été fait ». |
 | **16 — Architecture modulaire, lot 1** | **Exécuté, fusionné dans `main` et publié en 0.3.3 le 29/11.** `learning.rs` (4 638 lignes) devient une façade de 328 lignes et 7 sous-modules : `watch`, `text`, `store`, `words`, `verdicts`, `commands`, `test_support`. Les commandes ASR passent dans `commands::transcription`. Déplacements purs, vérifiés ligne à ligne ; 654 tests Rust identiques, Playwright `learning` 11/11, clippy sans nouvel avertissement. Carte et règle « cœur pur » dans `AGENTS.md`. Commits `e3b102f1..f169a3f8`, relus par Codex (aucune régression ; corrections des plans 4 et 5, de `AGENTS.md` et d'une doc de `Watch` faites ensuite). Point ouvert : `bindings.ts` n'a pas été régénéré (il faut lancer l'app en debug) ; les noms de commandes viennent des noms de fonctions, donc rien ne devrait changer : à confirmer au prochain lancement en debug. |
 | **16 — Architecture modulaire, lot 2** | **Exécuté le 29/11, essayé par toi (« ça a l'air de fonctionner »), fusionné dans `main` et publié en 0.3.3 le 29/11.** `stop()` passe de 902 à 755 lignes : `transcribe_take` (API ou modèle local, attente de l'écran, Échap, repli), `merge_asr_report`, `watch_plan` (décision du suivi, pure) et `follow_paste`. 6 nouveaux tests écrits avant le code ; 660 tests Rust, clippy sans nouvel avertissement. Relu par Codex (aucune régression ; 4 petites corrections faites, dont le temps de collage du journal). Fusion : les 3 corrections claude.ai de `main` (`4ea47c3e`, `b84372a6`, `32397d07`) ont été reportées dans `learning/text.rs` et `learning/watch.rs` ; 666 tests Rust réussis après la fusion. Branche `refactor/plan16-architecture` et son worktree supprimés après la fusion. |
-| 4 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
+| **4 — Mots et dictionnaire** | **Tâches 0 à 6 exécutées le 30/11 sur la branche locale `feat/mots`** (non fusionnée, non poussée). 763 tests Rust, Playwright 127/127, chaque tâche relue par Codex Sol (raisonnement élevé), puis revue finale de la branche et trois vérifications. Restent : tâche 7 (build, installation, essai partie F avec toi, labo de prompt pour N6), tâche 8 (`clef-omni`, lot séparé). Voir « Plan 4 : ce qui a été fait ». |
+| 5 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
-Prochain : **plan 4**, prêt à exécuter depuis le 30/11 : section I réécrite (tâches 0 à 7, plus le lot `clef-omni` en tâche 8), décisions du 30/11 en sections C et K (règle 1 abandonnée ; N4, N6, N7, N14, N15), relue par Codex Sol (13 remarques intégrées). Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
+Prochain : **plan 4, tâche 7** — fusionner `feat/mots` (avec ton accord), build, installation, essai partie F ; puis la tâche 8 (`clef-omni`). Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
 
 **27/11 : analyse de l'apprentissage (logs du 26–27/11).** Plans 2, 3, 4 et 5 : nouvelle section **K** à lire aussi. Résumé : 0 mot appris en 32 suivis, car tu corriges rarement. Décisions validées :
 - validateur `clef-omni` (modèle de décision) ;
@@ -37,6 +38,25 @@ Le plan 4 passe à 3–3,5 j. Banc d'essai : 40 corrections, script hors dépôt
 **Incident du 27/11** : le banc d'essai a épuisé le quota gratuit Cloudflare du jour (10 000 neurons), donc la reformulation Cloudflare était coupée jusqu'à 01 h.
 
 **Release 0.3.0 (27/11)** : plans 0 et 1. Tag `flow-v0.3.0` sur gaviash/Handy-Flow, ZIP portable signé avec `%USERPROFILE%\.handy-flow\updater.key` (procédure : `docs/release-portable.md`). Installée dans `Desktop\Handy Flow` le 27/11 à 16 h 54 ; sauvegarde complète avant installation : `backups/handy-flow-20261127-165412/`.
+
+## Plan 4 : ce qui a été fait (30/11)
+
+Branche locale `feat/mots`, depuis `main` (`55be350`), exécutée en natif par Claude ; **Codex Sol (raisonnement élevé, mode fast) a relu chaque tâche**, puis toute la branche, puis chaque passe de corrections. Chaque défaut retenu a un test qui échouait avant. Registre détaillé (décisions « Ruling », revues) : `.superpowers/sdd/04-MOTS-ET-DICTIONNAIRE/` (non suivi par git).
+
+1. **Refus du validateur** : un mot refusé attend une 2ᵉ correction (30 jours) au lieu d'être supprimé ; une paire de mots courants (« modes → mods ») reste un indice, jamais remplacée localement, et vaut là où elle a été corrigée.
+2. **Tes mots** : `custom_words` reste la liste lue partout (rien ne change pour la transcription) ; la mémoire la recopie et porte leurs formes entendues ; jamais oubliés ; « Tout oublier » les garde.
+3. **Mots à l'essai** : un mot appris sans correction (signaux A et B) n'est envoyé ni à Whisper ni au LLM avant 3 dictées gardées, une correction ou « Valider ».
+4. **Apprendre davantage** : « de me → dummy » (validateur seul juge) ; signaux A et B depuis l'écran, termes seuls envoyés au validateur, jamais le texte, arrêt dès que tu coupes l'écran ou l'apprentissage.
+5. **Dit → écrit** : « point MD » → « .md », « slash help » → « /help » ; jamais envoyé à Whisper ; le prompt de reformulation est inchangé.
+6. **Écran** : formes entendues et formules dans « Mots personnels », import et export texte, états des mots appris (en attente, à l'essai, appris du contexte, Valider), « Corriger un mot » depuis l'historique (jamais une dictée privée).
+
+**Décisions prises en codant (à connaître)**
+- Groupe 2 de N6 (mots proches en tête) **retiré** en attendant le labo de prompt : l'ordre des noms envoyés au LLM est celui d'aujourd'hui.
+- Le flou des mots ajoutés ignore toujours les mots écrits avec accents (comme avant) ; seuls tes mots accentués (Élo) deviennent reconnaissables. Le cas « Bérénisse » du plan 0 reste reporté.
+- Un retour à la 0.3.3 ne relit pas un `learned.bin` qui contient tes mots (`manual`) : ta décision du 30/11.
+- Deux fenêtres minuscules acceptées (registre) : une requête identique peut repartir dans les 100 ms d'une révocation ; un verdict peut s'écrire localement dans la microseconde après un changement de réglage.
+
+**À essayer par toi (partie F, après installation)** : les 9 cas de la partie F du plan 4 ; ajouter « polish » (polisses) ; vérifier que tes 13 mots et tes mots personnels sont là, avec le même prompt Whisper et la même ligne `terms:`.
 
 ## Plan 16 : à reprendre dans les plans suivants (29/11)
 
