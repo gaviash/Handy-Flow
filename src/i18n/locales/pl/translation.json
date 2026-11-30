@@ -769,7 +769,7 @@
         "imported": "{{added}} added, {{skipped}} skipped",
         "importError": "Couldn't read the list.",
         "exportError": "Couldn't write the list.",
-        "addTitle": "Add a word"
+        "addTitle": "Dodaj słowo"
       },
       "voiceActivityDetection": {
         "title": "Filtruj ciszę",
@@ -986,7 +986,11 @@
           "said": "said: {{heard}}",
           "mine": "added by you",
           "exportAll": "Export all (JSON)",
-          "clearLearned": "Forget learned words"
+          "clearLearned": "Forget learned words",
+          "learned": "learned",
+          "deleteWord": "Delete {{word}}",
+          "emptyAll": "No words yet: add one above, or correct a dictation.",
+          "readError": "Couldn't read the words."
         },
         "notice": "Learned: {{terms}}",
         "undo": "Undo",

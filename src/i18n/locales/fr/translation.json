@@ -986,7 +986,11 @@
           "said": "dit : {{heard}}",
           "mine": "ajouté par vous",
           "exportAll": "Tout exporter (JSON)",
-          "clearLearned": "Oublier les mots appris"
+          "clearLearned": "Oublier les mots appris",
+          "learned": "appris",
+          "deleteWord": "Supprimer {{word}}",
+          "emptyAll": "Aucun mot pour l'instant : ajoutez-en un ci-dessus, ou corrigez une dictée.",
+          "readError": "Impossible de lire les mots."
         },
         "notice": "Appris : {{terms}}",
         "undo": "Annuler",

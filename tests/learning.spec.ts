@@ -341,3 +341,84 @@ test("an announcement is undone once", async ({ page }) => {
   );
   expect(undos).toHaveLength(1);
 });
+
+test("an Undo that fails stays to be tried again", async ({ page }) => {
+  const mock = await mockTauri(page);
+  let fail = true;
+  await page.exposeFunction("shouldFail", () => fail);
+  await page.addInitScript(() => {
+    const ipc = (window as any).__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    ipc.invoke = async (cmd: string, args: unknown) =>
+      cmd === "remove_learned_news" && (await (window as any).shouldFail())
+        ? Promise.reject("disk full")
+        : invoke(cmd, args);
+  });
+  await page.goto("/");
+  await mock.emit("learned-words", [
+    { kind: "form", term: "Qwen", heard: "Quinn" },
+  ]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(
+    page.getByRole("button", { name: "Undo" }).first(),
+  ).toBeVisible();
+  fail = false;
+  await page.getByRole("button", { name: "Undo" }).first().click();
+  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
+});
+
+test("the Words page reads once per change, and says what it shows", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, {
+    results: {
+      get_learned_words: [
+        {
+          word: {
+            term: "Qwen",
+            heard: ["Quen"],
+            count: 2,
+            last_seen: 0,
+            active: true,
+          },
+          expires_at: null,
+        },
+      ],
+    },
+  });
+  await openLearning(page, "Words");
+  const qwen = page.locator("li", { hasText: "Qwen" });
+  await expect(qwen).toContainText("learned");
+  await expect(qwen.getByRole("button", { name: "Delete Qwen" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh" })).toBeVisible();
+  const reads = async () =>
+    (await mock.calls()).filter((c) => c.cmd === "get_learned_words").length;
+  await page.waitForTimeout(500); // the page's first reads (twice in dev)
+  const before = await reads();
+  // The announcement alone reads nothing: its save already said
+  // "learning-changed", which is what the page follows.
+  await mock.emit("learned-words", [
+    { kind: "word", term: "Kiro", heard: "Quiro" },
+  ]);
+  await page.waitForTimeout(300);
+  expect(await reads()).toBe(before);
+  await mock.emit("learning-changed", null);
+  await expect.poll(reads).toBeGreaterThan(before);
+});
+
+test("the Words page tells an empty list from a failed read", async ({
+  page,
+}) => {
+  await mockTauri(page);
+  await page.addInitScript(() => {
+    const ipc = (window as any).__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    ipc.invoke = (cmd: string, args: unknown) =>
+      cmd === "get_learned_words"
+        ? Promise.reject("locked")
+        : invoke(cmd, args);
+  });
+  await openLearning(page, "Words");
+  await expect(page.getByText("Couldn't read the words.")).toBeVisible();
+  await expect(page.getByText(/No words yet/)).toHaveCount(0);
+});

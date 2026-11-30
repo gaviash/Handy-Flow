@@ -10,6 +10,7 @@ import { Button } from "../../ui/Button";
 import { Segmented } from "../../ui/Segmented";
 import { SettingContainer } from "../../ui/SettingContainer";
 import { EmptyMascot } from "../../shared/Mascot";
+import { Spinner } from "../../ui/Spinner";
 import type { LearningStats } from "@/bindings";
 
 const k = (key: string) => `settings.advanced.customWords.${key}`;
@@ -39,16 +40,20 @@ const Note: React.FC<{ label: string }> = ({ label }) => (
 /** One list of every word (W8): the user's own and the learned ones, each
  * with its state; add a word, its heard forms or a formula; import, export. */
 export const Words: React.FC<{
-  rows: WordRow[];
+  /** `null` until the first read. */
+  rows: WordRow[] | null;
+  /** The last read failed. */
+  failed: boolean;
   stats: LearningStats | null;
   refresh: () => Promise<unknown>;
-}> = ({ rows, stats, refresh }) => {
+}> = ({ rows: read, failed, stats, refresh }) => {
   const { t, i18n } = useTranslation();
   const { refreshSettings } = useSettings();
   const [kind, setKind] = useState<WordKind>("term");
   const [term, setTerm] = useState("");
   const [heard, setHeard] = useState("");
   const [busy, setBusy] = useState(false);
+  const rows = read ?? [];
   const word = normalize(term);
   const forms = splitForms(heard);
   const spoken = kind === "spoken";
@@ -204,10 +209,16 @@ export const Words: React.FC<{
             {t("settings.postProcessing.learning.stats", { ...stats })}
           </p>
         )}
-        {sorted.length === 0 ? (
+        {failed ? (
+          <p role="alert" className="text-sm text-error">
+            {t(w_("readError"))}
+          </p>
+        ) : read === null ? (
+          <Spinner />
+        ) : sorted.length === 0 ? (
           <div className="py-2 text-center">
             <EmptyMascot page="learned-words" size={36} />
-            <p className="text-sm text-mid-gray">{t(w_("empty"))}</p>
+            <p className="text-sm text-mid-gray">{t(w_("emptyAll"))}</p>
           </div>
         ) : (
           <ul className="space-y-1">
@@ -238,6 +249,9 @@ export const Words: React.FC<{
                     {w.term}
                   </span>
                   {w.source === "manual" && <Note label={t(w_("mine"))} />}
+                  {(w.source ?? "user_edits") === "user_edits" && w.active && (
+                    <Note label={t(w_("learned"))} />
+                  )}
                   {!w.active && (
                     <Note
                       label={t("settings.postProcessing.learning.pending")}
@@ -271,7 +285,7 @@ export const Words: React.FC<{
                   <Button
                     variant="secondary"
                     size="sm"
-                    aria-label={t(k("remove"), { word: w.term })}
+                    aria-label={t(w_("deleteWord"), { word: w.term })}
                     onClick={() => remove(w.term)}
                   >
                     {t(w_("delete"))}
@@ -282,6 +296,9 @@ export const Words: React.FC<{
           </ul>
         )}
         <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" size="sm" onClick={() => void refresh()}>
+            {t("settings.postProcessing.context.last.refresh")}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
