@@ -412,6 +412,7 @@ fn load_memory(path: &std::path::Path) -> Result<(Memory, Option<PathBuf>), Stri
     ));
     std::fs::rename(path, &backup)
         .map_err(|e| format!("Cannot preserve {}: {e}", path.display()))?;
+    MEMORY_SET_ASIDE.store(true, Ordering::SeqCst);
     Ok((Memory::default(), Some(backup)))
 }
 
@@ -457,7 +458,6 @@ fn load_or_default(app: &AppHandle) -> Memory {
     match result {
         Ok((memory, backup)) => {
             if let Some(backup) = backup {
-                MEMORY_SET_ASIDE.store(true, Ordering::SeqCst);
                 log::warn!(
                     "Unreadable learned memory preserved at {}",
                     backup.display()
@@ -497,6 +497,22 @@ pub(super) fn unreadable() -> bool {
 
 /// The memory file was unreadable and set aside at start.
 static MEMORY_SET_ASIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A change the user asked for, kept only once saved: a refused write leaves
+/// memory as it was, so the page shows what the dictations really use.
+pub(super) fn change_saved<T>(
+    m: &mut Memory,
+    change: impl FnOnce(&mut Memory) -> T,
+    save: impl FnOnce(&mut Memory) -> Result<(), String>,
+) -> Result<T, String> {
+    let before = m.clone();
+    let out = change(m);
+    if let Err(e) = save(m) {
+        *m = before;
+        return Err(e);
+    }
+    Ok(out)
+}
 
 pub(super) fn save(app: &AppHandle, m: &mut Memory) -> Result<(), String> {
     let result = if MEMORY_UNSAFE_TO_SAVE.load(Ordering::SeqCst) {
@@ -561,14 +577,29 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("learned.bin");
         std::fs::write(&path, b"invalid memory").unwrap();
-        let (memory, backup) = load_memory(&path).unwrap();
+        let (mut memory, backup) = load_memory(&path).unwrap();
         assert!(backup.is_some());
-        std::fs::write(&path, serde_json::to_vec(&memory).unwrap()).unwrap();
+        // The Words page says so, and the fresh memory can still be saved.
+        assert!(unreadable());
+        save_memory(&path, &mut memory).unwrap();
         assert!(std::fs::read_dir(&dir).unwrap().any(|entry| {
             let entry = entry.unwrap();
             entry.path() != path && std::fs::read(entry.path()).unwrap() == b"invalid memory"
         }));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_change_that_cannot_be_saved_is_undone() {
+        let mut m = Memory::default();
+        m.words
+            .push(word("Qwen", "Quen", 1, 0, WordKind::Term, true));
+        let failed: Result<(), String> =
+            change_saved(&mut m, |m| m.words.clear(), |_| Err("disk full".into()));
+        assert_eq!(failed, Err("disk full".to_string()));
+        assert_eq!(m.words.len(), 1);
+        change_saved(&mut m, |m| m.words.clear(), |_| Ok(())).unwrap();
+        assert!(m.words.is_empty());
     }
 
     #[test]
