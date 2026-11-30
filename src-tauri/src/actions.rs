@@ -1655,10 +1655,13 @@ impl ShortcutAction for TranscribeAction {
                             let screen_terms: Vec<String> = {
                                 let s = get_settings(&ah);
                                 if s.context_send_enabled && s.rewrite_context.screen {
+                                    // The user's own name is no word to learn.
+                                    let me = s.user_name.trim();
                                     capture
                                         .terms
                                         .iter()
                                         .chain(&capture.names)
+                                        .filter(|t| me.is_empty() || !t.eq_ignore_ascii_case(me))
                                         .cloned()
                                         .collect()
                                 } else {

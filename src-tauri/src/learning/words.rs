@@ -195,6 +195,16 @@ fn trim(w: &str) -> String {
     }
 }
 
+/// N8: a candidate only the merge rule let through (a meaning-word or
+/// grammar guard would have stopped it): learned on the validator's explicit
+/// acceptance alone.
+pub(crate) fn needs_validator(c: &Candidate) -> bool {
+    let (h, t) = (c.heard.to_lowercase(), c.term.to_lowercase());
+    c.kind == WordKind::Misheard
+        && merged(&h, &t)
+        && (has_meaning_word(&h) || has_meaning_word(&t) || is_grammar_change(&h, &t))
+}
+
 /// N8: several heard words for one written word, close once joined
 /// ("de me" → "dummy").
 pub(crate) fn merged(heard: &str, term: &str) -> bool {
@@ -452,6 +462,7 @@ pub(crate) fn context_candidates(
             && !heard.is_empty()
             && on_screen(&term)
             && in_kept(&term)
+            && !out.iter().any(|c| same_term(&c.term, &term))
         {
             out.push(Candidate {
                 term,
@@ -473,6 +484,18 @@ pub(crate) fn context_candidates(
     out
 }
 
+/// What the validator gets of context words: the terms alone, never a
+/// dictated word (signal A's heard form stays here).
+pub(crate) fn judged_alone(cands: &[Candidate]) -> Vec<Candidate> {
+    cands
+        .iter()
+        .map(|c| Candidate {
+            heard: String::new(),
+            ..c.clone()
+        })
+        .collect()
+}
+
 /// N11: a context word is noted as pending; seen in a second kept
 /// dictation, it goes to the validator (returned). A word already known
 /// (the user's, learned, or in use) or refused is left alone.
@@ -480,7 +503,7 @@ pub(crate) fn note_context(m: &mut Memory, cands: &[Candidate], now: i64) -> Vec
     let mut ask = Vec::new();
     for c in cands {
         let pair = (c.heard.to_lowercase(), c.term.to_lowercase());
-        if m.refused.contains(&pair) {
+        if m.refused.contains(&pair) || m.context_refused.contains(&pair.1) {
             continue;
         }
         match m.words.iter_mut().find(|w| same_term(&w.term, &c.term)) {
@@ -490,7 +513,8 @@ pub(crate) fn note_context(m: &mut Memory, cands: &[Candidate], now: i64) -> Vec
                 if !c.heard.is_empty() {
                     add_heard(w, c.heard.clone());
                 }
-                if w.count >= 2 {
+                // Five a dictation at most; the others wait for the next one.
+                if w.count >= 2 && ask.len() < CONTEXT_ASKED {
                     ask.push(c.clone());
                 }
             }
@@ -516,6 +540,8 @@ pub(crate) fn note_context(m: &mut Memory, cands: &[Candidate], now: i64) -> Vec
     ask
 }
 
+const CONTEXT_ASKED: usize = 5;
+
 /// The validator's answer on context words (`None`: no answer, asked again
 /// next time). Accepted: usable, on trial (N14). Refused: forgotten and
 /// never asked again.
@@ -534,7 +560,10 @@ pub(crate) fn record_context(m: &mut Memory, sent: &[Candidate], accepted: Optio
             }
         } else {
             m.words.retain(|w| !pending(w));
-            refuse(m, &c.heard, &c.term);
+            let term = c.term.to_lowercase();
+            if !m.context_refused.contains(&term) {
+                m.context_refused.push(term);
+            }
         }
     }
 }
@@ -617,6 +646,12 @@ pub(crate) fn record_word_as(
 ) -> Option<LearnedNews> {
     match m.words.iter_mut().find(|l| same_term(&l.term, &c.term)) {
         Some(l) => {
+            // A context word the user now corrects: its sightings were no
+            // corrections, the count starts here.
+            if l.source == Source::AppContext && !l.active {
+                l.source = Source::UserEdits;
+                l.count = 0;
+            }
             l.count += 1;
             l.last_seen = now;
             // N14: the user's own correction confirms a word on trial.
@@ -690,8 +725,10 @@ pub(crate) fn drop_forms(m: &mut Memory, news: &[LearnedNews]) {
         done.push(term);
         let activated = matches!(n, LearnedNews::Word { .. });
         for w in m.words.iter_mut().filter(|w| same_term(&w.term, term)) {
+            let had = w.heard.len();
             w.heard.retain(|h| !same_term(h, heard));
-            if first {
+            // Undone twice: the second time removes nothing, counts nothing.
+            if first && w.heard.len() < had {
                 w.count = w.count.saturating_sub(1);
             }
             if activated && w.source != Source::Manual {
