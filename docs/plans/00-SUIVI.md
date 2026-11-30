@@ -71,7 +71,7 @@ Branche `fix/suivi-corrections` depuis `main` (`53b370ae`). Exécuté en natif p
 
 **Release 0.3.2 (29/11, 16 h 38)** : plan 3 et correctif claude.ai. Tag `flow-v0.3.2` sur gaviash/Handy-Flow (commit `cbb8beef`), ZIP portable signé, même structure que la 0.3.1 (procédure : `docs/release-portable.md`). https://github.com/gaviash/Handy-Flow/releases/tag/flow-v0.3.2
 
-**Release 0.3.3 (29/11, 19 h 36)** : correctif claude.ai n° 2 et plan 16 (lots 1 et 2). Tag `flow-v0.3.3` sur gaviash/Handy-Flow (commit `300e00a6`). ZIP portable signé, fait à partir de celui de la 0.3.2 avec seulement l'exe remplacé : DLL et `resources\` inchangées depuis. https://github.com/gaviash/Handy-Flow/releases/tag/flow-v0.3.3
+**Release 0.3.3 (29/11, 19 h 36)** : correctif claude.ai n° 2 et plan 16 (lots 1 et 2). Tag `flow-v0.3.3` sur gaviash/Handy-Flow (commit `5b442206`, réécrit le 30/11 sans mention de co-auteur ; ancien `300e00a6`). ZIP portable signé, fait à partir de celui de la 0.3.2 avec seulement l'exe remplacé : DLL et `resources\` inchangées depuis. https://github.com/gaviash/Handy-Flow/releases/tag/flow-v0.3.3
 
 **Correctif claude.ai n° 2 (29/11, 17 h 38, publié en 0.3.3)** : « Raycaster » corrigé en « Raycast » finissait en « Pas relu : autre texte dans le champ ». Cause : l'éditeur de claude.ai ajoute un retour à la ligne invisible en fin de paragraphe, retenu comme repère « après la dictée » ; il disparaît quand on modifie le texte. Désormais :
 - un repère fait seulement de blancs apparus avec le collage est ignoré ; un vrai retour à la ligne ou une ligne vide déjà là au relâchement reste un repère ;
