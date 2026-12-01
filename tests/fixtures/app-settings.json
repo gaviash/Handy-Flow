@@ -170,7 +170,17 @@
   "external_script_path": null,
   "extra_recording_buffer_ms": 120,
   "features": {
+    "judge_fallback": {
+      "model": "",
+      "provider_id": "",
+      "reasoning": "Off"
+    },
     "learning_validator": {
+      "model": "",
+      "provider_id": "",
+      "reasoning": "Off"
+    },
+    "learning_validator_fallback": {
       "model": "",
       "provider_id": "",
       "reasoning": "Off"
@@ -186,6 +196,11 @@
       "reasoning": "Off"
     },
     "transcription_api": {
+      "model": "",
+      "provider_id": "",
+      "reasoning": "Off"
+    },
+    "transcription_fallback": {
       "model": "",
       "provider_id": "",
       "reasoning": "Off"
