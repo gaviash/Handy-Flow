@@ -438,7 +438,12 @@
         "NoAnswer": "no answer"
       },
       "atQuota": "Quota reached, skipped for a few minutes",
-      "judgeFollows": "Writes its lessons with the validator's model, or with the validator's fallback when the validator is a decision model."
+      "judgeFollows": "Writes its lessons with the validator's model, or with the validator's fallback when the validator is a decision model.",
+      "judgeVia": {
+        "validator": "Validator's model: {{status}}",
+        "secours": "Validator fallback: {{status}}",
+        "rewrite": "Rewrite model: {{status}}"
+      }
     },
     "modelSettings": {
       "title": "Настройки {{model}}"

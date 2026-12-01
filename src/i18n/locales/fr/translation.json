@@ -438,7 +438,12 @@
         "NoAnswer": "pas de réponse"
       },
       "atQuota": "Quota atteint, ignoré quelques minutes",
-      "judgeFollows": "Rédige ses leçons avec le modèle du validateur, ou avec le secours du validateur quand celui-ci est un modèle de décision."
+      "judgeFollows": "Rédige ses leçons avec le modèle du validateur, ou avec le secours du validateur quand celui-ci est un modèle de décision.",
+      "judgeVia": {
+        "validator": "Modèle du validateur : {{status}}",
+        "secours": "Secours du validateur : {{status}}",
+        "rewrite": "Modèle de l'amélioration : {{status}}"
+      }
     },
     "modelSettings": {
       "title": "Paramètres de {{model}}"

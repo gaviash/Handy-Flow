@@ -752,6 +752,20 @@ mod tests {
     }
 
     #[test]
+    fn a_past_dictation_of_an_app_excluded_since_is_never_an_example() {
+        use crate::managers::history::PastDictation;
+        let mut s = crate::settings::AppSettings::default();
+        s.context_excluded_apps = vec!["slack.exe".into()];
+        let past = |app: &str| PastDictation {
+            text: "on se voit demain".into(),
+            app: Some(app.into()),
+            timestamp: 1,
+        };
+        let kept = crate::learning::allowed_past(vec![past("Slack.exe"), past("Code.exe")], &s);
+        assert_eq!(kept, vec![past("Code.exe")]);
+    }
+
+    #[test]
     fn a_dictation_counts_once_across_field_and_history() {
         assert!(crate::learning::first_correction(9_001, "Mods"));
         assert!(!crate::learning::first_correction(9_001, "mods"));

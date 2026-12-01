@@ -115,13 +115,10 @@ pub fn chain(settings: &AppSettings) -> Vec<CloudAsr> {
             model,
             timeout,
         })
-        .filter(|s| !(s.provider.id == main.provider.id && s.model == main.model));
+        .filter(|s| !(s.provider.id == main.provider.id && s.model == main.model))
+        .filter(|s| !crate::features::at_quota(&s.provider.id, &s.model));
     match secours {
         Some(s) if crate::features::at_quota(&main.provider.id, &main.model) => {
-            crate::features::secours_used(
-                Feature::TranscriptionFallback,
-                crate::features::SecoursReason::Quota,
-            );
             vec![s]
         }
         Some(s) => vec![main, s],
@@ -377,6 +374,12 @@ mod tests {
         assert_eq!(models(&chain(&turbo("openai"))), ["openai"]);
         // Without a secours it is still asked: better than no API at all.
         assert_eq!(models(&chain(&turbo(""))), ["groq"]);
+        // A secours at quota is skipped too.
+        let mut s = speech_settings("openai");
+        s.features.transcription_fallback.model = "whisper-1-quota".into();
+        s.provider_models.get_mut("openai").unwrap()[0].id = "whisper-1-quota".into();
+        crate::features::note_error("openai", "whisper-1-quota", "HTTP 429 Too Many Requests");
+        assert_eq!(models(&chain(&s)), ["groq"]);
     }
 
     /// Runs `without_echo` with canned replies; returns its result and the
