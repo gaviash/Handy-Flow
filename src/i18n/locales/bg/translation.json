@@ -370,14 +370,18 @@
         "RewriteFallback": "Rewrite fallback",
         "LearningValidator": "Learning validator",
         "TranscriptionApi": "Speech API",
-        "ValidatorFallback": "Validator fallback"
+        "ValidatorFallback": "Validator fallback",
+        "TranscriptionFallback": "Speech API fallback",
+        "JudgeFallback": "Style judge fallback"
       },
       "empty": {
         "Rewrite": "Configure rewrite",
         "RewriteFallback": "None",
         "LearningValidator": "Automatic",
         "TranscriptionApi": "Local model only",
-        "ValidatorFallback": "None"
+        "ValidatorFallback": "None",
+        "TranscriptionFallback": "Local model",
+        "JudgeFallback": "None"
       },
       "problem": {
         "NotChosen": "Choose a provider",

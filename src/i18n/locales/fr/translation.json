@@ -370,14 +370,18 @@
         "RewriteFallback": "Secours de l'amélioration",
         "LearningValidator": "Validateur d’apprentissage",
         "TranscriptionApi": "Transcription par API",
-        "ValidatorFallback": "Secours du validateur"
+        "ValidatorFallback": "Secours du validateur",
+        "TranscriptionFallback": "Secours de la transcription",
+        "JudgeFallback": "Secours du juge de style"
       },
       "empty": {
         "Rewrite": "Configurer l'amélioration",
         "RewriteFallback": "Aucun",
         "LearningValidator": "Automatique",
         "TranscriptionApi": "Modèle local seulement",
-        "ValidatorFallback": "Aucun"
+        "ValidatorFallback": "Aucun",
+        "TranscriptionFallback": "Modèle local",
+        "JudgeFallback": "Aucun"
       },
       "problem": {
         "NotChosen": "Choisis un fournisseur",

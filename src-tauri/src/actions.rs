@@ -197,23 +197,25 @@ async fn transcribe_take(
     // Spec §7: only a model that takes context, with the screen
     // option on, waits for the capture, and at most capture_wait_ms.
     let asr = get_settings(ah).asr_context;
-    // Handy Adaptive: speech by API (Groq Whisper…), local as fallback.
-    let mut cloud = crate::cloud_asr::configured(&get_settings(ah));
+    // Handy Adaptive: speech by API (Groq Whisper…), then its secours, then
+    // the local model.
+    let mut cloud = crate::cloud_asr::chain(&get_settings(ah));
     // Unknown in time counts as private: the local model transcribes.
-    if cloud.is_some()
+    if !cloud.is_empty()
         && private_rx
             .recv_timeout(Duration::from_millis(1500))
             .unwrap_or(true)
     {
         log::info!("Speech API skipped: password, excluded or unread field");
-        cloud = None;
+        cloud.clear();
     }
     let mut screen_waited = None;
     // Kept for the local model when the speech API fails.
     let mut screen_kept = None;
-    let wants_context = match &cloud {
-        Some(_) => asr.enabled,
-        None => tm.asr_context_wanted(),
+    let wants_context = if cloud.is_empty() {
+        tm.asr_context_wanted()
+    } else {
+        asr.enabled
     };
     if asr.screen && get_settings(ah).learning_enabled && wants_context {
         let wait = Duration::from_millis(asr.capture_wait_ms);
@@ -226,7 +228,11 @@ async fn transcribe_take(
     let mut cloud_report = None;
     let mut cloud_text = None;
     let mut cloud_cancelled = false;
-    if let Some(c) = cloud.as_ref().filter(|_| !samples.is_empty()) {
+    let mut why = crate::features::SecoursReason::NoAnswer;
+    for (n, c) in cloud.iter().enumerate().filter(|_| !samples.is_empty()) {
+        if n > 0 {
+            crate::features::secours_used(crate::features::Feature::TranscriptionFallback, why);
+        }
         let language = crate::cloud_asr::language(&get_settings(ah));
         let label = format!("{} {}", c.provider.id, c.model);
         let (prompt, mut report) = tm.cloud_context(&label, language.clone());
@@ -261,9 +267,10 @@ async fn transcribe_take(
                 let t = tm.finish_cloud_text(raw, language, given);
                 report.echo_dropped = echo != crate::asr_context::Echo::None;
                 if t.text.trim().is_empty() {
-                    // Speech may still be there: the local model decides.
-                    warn!("Speech API '{label}' returned no text; using the local model");
+                    // Speech may still be there: the secours or the local model decides.
+                    warn!("Speech API '{label}' returned no text; trying the next");
                     report.cloud_error = Some("empty result".into());
+                    why = crate::features::SecoursReason::Empty;
                     tm.set_asr_screen(screen_kept.clone());
                 } else {
                     // The live decode, if any, is no longer needed.
@@ -272,12 +279,16 @@ async fn transcribe_take(
                 }
             }
             Some(Err(e)) => {
-                warn!("Speech API '{label}' failed ({e}); using the local model");
+                warn!("Speech API '{label}' failed ({e}); trying the next");
                 tm.set_asr_screen(screen_kept.clone());
+                why = crate::features::reason_of(&e);
                 report.cloud_error = Some(e);
             }
         }
         cloud_report = Some(report);
+        if cloud_cancelled || cloud_text.is_some() {
+            break;
+        }
     }
     let transcription_result = match cloud_text {
         Some(t) => Ok(t),
@@ -367,11 +378,13 @@ async fn transform_text(
             "Transformation failed or refused: {:?}",
             reply.as_ref().err()
         );
+        let why = rewrite_failure(&reply);
         reply = Err("refused".into());
         let spare = ask_fallback(
             settings,
             &provider.id,
             &model,
+            why,
             message,
             crate::adaptive::TRANSFORM_PROMPT,
         );
@@ -404,8 +417,30 @@ fn rewrite_target(settings: &AppSettings) -> Option<crate::features::Target> {
     if settings.features.rewrite.provider_id.is_empty() {
         return None;
     }
-    feature_target(settings, Feature::Rewrite)
-        .or_else(|| feature_target(settings, Feature::RewriteFallback))
+    let secours = || feature_target(settings, Feature::RewriteFallback);
+    match feature_target(settings, Feature::Rewrite) {
+        // Plan 4, task 8 bis: a model that just answered 429 is skipped.
+        Some(main) if crate::features::at_quota(&main.0.id, &main.2) => {
+            secours().map_or(Some(main), |s| {
+                crate::features::secours_used(
+                    Feature::RewriteFallback,
+                    crate::features::SecoursReason::Quota,
+                );
+                Some(s)
+            })
+        }
+        Some(main) => Some(main),
+        None => secours(),
+    }
+}
+
+/// Why the rewrite's answer can't be used, for the secours line.
+fn rewrite_failure(reply: &Result<Option<String>, String>) -> crate::features::SecoursReason {
+    match reply {
+        Err(e) => crate::features::reason_of(e),
+        Ok(None) => crate::features::SecoursReason::Empty,
+        Ok(Some(_)) => crate::features::SecoursReason::Refused,
+    }
 }
 
 // Preserve the default request shape for rewrite providers that never got an Off field.
@@ -422,10 +457,12 @@ async fn ask_fallback(
     settings: &AppSettings,
     failed_id: &str,
     failed_model: &str,
+    why: crate::features::SecoursReason,
     user: String,
     system: &str,
 ) -> Option<Result<Option<String>, String>> {
     let (provider, key, model, reasoning) = feature_target(settings, Feature::RewriteFallback)?;
+    crate::features::secours_used(Feature::RewriteFallback, why);
     // The same model as the main one (a common setup): one more try still
     // beats pasting raw after an empty reply, a 5xx or a dropped connection.
     if provider.id == failed_id && model == failed_model {
@@ -796,8 +833,9 @@ async fn post_process_transcription(
                 provider.id,
                 reply.as_ref().err()
             );
+            let why = rewrite_failure(&reply);
             if let Some(spare) =
-                ask_fallback(settings, &provider.id, &model, message, &system_prompt).await
+                ask_fallback(settings, &provider.id, &model, why, message, &system_prompt).await
             {
                 reply = spare;
             }
@@ -2599,6 +2637,34 @@ mod tests {
             run_post_process(&settings, "relais ok"),
             PostProcessOutcome::Done("Relais OK.".to_string())
         );
+    }
+
+    #[test]
+    fn a_rewrite_model_at_quota_hands_over_to_its_secours() {
+        let mut settings = with_fallback(r#"{"choices":[{"message":{"content":"x"}}]}"#);
+        let main = settings.features.rewrite.provider_id.clone();
+        // Its own model: the quota note is shared by the tests running alongside.
+        settings
+            .provider_models
+            .get_mut(&main)
+            .unwrap()
+            .push(crate::features::ModelEntry {
+                id: "quota-model".into(),
+                speech: false,
+                reasoning: false,
+                decision: false,
+            });
+        settings.features.rewrite.model = "quota-model".into();
+        assert_eq!(super::rewrite_target(&settings).unwrap().0.id, main);
+        crate::features::note_error(
+            &main,
+            "quota-model",
+            "API request failed with status 429 Too Many Requests: x",
+        );
+        assert_eq!(super::rewrite_target(&settings).unwrap().0.id, "cloudflare");
+        // No secours: the main model is still asked, as before.
+        settings.features.rewrite_fallback = Default::default();
+        assert_eq!(super::rewrite_target(&settings).unwrap().0.id, main);
     }
 
     #[test]
