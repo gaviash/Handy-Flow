@@ -230,7 +230,14 @@ async fn transcribe_take(
     let mut cloud_cancelled = false;
     let mut why = crate::features::SecoursReason::NoAnswer;
     for (n, c) in cloud.iter().enumerate().filter(|_| !samples.is_empty()) {
-        if n > 0 {
+        // Noted only once the secours is really asked (not for a private field).
+        let secours = &get_settings(ah).features.transcription_fallback;
+        if c.provider.id == secours.provider_id && c.model == secours.model {
+            let why = if n == 0 {
+                crate::features::SecoursReason::Quota
+            } else {
+                why
+            };
             crate::features::secours_used(crate::features::Feature::TranscriptionFallback, why);
         }
         let language = crate::cloud_asr::language(&get_settings(ah));
@@ -376,7 +383,10 @@ async fn transform_text(
     if !matches!(&reply, Ok(Some(out)) if !crate::adaptive::is_refusal(text, out)) {
         warn!(
             "Transformation failed or refused: {:?}",
-            reply.as_ref().err()
+            reply
+                .as_ref()
+                .err()
+                .map(|e| crate::validator::error_kind(e))
         );
         let why = rewrite_failure(&reply);
         reply = Err("refused".into());
@@ -417,7 +427,7 @@ fn rewrite_target(settings: &AppSettings) -> Option<crate::features::Target> {
     if settings.features.rewrite.provider_id.is_empty() {
         return None;
     }
-    let secours = || feature_target(settings, Feature::RewriteFallback);
+    let secours = || rewrite_secours(settings);
     match feature_target(settings, Feature::Rewrite) {
         // Plan 4, task 8 bis: a model that just answered 429 is skipped.
         Some(main) if crate::features::at_quota(&main.0.id, &main.2) => {
@@ -432,6 +442,12 @@ fn rewrite_target(settings: &AppSettings) -> Option<crate::features::Target> {
         Some(main) => Some(main),
         None => secours(),
     }
+}
+
+/// The rewrite's secours, unless it just answered 429 too.
+fn rewrite_secours(settings: &AppSettings) -> Option<crate::features::Target> {
+    feature_target(settings, Feature::RewriteFallback)
+        .filter(|(p, _, model, _)| !crate::features::at_quota(&p.id, model))
 }
 
 /// Why the rewrite's answer can't be used, for the secours line.
@@ -461,7 +477,13 @@ async fn ask_fallback(
     user: String,
     system: &str,
 ) -> Option<Result<Option<String>, String>> {
-    let (provider, key, model, reasoning) = feature_target(settings, Feature::RewriteFallback)?;
+    let (provider, key, model, reasoning) = rewrite_secours(settings)?;
+    // The secours already answered first (its main at quota): one try only.
+    let main = feature_target(settings, Feature::Rewrite);
+    let failed_is_secours = provider.id == failed_id && model == failed_model;
+    if failed_is_secours && main.is_some_and(|m| m.0.id != failed_id || m.2 != failed_model) {
+        return None;
+    }
     crate::features::secours_used(Feature::RewriteFallback, why);
     // The same model as the main one (a common setup): one more try still
     // beats pasting raw after an empty reply, a 5xx or a dropped connection.
@@ -831,7 +853,10 @@ async fn post_process_transcription(
             warn!(
                 "Rewrite failed for provider '{}': {:?}",
                 provider.id,
-                reply.as_ref().err()
+                reply
+                    .as_ref()
+                    .err()
+                    .map(|e| crate::validator::error_kind(e))
             );
             let why = rewrite_failure(&reply);
             if let Some(spare) =
@@ -857,7 +882,11 @@ async fn post_process_transcription(
             }
             Ok(None) => PostProcessOutcome::Failed,
             Err(e) => {
-                warn!("Rewrite failed for provider '{}': {}", provider.id, e);
+                warn!(
+                    "Rewrite failed for provider '{}': {}",
+                    provider.id,
+                    crate::validator::error_kind(&e)
+                );
                 PostProcessOutcome::Failed
             }
         };
@@ -973,7 +1002,8 @@ async fn post_process_transcription(
             Err(e) => {
                 warn!(
                     "Structured output failed for provider '{}': {}. Falling back to legacy mode.",
-                    provider.id, e
+                    provider.id,
+                    crate::validator::error_kind(&e)
                 );
                 // Fall through to legacy mode below
             }
@@ -1010,7 +1040,7 @@ async fn post_process_transcription(
             error!(
                 "LLM post-processing failed for provider '{}': {}. Falling back to original transcription.",
                 provider.id,
-                e
+                crate::validator::error_kind(&e)
             );
             PostProcessOutcome::Failed
         }
@@ -2662,6 +2692,11 @@ mod tests {
             "API request failed with status 429 Too Many Requests: x",
         );
         assert_eq!(super::rewrite_target(&settings).unwrap().0.id, "cloudflare");
+        // Asked first, the secours is not asked a second time when it fails.
+        let failed = super::rewrite_target(&settings).unwrap();
+        let why = crate::features::SecoursReason::Server;
+        let again = super::ask_fallback(&settings, &failed.0.id, &failed.2, why, "x".into(), "s");
+        assert!(tauri::async_runtime::block_on(again).is_none());
         // No secours: the main model is still asked, as before.
         settings.features.rewrite_fallback = Default::default();
         assert_eq!(super::rewrite_target(&settings).unwrap().0.id, main);
