@@ -374,7 +374,8 @@ function JudgeModel({ statuses }: { statuses: FeatureStatus[] }) {
       {status && (
         <p role="status" className="text-sm text-ink-2">
           {t(`settings.features.judgeVia.${via}`, {
-            status: featureStatusText(t, status),
+            // The judge keeps retrying a model at quota: no "skipped" note.
+            status: featureStatusText(t, { ...status, at_quota: false }),
           })}
         </p>
       )}

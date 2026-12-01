@@ -324,7 +324,7 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
             .map(|p| crate::learning::allowed_past(p, &crate::settings::get_settings(&app)))
             .unwrap_or_default();
         let past = crate::recall::similar_dictations(&all, kept, app_name, now);
-        let apps = crate::learning::example_apps(&all, &past);
+        let apps = crate::learning::example_apps(&all);
         (past, apps)
     };
     let message = judge_message(inserted, kept, app_name, &rules, &past);

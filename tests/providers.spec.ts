@@ -327,6 +327,13 @@ test("background features never say a model at quota is skipped", async ({
   await expect(
     page.getByRole("region", { name: "Learning validator" }),
   ).not.toContainText("Quota reached");
+  // The judge borrows the rewrite model here, and keeps retrying it.
+  await expect(page.getByRole("region", { name: "Style judge" })).toContainText(
+    "Rewrite model: Uses Groq",
+  );
+  await expect(
+    page.getByRole("region", { name: "Style judge" }),
+  ).not.toContainText("Quota reached");
 });
 
 test("the style judge card says when the validator is off", async ({
