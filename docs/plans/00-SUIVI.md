@@ -94,7 +94,7 @@ Fait sur ton PC Windows, `clef-omni` seul (pas de Gemma, ta décision). ~1 400 a
 
 ## Plan 4 : tâches 8 et 8 bis (01/12)
 
-Branche `feat/clef-omni-secours` (depuis `a3496895`), exécutée en natif par Claude. **Codex Sol (raisonnement élevé, mode fast) a relu chaque partie**, puis les correctifs. Chaque défaut retenu a un test qui échouait avant. 793 tests Rust, Playwright 116 réussis (plus les 26 captures de référence Windows). Registre : `.superpowers/sdd/04-MOTS-ET-DICTIONNAIRE/progress.md`. **Pas encore fusionnée, ni publiée, ni installée.**
+Branche `feat/clef-omni-secours` (depuis `a3496895`), exécutée en natif par Claude. **Codex Sol (raisonnement élevé, mode fast) a relu chaque partie**, puis les correctifs. Chaque défaut retenu a un test qui échouait avant. 796 tests Rust, Playwright 118 réussis (plus les 26 captures de référence Windows). Trois revues Codex (tâche 8, tâche 8 bis) puis deux tours de vérification ; arrêt quand il ne restait que des cas de niche. Registre : `.superpowers/sdd/04-MOTS-ET-DICTIONNAIRE/progress.md`. **Pas encore fusionnée, ni publiée, ni installée.**
 
 **Tâche 8 : `clef-omni` comme validateur**
 1. Réglages → Modèles → Fournisseurs : case **« Modèle de décision »** (cochée seule pour `@cf/cloudflare/clef*` et `amos-*` ; exclusive avec « Parole », « Réflexion » grisée). Un modèle de décision ne se choisit que pour le validateur.
@@ -115,15 +115,17 @@ Branche `feat/clef-omni-secours` (depuis `a3496895`), exécutée en natif par Cl
 3. **Amélioration** : `rewrite_fallback` reste son secours (aucune migration). Un seul essai sur le secours.
 4. **Juge de style** : son modèle suit le validateur (pas de réglage à part, valeur/coût) ; la carte dit lequel. Avec un secours : nouvelles tentatives courtes (5 s, 30 s) puis le secours une fois ; sans secours : les longues tentatives d'avant, la leçon n'est jamais perdue.
 5. **Quota** : un modèle qui répond 429 est sauté 5 minutes par l'amélioration et la transcription quand un secours peut répondre (secours au quota aussi sauté). Le validateur et le juge, en arrière-plan, gardent leurs tentatives d'avant.
-6. **Journal** : chaque passage au secours est noté avec la fonction et la raison, jamais le texte. Les erreurs de l'amélioration ne sont plus écrites avec le corps de la réponse (statut et raison courte seulement).
+6. **Journal** : chaque passage au secours est noté avec la fonction et la raison, jamais le texte. Une erreur de fournisseur n'est plus écrite qu'avec son statut et son code (`json_validate_failed`), jamais son message, qui peut citer la dictée (amélioration, validateur, juge, transcription).
 
-**Corrigé au passage (revue Codex)** : une dictée passée d'une app ou d'un site exclu depuis n'est plus jamais envoyée en exemple, ni au juge ni à l'amélioration ; une leçon d'une app exclue depuis, ou d'une dictée supprimée ou privée, n'est plus envoyée au juge.
+**Corrigé au passage (revue Codex)** : une dictée passée d'une app ou d'un site exclu depuis n'est plus jamais envoyée en exemple, ni au juge ni à l'amélioration ; une leçon d'une app exclue depuis, ou d'une dictée supprimée ou privée, n'est plus envoyée au juge (revérifié avant chaque tentative, exemples compris).
 
 **Laissé, avec la raison** (valeur/coût)
 - L'ancienne consigne `${output}` (chemin hérité) ne demande pas le secours sur une erreur.
 - Un échec du 5ᵉ mot d'un lot `clef-omni` refait les 4 premières requêtes (petit volume).
 - Pas de test Rust de bout en bout des chemins secours transcription et juge (ils demandent l'application lancée) : les morceaux purs sont testés.
-- Les journaux de la transcription par API et du validateur de chat gardent la raison courte du fournisseur (≤ 120 caractères), comme avant.
+- Une app exclue pendant les 1 à 2 s de l'appel à la transcription par API : son secours reçoit quand même l'audio.
+- Un secours d'amélioration choisi d'emblée parce que la clé du principal manque n'est pas affiché « utilisé » (la carte dit déjà que la clé manque).
+- Le passage au modèle local après l'échec des deux API n'est pas affiché comme un secours.
 
 **Les 6 textes faux (lignes 389, 443, 446, 448, 457, 508)** : tu as dit de les effacer (01/12), mais `history.db` est sur ton PC Windows, inaccessible depuis cette session Linux. À faire depuis une session sur le PC Windows (Handy Flow fermé, une transaction, comme le 29/11).
 
