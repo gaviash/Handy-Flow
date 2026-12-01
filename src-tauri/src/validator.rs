@@ -208,18 +208,6 @@ fn secours_target(s: &crate::settings::AppSettings) -> Option<crate::features::T
     crate::features::feature_target(s, crate::features::Feature::ValidatorFallback)
 }
 
-/// The language a decision model is told the text is in: the dictation
-/// language, else the app's.
-fn text_language(s: &crate::settings::AppSettings) -> String {
-    let l = s.selected_language.trim();
-    let code = if l.is_empty() || l.eq_ignore_ascii_case("auto") {
-        s.app_language.as_str()
-    } else {
-        l
-    };
-    crate::languages::language_name(code)
-}
-
 /// What a chat model reads: a screen word goes alone, its term, never a
 /// dictated word; a correction goes with its text.
 fn chat_payload(
@@ -297,7 +285,6 @@ async fn clef_verdicts(
             return Try::Stop;
         };
         let url = crate::clef::run_url(&provider.base_url, &model);
-        let language = text_language(&settings);
         let mut out = Vec::new();
         for (n, c) in cands.iter().enumerate() {
             // Checked again before each request: the user may switch learning
@@ -307,7 +294,7 @@ async fn clef_verdicts(
             {
                 return Try::Stop;
             }
-            let body = crate::clef::request(&model, ask, c, inserted, kept, &language);
+            let body = crate::clef::request(&model, ask, c, inserted, kept);
             let call = crate::llm_client::post_json(&provider, key.clone(), &url, &body);
             let timed = tokio::time::timeout(timeout(crate::features::Reasoning::Off), call);
             let Some(answer) = crate::judge::unless_revoked(timed, still).await else {
