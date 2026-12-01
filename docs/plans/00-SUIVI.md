@@ -21,10 +21,10 @@
 | **3 — Suivi des corrections** | **Fait.** Codé, relu par Codex à chaque étape, corrigé après ton essai dans claude.ai, fusionné dans `main` et publié en **0.3.2** le 29/11. Les corrections claude.ai faites après la release (17 h 38) sont publiées en **0.3.3** le 29/11. 660 tests Rust, Playwright 108 réussis. Voir « Plan 3 : ce qui a été fait ». |
 | **16 — Architecture modulaire, lot 1** | **Exécuté, fusionné dans `main` et publié en 0.3.3 le 29/11.** `learning.rs` (4 638 lignes) devient une façade de 328 lignes et 7 sous-modules : `watch`, `text`, `store`, `words`, `verdicts`, `commands`, `test_support`. Les commandes ASR passent dans `commands::transcription`. Déplacements purs, vérifiés ligne à ligne ; 654 tests Rust identiques, Playwright `learning` 11/11, clippy sans nouvel avertissement. Carte et règle « cœur pur » dans `AGENTS.md`. Commits `e3b102f1..f169a3f8`, relus par Codex (aucune régression ; corrections des plans 4 et 5, de `AGENTS.md` et d'une doc de `Watch` faites ensuite). Point ouvert : `bindings.ts` n'a pas été régénéré (il faut lancer l'app en debug) ; les noms de commandes viennent des noms de fonctions, donc rien ne devrait changer : à confirmer au prochain lancement en debug. |
 | **16 — Architecture modulaire, lot 2** | **Exécuté le 29/11, essayé par toi (« ça a l'air de fonctionner »), fusionné dans `main` et publié en 0.3.3 le 29/11.** `stop()` passe de 902 à 755 lignes : `transcribe_take` (API ou modèle local, attente de l'écran, Échap, repli), `merge_asr_report`, `watch_plan` (décision du suivi, pure) et `follow_paste`. 6 nouveaux tests écrits avant le code ; 660 tests Rust, clippy sans nouvel avertissement. Relu par Codex (aucune régression ; 4 petites corrections faites, dont le temps de collage du journal). Fusion : les 3 corrections claude.ai de `main` (`4ea47c3e`, `b84372a6`, `32397d07`) ont été reportées dans `learning/text.rs` et `learning/watch.rs` ; 666 tests Rust réussis après la fusion. Branche `refactor/plan16-architecture` et son worktree supprimés après la fusion. |
-| **4 — Mots et dictionnaire** | **Code fait (tâches 0 à 6 + page unique « Mots »), fusionné dans `main` et poussé le 01/12 (`d118c4e`). Pas encore publié ni installé.** 764 tests Rust ; Playwright 112 réussis + 26 captures d'écran sans référence Linux (références Windows seulement). Chaque tâche relue par Codex Sol (raisonnement élevé), revue finale de la branche, puis vérifications jusqu'à ne plus rien trouver d'important. **Banc `clef-omni` fait le 01/12 : `clef-omni` validé, avec deux consignes (voir « Plan 4 : banc `clef-omni` »). Restent : la tâche 7 (release, installation, essai partie F) puis la tâche 8 (brancher `clef-omni`).** Labo N6 non lancé (ta décision du 01/12 : pas de Gemma pour l'instant). Voir « Plan 4 : ce qui a été fait ». |
+| **4 — Mots et dictionnaire** | **Code fait (tâches 0 à 6 + page unique « Mots »), fusionné dans `main` et poussé le 01/12 (`d118c4e`). Pas encore publié ni installé.** 764 tests Rust ; Playwright 112 réussis + 26 captures d'écran sans référence Linux (références Windows seulement). Chaque tâche relue par Codex Sol (raisonnement élevé), revue finale de la branche, puis vérifications jusqu'à ne plus rien trouver d'important. **Banc `clef-omni` fait le 01/12. Release 0.3.4 publiée et installée le 01/12 (tâche 7). Tâches 8 et 8 bis codées le 01/12 sur la branche `feat/clef-omni-secours`, relues par Codex Sol : pas encore fusionnées ni publiées.** Restent : l'essai partie F, les consignes exactes du banc à recopier, puis fusion et release. Labo N6 non lancé (ta décision du 01/12 : pas de Gemma pour l'instant). Voir « Plan 4 : ce qui a été fait ». |
 | 5 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
-Prochain : **plan 4, tâche 7** — release `flow-v0.3.4`, installation, essai partie F ; puis la tâche 8 (brancher `clef-omni` avec les deux consignes validées le 01/12). Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
+Prochain : **plan 4** — recopier les consignes exactes de `bench-clef-omni\variants.py` dans `src-tauri/src/clef.rs` (voir « Plan 4 : tâches 8 et 8 bis »), fusionner `feat/clef-omni-secours`, release 0.3.5 ; ton essai partie F de la 0.3.4. Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
 
 **27/11 : analyse de l'apprentissage (logs du 26–27/11).** Plans 2, 3, 4 et 5 : nouvelle section **K** à lire aussi. Résumé : 0 mot appris en 32 suivis, car tu corriges rarement. Décisions validées :
 - validateur `clef-omni` (modèle de décision) ;
@@ -91,6 +91,41 @@ Fait sur ton PC Windows, `clef-omni` seul (pas de Gemma, ta décision). ~1 400 a
 **Limites** : banc plus propre que tes vraies corrections ; les seuils ont été lus sur des bancs déjà vus (écarts de 1 à 5 cas) ; le signal B refuse les marques qui sont aussi des mots anglais (`Teams`, `Apple`, `Whisper`) ; pas de banc aveugle pour le signal A. Gemma (réglage actuel) n'a été comparée que sur les 40 cas du 27/11 : 35–36/40 en ~8 s et elle apprend des fautes de grammaire ; `clef-omni` 38–39/40 en 0,16 s.
 
 **Effet attendu au quotidien** : modeste en volume. Sur tes 519 dictées : ~29 vraies corrections, 1 signal A, 23 termes de signal B (dont une quinzaine de nouveaux). Le gain est surtout la sûreté (plus de faute de grammaire apprise), la vitesse (0,3 s au lieu de 8 à 37 s) et le quota (le validateur ne prend plus le quota de la reformulation). À mesurer après installation : relire le journal après une à deux semaines.
+
+## Plan 4 : tâches 8 et 8 bis (01/12)
+
+Branche `feat/clef-omni-secours` (depuis `a3496895`), exécutée en natif par Claude. **Codex Sol (raisonnement élevé, mode fast) a relu chaque partie**, puis les correctifs. Chaque défaut retenu a un test qui échouait avant. 793 tests Rust, Playwright 116 réussis (plus les 26 captures de référence Windows). Registre : `.superpowers/sdd/04-MOTS-ET-DICTIONNAIRE/progress.md`. **Pas encore fusionnée, ni publiée, ni installée.**
+
+**Tâche 8 : `clef-omni` comme validateur**
+1. Réglages → Modèles → Fournisseurs : case **« Modèle de décision »** (cochée seule pour `@cf/cloudflare/clef*` et `amos-*` ; exclusive avec « Parole », « Réflexion » grisée). Un modèle de décision ne se choisit que pour le validateur.
+2. Le validateur pose **une question par mot** (`POST …/ai/run/@cf/cloudflare/clef-omni`) : mots corrigés en classement à 4 choix (actif ≥ 0,82, en attente ≥ 0,5), mot de l'écran seul en oui/non, mot remplacé par un terme de l'écran en classement ; seuil unique 0,60. Garde-fous du banc : `Pierre → Paul` jamais actif tout de suite ; `auth.py → billing.py` refusé, et une forme entendue aussi éloignée n'est jamais gardée comme indice.
+3. Choisir `clef-omni` met l'ancien modèle de chat en **secours du validateur** (s'il n'y en a pas déjà un). Si `clef-omni` ne répond pas après ses nouvelles tentatives (5 s, 30 s), le secours reçoit **l'ancienne consigne**, une fois ; sinon la règle locale décide, comme avant. Le juge de style garde un modèle de chat : le validateur s'il écrit du texte, sinon son secours, sinon la reformulation.
+4. Revalidation au démarrage et mots de l'écran passent par le même chemin. Un mot de l'écran part seul au secours de chat (jamais le mot dicté), comme avant.
+
+**À faire avant la release (important)** : les consignes de `clef.rs` sont **reconstruites** d'après ce suivi, car `bench-clef-omni\variants.py` est sur ton PC Windows, inaccessible depuis Linux. Les seuils ont été lus avec le texte exact : recopier `RULE_V5` + `KINDS`, `SCREEN_V5R` + `CRIT_SCREEN_V5`, `SCREEN_V4R` + `A_V4` + `SCREEN_KINDS` dans les constantes `CORRECTION`, `CORRECTION_KINDS`, `SCREEN_TERM`, `SCREEN_TERM_YES/NO`, `SCREEN_SWAP`, `SCREEN_KINDS`, et vérifier la forme de l'état (`text_language`, `heard`, `term`, `pasted`, `kept`) et la somme « apprendre » (`name + technical + english`). Rien ne change tant que tu ne choisis pas `clef-omni` comme validateur.
+
+**Décisions prises en codant**
+- Le signal A envoie le mot transcrit à `clef-omni` (la consigne validée classe le remplacement) ; le secours de chat garde la règle « terme seul ».
+- Clairic retiré de la détection : son API extrait des champs, ce n'est pas un modèle de décision du même genre.
+- Une réponse de `clef-omni` incomplète (probabilité manquante ou hors de [0, 1]) n'est pas un refus : nouvelle tentative, puis secours.
+
+**Tâche 8 bis : un secours pour chaque modèle**
+1. **Menu** : une carte par fonction (amélioration, transcription par API, validateur, juge de style), l'une sous l'autre sur la page des modèles. Chaque carte montre son modèle principal et son état, puis une ligne **« Secours : … »** avec une flèche (fermée par défaut, au clavier aussi) qui déplie le réglage du secours **de cette fonction seulement**. Une ligne dit quand le secours a servi et pourquoi (« Secours utilisé à 14 h 02 : quota atteint »), depuis le démarrage.
+2. **Transcription** : secours = modèle local (par défaut, comme avant) ou une autre API de parole ; si elle échoue aussi, le modèle local transcrit. Une dictée privée ou exclue reste locale.
+3. **Amélioration** : `rewrite_fallback` reste son secours (aucune migration). Un seul essai sur le secours.
+4. **Juge de style** : son modèle suit le validateur (pas de réglage à part, valeur/coût) ; la carte dit lequel. Avec un secours : nouvelles tentatives courtes (5 s, 30 s) puis le secours une fois ; sans secours : les longues tentatives d'avant, la leçon n'est jamais perdue.
+5. **Quota** : un modèle qui répond 429 est sauté 5 minutes par l'amélioration et la transcription quand un secours peut répondre (secours au quota aussi sauté). Le validateur et le juge, en arrière-plan, gardent leurs tentatives d'avant.
+6. **Journal** : chaque passage au secours est noté avec la fonction et la raison, jamais le texte. Les erreurs de l'amélioration ne sont plus écrites avec le corps de la réponse (statut et raison courte seulement).
+
+**Corrigé au passage (revue Codex)** : une dictée passée d'une app ou d'un site exclu depuis n'est plus jamais envoyée en exemple, ni au juge ni à l'amélioration ; une leçon d'une app exclue depuis, ou d'une dictée supprimée ou privée, n'est plus envoyée au juge.
+
+**Laissé, avec la raison** (valeur/coût)
+- L'ancienne consigne `${output}` (chemin hérité) ne demande pas le secours sur une erreur.
+- Un échec du 5ᵉ mot d'un lot `clef-omni` refait les 4 premières requêtes (petit volume).
+- Pas de test Rust de bout en bout des chemins secours transcription et juge (ils demandent l'application lancée) : les morceaux purs sont testés.
+- Les journaux de la transcription par API et du validateur de chat gardent la raison courte du fournisseur (≤ 120 caractères), comme avant.
+
+**Les 6 textes faux (lignes 389, 443, 446, 448, 457, 508)** : tu as dit de les effacer (01/12), mais `history.db` est sur ton PC Windows, inaccessible depuis cette session Linux. À faire depuis une session sur le PC Windows (Handy Flow fermé, une transaction, comme le 29/11).
 
 ## Plan 4 : revue de la release 0.3.4 (01/12)
 
@@ -159,7 +194,7 @@ Commits `4ea47c3e`, `b84372a6`, `32397d07`, chacun relu par Codex (3 tours ; arr
 
 **Vu dans le journal** : le 29/11 à 17 h 37, une dictée claude.ai envoyée avec Entrée a été lue vidée (« Sent », gardée) sans que le champ disparaisse (« gone: false »). Le cas « champ disparu » n'a pas encore été vu en vrai.
 
-**Question ouverte** : effacer aussi les 6 textes faux (lignes 389, 443, 446, 448, 457, 508) ?
+**Question ouverte** : effacer aussi les 6 textes faux (lignes 389, 443, 446, 448, 457, 508) ? **Réponse le 01/12 : oui** — à faire depuis le PC Windows (voir « Plan 4 : tâches 8 et 8 bis »).
 
 **À essayer par toi (partie F du plan)**
 1. Corriger un mot 3 min après une dictée (Gmail ou VS Code), puis attendre : la ligne de l'historique dit « Appris : … » ou « Leçon en attente ».
