@@ -229,10 +229,9 @@ async fn transcribe_take(
     let mut cloud_text = None;
     let mut cloud_cancelled = false;
     let mut why = crate::features::SecoursReason::NoAnswer;
-    for (n, c) in cloud.iter().enumerate().filter(|_| !samples.is_empty()) {
+    for (n, (c, secours)) in cloud.iter().enumerate().filter(|_| !samples.is_empty()) {
         // Noted only once the secours is really asked (not for a private field).
-        let secours = &get_settings(ah).features.transcription_fallback;
-        if c.provider.id == secours.provider_id && c.model == secours.model {
+        if *secours {
             let why = if n == 0 {
                 crate::features::SecoursReason::Quota
             } else {
@@ -478,10 +477,14 @@ async fn ask_fallback(
     system: &str,
 ) -> Option<Result<Option<String>, String>> {
     let (provider, key, model, reasoning) = rewrite_secours(settings)?;
-    // The secours already answered first (its main at quota): one try only.
-    let main = feature_target(settings, Feature::Rewrite);
-    let failed_is_secours = provider.id == failed_id && model == failed_model;
-    if failed_is_secours && main.is_some_and(|m| m.0.id != failed_id || m.2 != failed_model) {
+    // One try on the secours: it may have answered first (main at quota or
+    // unusable). Set to the main model itself, it is that model once more.
+    let (main, spare) = (
+        &settings.features.rewrite,
+        &settings.features.rewrite_fallback,
+    );
+    let same_setup = main.provider_id == spare.provider_id && main.model == spare.model;
+    if provider.id == failed_id && model == failed_model && !same_setup {
         return None;
     }
     crate::features::secours_used(Feature::RewriteFallback, why);
@@ -823,7 +826,9 @@ async fn post_process_transcription(
             // Groq's free tier caps each model's tokens per day: once 120b is out
             // of quota, 20b (its own quota) still rewrites better than no rewrite.
             if model == crate::adaptive::GROQ_MAIN_MODEL
-                && reply.as_ref().is_err_and(|e| e.contains("status 429"))
+                && reply.as_ref().is_err_and(|e| {
+                    crate::features::reason_of(e) == crate::features::SecoursReason::Quota
+                })
             {
                 warn!(
                     "Rewrite model is rate-limited; retrying with {}",
@@ -2712,6 +2717,19 @@ mod tests {
             run_post_process(&settings, "relais ok"),
             PostProcessOutcome::Done("Relais OK.".to_string())
         );
+    }
+
+    #[test]
+    fn a_secours_asked_first_is_not_asked_again() {
+        let mut settings = with_fallback(r#"{"choices":[{"message":{"content":"x"}}]}"#);
+        settings
+            .post_process_api_keys
+            .remove(&settings.features.rewrite.provider_id);
+        let first = super::rewrite_target(&settings).unwrap();
+        assert_eq!(first.0.id, "cloudflare");
+        let why = crate::features::SecoursReason::Server;
+        let again = super::ask_fallback(&settings, &first.0.id, &first.2, why, "x".into(), "s");
+        assert!(tauri::async_runtime::block_on(again).is_none());
     }
 
     #[test]

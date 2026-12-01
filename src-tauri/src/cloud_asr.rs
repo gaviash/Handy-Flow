@@ -102,7 +102,7 @@ pub fn configured(settings: &AppSettings) -> Option<CloudAsr> {
 /// The speech APIs to try, in order: the chosen one, then its secours
 /// (plan 4, task 8 bis). A model at quota is skipped when a secours can
 /// answer. Empty: the local model alone; it also transcribes when all fail.
-pub fn chain(settings: &AppSettings) -> Vec<CloudAsr> {
+pub fn chain(settings: &AppSettings) -> Vec<(CloudAsr, bool)> {
     use crate::features::{feature_target, Feature};
     let Some(main) = configured(settings) else {
         return Vec::new();
@@ -117,12 +117,13 @@ pub fn chain(settings: &AppSettings) -> Vec<CloudAsr> {
         })
         .filter(|s| !(s.provider.id == main.provider.id && s.model == main.model))
         .filter(|s| !crate::features::at_quota(&s.provider.id, &s.model));
+    // Each with its role: `true` for the secours.
     match secours {
         Some(s) if crate::features::at_quota(&main.provider.id, &main.model) => {
-            vec![s]
+            vec![(s, true)]
         }
-        Some(s) => vec![main, s],
-        None => vec![main],
+        Some(s) => vec![(main, false), (s, true)],
+        None => vec![(main, false)],
     }
 }
 
@@ -342,8 +343,23 @@ mod tests {
         s
     }
 
-    fn models(chain: &[CloudAsr]) -> Vec<&str> {
-        chain.iter().map(|c| c.provider.id.as_str()).collect()
+    fn models(chain: &[(CloudAsr, bool)]) -> Vec<&str> {
+        chain.iter().map(|(c, _)| c.provider.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_same_model_twice_is_asked_once_as_the_main_one() {
+        let mut s = speech_settings("");
+        s.features.transcription_fallback = s.features.transcription_api.clone();
+        let chain = chain(&s);
+        assert_eq!(chain.len(), 1);
+        assert!(!chain[0].1, "the main API, not its secours");
+        let s = speech_settings("openai");
+        assert_eq!(chain_roles(&s), [false, true]);
+    }
+
+    fn chain_roles(s: &crate::settings::AppSettings) -> Vec<bool> {
+        chain(s).iter().map(|(_, secours)| *secours).collect()
     }
 
     #[test]
