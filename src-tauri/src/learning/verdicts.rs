@@ -146,6 +146,14 @@ pub(crate) fn record_decision(
     if memory_guard(m, &c) == Some("undone") {
         return None;
     }
+    // Deleted from the list while the validator was answering: stays deleted.
+    let term = c.term.to_lowercase();
+    if m.deleted
+        .iter()
+        .any(|(t, at)| *t == term && now - at < super::store::DELETED_FOR_S)
+    {
+        return None;
+    }
     // A grammar fix never becomes a word, whatever the validator says; small
     // words merged into one (N8) only on its explicit acceptance.
     if c.kind == WordKind::Misheard && is_grammar_change(&c.heard, &c.term) {

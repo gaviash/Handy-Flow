@@ -123,7 +123,8 @@ export const Words: React.FC<{
     if (typeof path !== "string") return;
     const result = await commands.importWordList(path);
     if (result.status === "error") {
-      notify({ title: t(k("importError")) });
+      const saved = result.error !== "not_saved";
+      notify({ title: t(k(saved ? "importError" : "importNotSaved")) });
       return;
     }
     notify({ title: t(k("imported"), { ...result.data }) });

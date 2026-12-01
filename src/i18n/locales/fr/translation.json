@@ -762,12 +762,14 @@
           "too_many_forms": "10 formes entendues au plus par mot.",
           "contradicts": "Déjà appris dans l'autre sens : {{word}}.",
           "no_form": "Une formule a besoin de ce qui est dit.",
-          "separator": "« ; », « | » et « => » séparent les mots de la liste : pas dans un mot."
+          "separator": "« ; », « | » et « => » séparent les mots de la liste : pas dans un mot.",
+          "not_saved": "Le mot n'a pas pu être enregistré : rien n'a changé."
         },
         "import": "Importer une liste",
         "export": "Exporter la liste",
         "imported": "{{added}} ajoutés, {{skipped}} ignorés",
         "importError": "Impossible de lire la liste.",
+        "importNotSaved": "La liste n'a pas pu être enregistrée : vos mots n'ont pas changé.",
         "exportError": "Impossible d'écrire la liste.",
         "addTitle": "Ajouter un mot"
       },
