@@ -294,3 +294,71 @@ test("the style judge card names the model that writes its lessons", async ({
     "Validator fallback: Uses Groq · llama-3.3-70b-versatile",
   );
 });
+
+test("background features never say a model at quota is skipped", async ({
+  page,
+}) => {
+  const groq = [
+    ...providerSettings.provider_models.groq,
+    { id: "clef-omni", speech: false, decision: true },
+  ];
+  const uses = { problem: null, provider_label: "Groq", at_quota: true };
+  await mockTauri(page, {
+    settings: {
+      ...providerSettings,
+      features: {
+        ...providerSettings.features,
+        learning_validator: choice("groq", "clef-omni"),
+      },
+      provider_models: { ...providerSettings.provider_models, groq },
+    },
+    results: {
+      get_feature_statuses: [
+        status("LearningValidator", { ...uses, model: "clef-omni" }),
+        status("Rewrite", { ...uses, model: "gpt-4o-mini" }),
+      ],
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  await expect(
+    page.getByRole("region", { name: "Rewrite", exact: true }),
+  ).toContainText("Quota reached");
+  await expect(
+    page.getByRole("region", { name: "Learning validator" }),
+  ).not.toContainText("Quota reached");
+});
+
+test("the style judge card says when the validator is off", async ({
+  page,
+}) => {
+  const groq = [
+    ...providerSettings.provider_models.groq,
+    { id: "clef-omni", speech: false, decision: true },
+  ];
+  await mockTauri(page, {
+    settings: {
+      ...providerSettings,
+      features: {
+        ...providerSettings.features,
+        learning_validator: choice("groq", "clef-omni"),
+      },
+      provider_models: { ...providerSettings.provider_models, groq },
+    },
+    results: {
+      get_feature_statuses: [
+        status("LearningValidator", { problem: "ContextOff" }),
+        status("ValidatorFallback", {
+          problem: null,
+          provider_label: "Groq",
+          model: "llama-3.3-70b-versatile",
+        }),
+      ],
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Style judge" })).toContainText(
+    "context sharing is off",
+  );
+});

@@ -766,6 +766,23 @@ mod tests {
     }
 
     #[test]
+    fn a_lesson_stops_when_one_of_its_examples_is_excluded_meanwhile() {
+        use crate::managers::history::PastDictation;
+        let mut s = crate::settings::AppSettings::default();
+        let p = |text: &str, app: &str| PastDictation {
+            text: text.into(),
+            app: Some(app.into()),
+            timestamp: 1,
+        };
+        let past = vec![p("salut", "Slack.exe"), p("cargo test", "Code.exe")];
+        let apps = crate::learning::example_apps(&past, &["salut".to_string()]);
+        assert_eq!(apps, vec!["Slack.exe".to_string()]);
+        assert!(crate::learning::examples_allowed(&apps, &s));
+        s.context_excluded_apps = vec!["slack.exe".into()];
+        assert!(!crate::learning::examples_allowed(&apps, &s));
+    }
+
+    #[test]
     fn a_dictation_counts_once_across_field_and_history() {
         assert!(crate::learning::first_correction(9_001, "Mods"));
         assert!(!crate::learning::first_correction(9_001, "mods"));
