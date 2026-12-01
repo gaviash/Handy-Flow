@@ -372,7 +372,8 @@
         "TranscriptionApi": "Speech API",
         "ValidatorFallback": "Validator fallback",
         "TranscriptionFallback": "Speech API fallback",
-        "JudgeFallback": "Style judge fallback"
+        "JudgeFallback": "Style judge fallback",
+        "StyleJudge": "Style judge"
       },
       "empty": {
         "Rewrite": "Configure rewrite",
@@ -404,7 +405,11 @@
       },
       "help": {
         "Rewrite": "Rewriting needs to be fast. Leave reasoning off unless quality matters more than waiting.",
-        "LearningValidator": "The validator decides whether to learn a correction. Reasoning models make fewer mistakes. Choose one with medium reasoning. It works in the background, so it won't slow down dictation."
+        "LearningValidator": "The validator decides whether to learn a correction. Reasoning models make fewer mistakes. Choose one with medium reasoning. It works in the background, so it won't slow down dictation.",
+        "RewriteFallback": "Asked once when the rewrite fails. Without it, the text is pasted as transcribed.",
+        "TranscriptionFallback": "Asked once when the speech API fails. If it fails too, the local model transcribes: a dictation is never lost.",
+        "ValidatorFallback": "Asked once when the validator gives no answer. Without it, a simple rule on your PC decides.",
+        "JudgeFallback": "Asked once when the judge's model gives no answer. Without it, the lesson waits and is asked again later."
       },
       "provider": "Provider",
       "model": "Model",
@@ -420,7 +425,20 @@
       "saveError": "Could not save the model choice",
       "speechOptions": "Speech API options",
       "validatorLocal": "No model · decided on your PC (lexicon)",
-      "decisionModel": "{{model}} · decision"
+      "decisionModel": "{{model}} · decision",
+      "secoursLine": "Fallback: {{status}}",
+      "secoursUsed": "Fallback used at {{time}}: {{reason}}",
+      "secoursReason": {
+        "Quota": "quota reached",
+        "Timeout": "too slow",
+        "Network": "network error",
+        "Server": "server error",
+        "Refused": "request refused",
+        "Empty": "empty answer",
+        "NoAnswer": "no answer"
+      },
+      "atQuota": "Quota reached, skipped for a few minutes",
+      "judgeFollows": "Writes its lessons with the validator's model, or with the validator's fallback when the validator is a decision model."
     },
     "modelSettings": {
       "title": "Cài đặt {{model}}"

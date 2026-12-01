@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   commands,
@@ -8,7 +9,6 @@ import {
   type FeatureStatus,
   type Reasoning,
 } from "@/bindings";
-import { SettingsGroup } from "@/components/ui";
 import { Button } from "@/components/ui/Button";
 import { useSettings } from "@/hooks/useSettings";
 import { notify } from "@/stores/noticeStore";
@@ -88,11 +88,15 @@ export function featureStatusText(
             provider: status.provider_label,
             model: status.model,
           });
-  return !problem && status.model_reasons
-    ? `${description} · ${t("settings.features.reasoningStatus", {
+  const parts = [description];
+  if (!problem && status.model_reasons)
+    parts.push(
+      t("settings.features.reasoningStatus", {
         level: t(`settings.features.level.${status.reasoning}`),
-      })}`
-    : description;
+      }),
+    );
+  if (!problem && status.at_quota) parts.push(t("settings.features.atQuota"));
+  return parts.join(" · ");
 }
 
 function FeatureStatusLine({
@@ -146,6 +150,293 @@ export function FeatureSummary({
   );
 }
 
+type FeatureChoiceProps = {
+  feature: Feature;
+  /** Shown as the fieldset's name (the card already names the feature). */
+  label: string;
+  pending: boolean;
+  save: (feature: Feature, choice: FeatureModel) => Promise<void>;
+  status?: FeatureStatus;
+  appleUnavailable: boolean;
+  secours?: boolean;
+};
+
+/** Provider, model and reasoning for one feature or one secours. */
+function FeatureChoice({
+  feature,
+  label,
+  pending,
+  save,
+  status,
+  appleUnavailable,
+  secours = false,
+}: FeatureChoiceProps) {
+  const { t } = useTranslation();
+  const { settings } = useSettings();
+  const [draft, setDraft] = useState<string>();
+  useEffect(() => setDraft(undefined), [settings]);
+  const choice = settings?.features?.[keys[feature]] ?? emptyChoice;
+  const providerId = draft ?? choice.provider_id;
+  const validator = feature === "LearningValidator";
+  const learning =
+    validator || feature === "ValidatorFallback" || feature === "JudgeFallback";
+  const speech =
+    feature === "TranscriptionApi" || feature === "TranscriptionFallback";
+  // Only the rewrite and its secours speak Anthropic's format.
+  const openAiOnly = feature !== "Rewrite" && feature !== "RewriteFallback";
+  const providers = (settings?.post_process_providers ?? []).filter(
+    (provider) =>
+      feature === "Rewrite" ||
+      (provider.id !== "apple_intelligence" &&
+        (!openAiOnly || provider.api_format !== "anthropic")),
+  );
+  // Only the validator takes a decision model (Clef): the others write text.
+  const models = (settings?.provider_models?.[providerId] ?? [])
+    .filter(
+      (model) => model.speech === speech && (validator || !model.decision),
+    )
+    .slice()
+    .sort((a, b) => a.id.localeCompare(b.id));
+  const selectedModel = providerId === choice.provider_id ? choice.model : "";
+  const selected = models.find((model) => model.id === selectedModel);
+  const options = (entries: typeof models) =>
+    entries.map((model) => (
+      <option key={model.id} value={model.id}>
+        {model.reasoning
+          ? t("settings.features.reasoningModel", { model: model.id })
+          : model.decision
+            ? t("settings.features.decisionModel", { model: model.id })
+            : model.id}
+      </option>
+    ));
+  const recommended = learning
+    ? models.filter((m) => m.reasoning || m.decision)
+    : [];
+  return (
+    <fieldset
+      disabled={pending || !settings}
+      aria-label={label}
+      className="space-y-2"
+    >
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label className="min-w-0 space-y-1 text-sm">
+          <span>{t("settings.features.provider")}</span>
+          <select
+            className={featureSelectClass}
+            value={providerId}
+            onChange={(event) => {
+              const id = event.target.value;
+              setDraft(id);
+              if (!id) void save(feature, emptyChoice);
+            }}
+          >
+            <option value="">{t(`settings.features.empty.${feature}`)}</option>
+            {providers.map((provider) => (
+              <option key={provider.id} value={provider.id}>
+                {provider.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {providerId && (
+          <label className="min-w-0 space-y-1 text-sm">
+            <span>{t("settings.features.model")}</span>
+            <select
+              className={featureSelectClass}
+              value={selected ? selectedModel : ""}
+              onChange={(event) => {
+                const model = models.find(
+                  (entry) => entry.id === event.target.value,
+                );
+                if (model)
+                  void save(feature, {
+                    provider_id: providerId,
+                    model: model.id,
+                    reasoning: learning && model.reasoning ? "Medium" : "Off",
+                  });
+              }}
+            >
+              <option value="" disabled>
+                {t(
+                  `settings.features.${models.length ? "chooseModel" : "noModels"}`,
+                )}
+              </option>
+              {recommended.length > 0 && (
+                <optgroup label={t("settings.features.recommended")}>
+                  {options(recommended)}
+                </optgroup>
+              )}
+              {options(
+                learning
+                  ? models.filter(
+                      (model) => !model.reasoning && !model.decision,
+                    )
+                  : models,
+              )}
+            </select>
+          </label>
+        )}
+        {selected?.reasoning && (
+          <label className="min-w-0 space-y-1 text-sm">
+            <span>{t("settings.features.reasoning")}</span>
+            <select
+              className={featureSelectClass}
+              value={choice.reasoning ?? "Off"}
+              onChange={(e) => {
+                const reasoning = reasoningLevels.find(
+                  (level) => level === e.target.value,
+                );
+                if (reasoning) void save(feature, { ...choice, reasoning });
+              }}
+            >
+              {reasoningLevels.map((level) => (
+                <option key={level} value={level}>
+                  {t(`settings.features.level.${level}`)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+      </div>
+      {appleUnavailable ? (
+        <p role="status" className="text-sm text-warning">
+          {t("settings.postProcessing.api.appleIntelligence.unavailable")}
+        </p>
+      ) : (
+        // An unset secours already reads "None" or "Local model" above.
+        !(secours && status?.problem === "NotChosen") && (
+          <FeatureStatusLine status={status} />
+        )
+      )}
+    </fieldset>
+  );
+}
+
+/** When a secours last answered for its feature, and why. */
+function SecoursUsed({ status }: { status?: FeatureStatus }) {
+  const { t, i18n } = useTranslation();
+  const used = status?.secours_used;
+  if (!used) return null;
+  const time = new Date(used.at * 1000).toLocaleTimeString(i18n.language, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return (
+    <p className="text-xs text-ink-2">
+      {t("settings.features.secoursUsed", {
+        time,
+        reason: t(`settings.features.secoursReason.${used.reason}`),
+      })}
+    </p>
+  );
+}
+
+/** Each feature with its secours, one card each (plan 4, task 8 bis). */
+const CARDS: { name: string; main?: Feature; secours: Feature }[] = [
+  { name: "Rewrite", main: "Rewrite", secours: "RewriteFallback" },
+  {
+    name: "TranscriptionApi",
+    main: "TranscriptionApi",
+    secours: "TranscriptionFallback",
+  },
+  {
+    name: "LearningValidator",
+    main: "LearningValidator",
+    secours: "ValidatorFallback",
+  },
+  // The judge writes with the validator's chat model: only its secours is set here.
+  { name: "StyleJudge", secours: "JudgeFallback" },
+];
+
+function FeatureCard({
+  card,
+  statuses,
+  pending,
+  save,
+  appleUnavailable,
+}: {
+  card: (typeof CARDS)[number];
+  statuses: FeatureStatus[];
+  pending: boolean;
+  save: FeatureChoiceProps["save"];
+  appleUnavailable: boolean;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const of = (feature?: Feature) =>
+    statuses.find((status) => status.feature === feature);
+  const secours = of(card.secours);
+  const name = t(`settings.features.name.${card.name}`);
+  const secoursName = t(`settings.features.name.${card.secours}`);
+  return (
+    <section
+      aria-labelledby={`${id}-title`}
+      className="space-y-3 rounded-[14px] border border-line bg-raised p-4"
+    >
+      <h3 id={`${id}-title`} className="text-sm font-semibold">
+        {name}
+      </h3>
+      {card.main ? (
+        <FeatureChoice
+          feature={card.main}
+          label={name}
+          pending={pending}
+          save={save}
+          status={of(card.main)}
+          appleUnavailable={card.main === "Rewrite" && appleUnavailable}
+        />
+      ) : (
+        <p className="text-sm text-ink-2">
+          {t("settings.features.judgeFollows")}
+        </p>
+      )}
+      {card.main && t(`settings.features.help.${card.main}`, "") && (
+        <p className="text-xs text-ink-2">
+          {t(`settings.features.help.${card.main}`)}
+        </p>
+      )}
+      <div className="border-t border-line pt-3">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls={`${id}-secours`}
+          onClick={() => setOpen((value) => !value)}
+          className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md text-start text-sm text-ink-2 hover:text-text focus-visible:outline-2 focus-visible:outline-logo-primary"
+        >
+          <ChevronRight
+            aria-hidden="true"
+            size={16}
+            className={`shrink-0 transition-transform duration-200 ease-[var(--ease-glide)] motion-reduce:transition-none ${open ? "rotate-90" : ""}`}
+          />
+          <span className="min-w-0">
+            {t("settings.features.secoursLine", {
+              status: secours ? featureStatusText(t, secours) : "…",
+            })}
+          </span>
+        </button>
+        <SecoursUsed status={secours} />
+        {open && (
+          <div id={`${id}-secours`} className="pt-3">
+            <FeatureChoice
+              feature={card.secours}
+              label={secoursName}
+              pending={pending}
+              save={save}
+              status={secours}
+              appleUnavailable={false}
+              secours
+            />
+            <p className="pt-2 text-xs text-ink-2">
+              {t(`settings.features.help.${card.secours}`)}
+            </p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function FeatureModelsCard() {
   const { t } = useTranslation();
   const { settings, refreshSettings } = useSettings();
@@ -169,14 +460,12 @@ export function FeatureModelsCard() {
       current = false;
     };
   }, [appleSelected]);
-  const [drafts, setDrafts] = useState<Partial<Record<Feature, string>>>({});
   const save = async (feature: Feature, choice: FeatureModel) => {
     setPending(true);
     try {
       const result = await commands.setFeatureModel(feature, choice);
       if (result.status === "error") throw new Error(result.error);
       await refreshSettings();
-      setDrafts((current) => ({ ...current, [feature]: undefined }));
     } catch {
       notify({ level: "error", title: t("settings.features.saveError") });
     } finally {
@@ -185,155 +474,22 @@ export function FeatureModelsCard() {
   };
 
   return (
-    <SettingsGroup title={t("settings.features.title")}>
-      {(Object.keys(keys) as Feature[]).map((feature) => {
-        const name = t(`settings.features.name.${feature}`);
-        const choice = settings?.features?.[keys[feature]] ?? emptyChoice;
-        const providerId = drafts[feature] ?? choice.provider_id;
-        const validator = feature === "LearningValidator";
-        const secours = feature === "ValidatorFallback";
-        const speech =
-          feature === "TranscriptionApi" || feature === "TranscriptionFallback";
-        const providers = (settings?.post_process_providers ?? []).filter(
-          (provider) =>
-            feature === "Rewrite" ||
-            (provider.id !== "apple_intelligence" &&
-              (!(speech || validator || secours) ||
-                provider.api_format !== "anthropic")),
-        );
-        // Only the validator takes a decision model (Clef): the others write text.
-        const models = (settings?.provider_models?.[providerId] ?? [])
-          .filter(
-            (model) =>
-              model.speech === speech && (validator || !model.decision),
-          )
-          .slice()
-          .sort((a, b) => a.id.localeCompare(b.id));
-        const selectedModel =
-          providerId === choice.provider_id ? choice.model : "";
-        const selected = models.find((model) => model.id === selectedModel);
-        const options = (entries: typeof models) =>
-          entries.map((model) => (
-            <option key={model.id} value={model.id}>
-              {model.reasoning
-                ? t("settings.features.reasoningModel", { model: model.id })
-                : model.decision
-                  ? t("settings.features.decisionModel", { model: model.id })
-                  : model.id}
-            </option>
-          ));
-        const recommended = validator
-          ? models.filter((m) => m.reasoning || m.decision)
-          : [];
-        return (
-          <fieldset
-            key={feature}
-            disabled={pending || !settings}
-            aria-label={name}
-            className="space-y-2 p-4"
-          >
-            <h3 className="text-sm font-semibold">{name}</h3>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <label className="min-w-0 space-y-1 text-sm">
-                <span>{t("settings.features.provider")}</span>
-                <select
-                  className={featureSelectClass}
-                  value={providerId}
-                  onChange={(event) => {
-                    const id = event.target.value;
-                    setDrafts((current) => ({ ...current, [feature]: id }));
-                    if (!id) void save(feature, emptyChoice);
-                  }}
-                >
-                  <option value="">
-                    {t(`settings.features.empty.${feature}`)}
-                  </option>
-                  {providers.map((provider) => (
-                    <option key={provider.id} value={provider.id}>
-                      {provider.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {providerId && (
-                <label className="min-w-0 space-y-1 text-sm">
-                  <span>{t("settings.features.model")}</span>
-                  <select
-                    className={featureSelectClass}
-                    value={selected ? selectedModel : ""}
-                    onChange={(event) => {
-                      const model = models.find(
-                        (entry) => entry.id === event.target.value,
-                      );
-                      if (model)
-                        void save(feature, {
-                          provider_id: providerId,
-                          model: model.id,
-                          reasoning:
-                            validator && model.reasoning ? "Medium" : "Off",
-                        });
-                    }}
-                  >
-                    <option value="" disabled>
-                      {t(
-                        `settings.features.${models.length ? "chooseModel" : "noModels"}`,
-                      )}
-                    </option>
-                    {recommended.length > 0 && (
-                      <optgroup label={t("settings.features.recommended")}>
-                        {options(recommended)}
-                      </optgroup>
-                    )}
-                    {options(
-                      validator
-                        ? models.filter(
-                            (model) => !model.reasoning && !model.decision,
-                          )
-                        : models,
-                    )}
-                  </select>
-                </label>
-              )}
-              {selected?.reasoning && (
-                <label className="min-w-0 space-y-1 text-sm">
-                  <span>{t("settings.features.reasoning")}</span>
-                  <select
-                    className={featureSelectClass}
-                    value={choice.reasoning ?? "Off"}
-                    onChange={(e) => {
-                      const reasoning = reasoningLevels.find(
-                        (level) => level === e.target.value,
-                      );
-                      if (reasoning)
-                        void save(feature, { ...choice, reasoning });
-                    }}
-                  >
-                    {reasoningLevels.map((level) => (
-                      <option key={level} value={level}>
-                        {t(`settings.features.level.${level}`)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-            </div>
-            {(validator || feature === "Rewrite") && (
-              <p className="text-xs text-ink-2">
-                {t(`settings.features.help.${feature}`)}
-              </p>
-            )}
-            {feature === "Rewrite" && appleSelected && appleUnavailable ? (
-              <p role="status" className="text-sm text-warning">
-                {t("settings.postProcessing.api.appleIntelligence.unavailable")}
-              </p>
-            ) : (
-              <FeatureStatusLine
-                status={statuses.find((status) => status.feature === feature)}
-              />
-            )}
-          </fieldset>
-        );
-      })}
-    </SettingsGroup>
+    <div className="space-y-2">
+      <h2 className="px-4 text-xs font-medium tracking-[.06em] text-ink-3 uppercase">
+        {t("settings.features.title")}
+      </h2>
+      <div className="space-y-3">
+        {CARDS.map((card) => (
+          <FeatureCard
+            key={card.name}
+            card={card}
+            statuses={statuses}
+            pending={pending}
+            save={save}
+            appleUnavailable={appleSelected && appleUnavailable}
+          />
+        ))}
+      </div>
+    </div>
   );
 }
