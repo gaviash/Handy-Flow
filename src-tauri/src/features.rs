@@ -130,20 +130,18 @@ pub fn guess_reasoning(model: &str) -> bool {
         || model.contains("-r1")
 }
 
-/// Cloudflare's Clef family and Scira's Amos answer with probabilities.
+/// Cloudflare's Clef family and Scira's Amos answer with probabilities
+/// (Clairic extracts fields: another API).
 fn guess_decision(model: &str) -> bool {
     let model = model.to_ascii_lowercase();
-    ["@cf/cloudflare/clef", "@cf/cloudflare/clairic"]
-        .iter()
-        .any(|p| {
-            model
-                .strip_prefix(p)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-        })
-        || model
-            .rsplit('/')
-            .next()
-            .is_some_and(|m| m.starts_with("amos-"))
+    ["@cf/cloudflare/clef"].iter().any(|p| {
+        model
+            .strip_prefix(p)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+    }) || model
+        .rsplit('/')
+        .next()
+        .is_some_and(|m| m.starts_with("amos-"))
 }
 
 fn guessed_model(provider_id: &str, id: String) -> ModelEntry {
@@ -482,7 +480,9 @@ pub fn feature_target(s: &AppSettings, f: Feature) -> Option<Target> {
 
 /// Whether the feature's usable model is a decision model.
 pub fn is_decision(s: &AppSettings, f: Feature) -> bool {
-    resolve(s, f).is_ok() && model_entry(s, resolved_choice(s, f).0).is_some_and(|m| m.decision)
+    // The chosen model's kind, usable or not: Clef without its key still
+    // hands the lessons to a chat model.
+    model_entry(s, resolved_choice(s, f).0).is_some_and(|m| m.decision)
 }
 
 /// The style judge writes lessons: the validator's model when it writes
@@ -552,10 +552,12 @@ fn set_feature_model_in(
                 .provider_id
                 .is_empty()
         {
-            let (old, _) = resolved_choice(s, Feature::LearningValidator);
+            let (old, automatic) = resolved_choice(s, Feature::LearningValidator);
             let mut old = old.clone();
             if validate_choice(s, Feature::ValidatorFallback, &old).is_ok() {
-                if old.reasoning == Reasoning::Off {
+                // The automatic validator asked the rewrite model with medium
+                // reasoning; a chosen one keeps its own level.
+                if automatic {
                     old.reasoning = validator_default(&old.model);
                 }
                 s.features.learning_validator_fallback = old;
@@ -1063,7 +1065,6 @@ mod tests {
         for id in [
             "@cf/cloudflare/clef-omni",
             "@cf/cloudflare/clef",
-            "@cf/cloudflare/clairic-1",
             "amos-small",
         ] {
             let m = guessed_model("cloudflare", id.into());
@@ -1073,6 +1074,8 @@ mod tests {
             "@cf/meta/llama-3.1-8b-instruct",
             "whisper-large-v3",
             "clefs",
+            // Clairic extracts fields: not the questions the validator asks.
+            "@cf/cloudflare/clairic-1",
         ] {
             assert!(!guessed_model("cloudflare", id.into()).decision, "{id}");
         }
@@ -1111,6 +1114,13 @@ mod tests {
         let clef = choice("cloudflare", "@cf/cloudflare/clef-omni");
         set_feature_model_in(&mut s, Feature::LearningValidator, clef.clone()).unwrap();
         assert_eq!(s.features.learning_validator_fallback, chat);
+        // A level the user set on the chat model is kept.
+        let mut off = with_clef(legacy());
+        migrate(&mut off);
+        off.features.learning_validator.reasoning = Reasoning::Off;
+        let old = off.features.learning_validator.clone();
+        set_feature_model_in(&mut off, Feature::LearningValidator, clef.clone()).unwrap();
+        assert_eq!(off.features.learning_validator_fallback, old);
         // A secours the user chose is never replaced.
         let gemma = choice("cloudflare", "@cf/google/gemma-3-12b-it");
         set_feature_model_in(&mut s, Feature::ValidatorFallback, gemma.clone()).unwrap();
@@ -1148,6 +1158,10 @@ mod tests {
         let clef = choice("cloudflare", "@cf/cloudflare/clef-omni");
         set_feature_model_in(&mut s, Feature::LearningValidator, clef).unwrap();
         // A decision validator: its chat secours writes the lessons.
+        assert_eq!(chat_target(&s).unwrap().2, chat.2);
+        // Clef without its key is still a decision model: the secours writes.
+        s.post_process_api_keys.remove("cloudflare");
+        assert!(is_decision(&s, Feature::LearningValidator));
         assert_eq!(chat_target(&s).unwrap().2, chat.2);
         // No secours: the rewrite model does.
         s.features.learning_validator_fallback = FeatureModel::default();

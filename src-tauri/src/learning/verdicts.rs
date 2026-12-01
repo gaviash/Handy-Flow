@@ -224,15 +224,11 @@ pub(crate) fn apply_revalidation(
     let Some(decided) = decided else {
         return Vec::new();
     };
-    let accepted: Vec<&Candidate> = decided
-        .iter()
-        .filter(|(_, d)| *d == crate::validator::Decision::Active)
-        .map(|(c, _)| c)
-        .collect();
+    use crate::validator::Decision;
     let mut news = Vec::new();
     let mut note_later = Vec::new();
-    for c in sent {
-        let ok = accepted.contains(&c);
+    for (c, d) in decided.iter().filter(|(c, _)| sent.contains(c)) {
+        let ok = *d == Decision::Active;
         if let Some(w) = m
             .words
             .iter_mut()
@@ -248,7 +244,7 @@ pub(crate) fn apply_revalidation(
                     term: w.term.clone(),
                     heard: c.heard.clone(),
                 });
-            } else if w.heard.last() == Some(&c.heard) {
+            } else if w.heard.last() == Some(&c.heard) && *d != Decision::Pending {
                 // M2: refused, it waits for a second correction (30 days).
                 note_later.push(Outcome::Rejected("refused"));
             }
@@ -984,6 +980,16 @@ mod tests {
         assert_eq!(m.revalidated_at, 5);
         // Done once: nothing is sent again.
         assert!(pending_candidates(&m).is_empty());
+        // A decision model's "wait" is not a refusal in the stats.
+        let mut m = Memory {
+            words: vec![pending("Qwen", "Quen")],
+            ..Default::default()
+        };
+        let sent = pending_candidates(&m);
+        let decided = vec![(sent[0].clone(), crate::validator::Decision::Pending)];
+        assert!(apply_revalidation(&mut m, &sent, Some(&decided), 5).is_empty());
+        assert!(m.events.iter().all(|e| !e.what.starts_with("rejected")));
+        assert_eq!(m.revalidated_at, 5);
     }
 
     #[test]
