@@ -774,9 +774,10 @@ mod tests {
             app: Some(app.into()),
             timestamp: 1,
         };
-        let past = vec![p("salut", "Slack.exe"), p("cargo test", "Code.exe")];
-        let apps = crate::learning::example_apps(&past, &["salut".to_string()]);
-        assert_eq!(apps, vec!["Slack.exe".to_string()]);
+        // An example as sent may be masked or cut: every app it could come
+        // from is checked, never a text match.
+        let past = vec![p("salut  à toi", "Slack.exe"), p("cargo test", "Code.exe")];
+        let apps = crate::learning::example_apps(&past);
         assert!(crate::learning::examples_allowed(&apps, &s));
         s.context_excluded_apps = vec!["slack.exe".into()];
         assert!(!crate::learning::examples_allowed(&apps, &s));

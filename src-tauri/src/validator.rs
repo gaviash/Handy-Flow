@@ -519,6 +519,8 @@ mod tests {
             error_kind(e),
             "API request failed with status 400 Bad Request, json_validate_failed"
         );
+        let e = "API request failed with status 400 Bad Request: {\"error\":{\"code\":\"bad: regarde le gag\"}}";
+        assert!(!error_kind(e).contains("gag"));
     }
 
     #[test]

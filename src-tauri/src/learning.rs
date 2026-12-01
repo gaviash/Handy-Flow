@@ -137,15 +137,13 @@ pub(crate) fn allowed_past(
         .collect()
 }
 
-/// The apps of the past dictations a model got as examples.
-pub(crate) fn example_apps(
-    past: &[crate::managers::history::PastDictation],
-    examples: &[String],
-) -> Vec<String> {
-    past.iter()
-        .filter(|p| examples.contains(&p.text))
-        .filter_map(|p| p.app.clone())
-        .collect()
+/// The apps the judge's examples may come from: every past dictation it
+/// chose among (an example as sent may be masked or cut, never matched).
+pub(crate) fn example_apps(past: &[crate::managers::history::PastDictation]) -> Vec<String> {
+    let mut apps: Vec<String> = past.iter().filter_map(|p| p.app.clone()).collect();
+    apps.sort();
+    apps.dedup();
+    apps
 }
 
 /// None of those apps excluded since: the examples may go again.

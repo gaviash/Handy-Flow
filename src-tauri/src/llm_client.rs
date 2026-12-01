@@ -292,6 +292,11 @@ pub(crate) fn error_reason(body: &str) -> String {
     let code = serde_json::from_str::<Value>(body)
         .ok()
         .and_then(|v| v["error"]["code"].as_str().map(str::to_string))
+        // An identifier (json_validate_failed), never free text.
+        .filter(|c| {
+            c.chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.')
+        })
         .map(|c| format!(", {}", c.chars().take(60).collect::<String>()))
         .unwrap_or_default();
     // The code only: a message may quote what was sent (plan 3, K).
