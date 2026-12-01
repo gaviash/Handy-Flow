@@ -133,6 +133,19 @@ pub(crate) fn judge_schema(
 /// Seconds between the tries of a style lesson: nobody waits for it. A lesson
 /// they don't get answered stays in memory for the next start (plan 3).
 const STYLE_RETRIES: &[u64] = &[5, 30, 120, 600, 3_600, 14_400];
+/// The judge's own tries: short when a secours can answer after them.
+fn primary_delays(secours: bool) -> &'static [u64] {
+    if secours {
+        WORD_RETRIES
+    } else {
+        STYLE_RETRIES
+    }
+}
+
+fn secours_target(s: &crate::settings::AppSettings) -> Option<crate::features::Target> {
+    crate::features::feature_target(s, crate::features::Feature::JudgeFallback)
+}
+
 /// A word is short: past these the validator's local fallback decides.
 pub(crate) const WORD_RETRIES: &[u64] = &[5, 30];
 
@@ -230,6 +243,11 @@ pub(crate) async fn ask(
                 log::debug!("Learning: {who} skipped (no provider)");
                 return Try::Stop;
             };
+            // A model that just answered 429 is not asked again for a while.
+            if crate::features::at_quota(&provider.id, &model) {
+                log::debug!("Learning: {who} skipped ({model} at quota)");
+                return Try::Again { refused: false };
+            }
             let schema = judge_schema(&provider, &model, schema).filter(|_| strict);
             log::debug!(
                 "Learning: {who} asks {} ({model}), {} chars, schema: {}, reasoning: {reasoning:?}",
@@ -311,18 +329,39 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
             .unwrap_or_default()
     };
     let message = judge_message(inserted, kept, app_name, &rules, &past);
-    let Some(reply) = ask(
+    let still = || crate::learning::lesson_kept(&app, &lesson);
+    let secours = secours_target(&crate::settings::get_settings(&app)).is_some();
+    let delays = primary_delays(secours);
+    let mut reply = ask(
         &app,
         "judge",
         judge_target,
         JUDGE_PROMPT,
         &message,
         schema(),
-        STYLE_RETRIES,
-        &|| crate::learning::lesson_kept(&app, &lesson),
+        delays,
+        &still,
     )
-    .await
-    else {
+    .await;
+    // Plan 4, task 8 bis: one try on the secours, else the lesson stays.
+    if reply.is_none() && secours && still() {
+        crate::features::secours_used(
+            crate::features::Feature::JudgeFallback,
+            crate::features::SecoursReason::NoAnswer,
+        );
+        reply = ask(
+            &app,
+            "judge",
+            secours_target,
+            JUDGE_PROMPT,
+            &message,
+            schema(),
+            &[],
+            &still,
+        )
+        .await;
+    }
+    let Some(reply) = reply else {
         return;
     };
     let verdicts = parse_verdicts(&reply);
@@ -382,6 +421,14 @@ mod tests {
         assert!(judge_schema(&p("groq"), "llama-3.3-70b-versatile", schema()).is_none());
         assert!(judge_schema(&p("openai"), "gpt-4o-mini", schema()).is_some());
         assert!(judge_schema(&p("cloudflare"), "model", schema()).is_none());
+    }
+
+    #[test]
+    fn the_judge_waits_long_only_without_a_secours() {
+        // No secours: the long schedule of today (the lesson is never lost).
+        assert_eq!(primary_delays(false), STYLE_RETRIES);
+        // A secours: the main model's short retries, then the secours once.
+        assert_eq!(primary_delays(true), WORD_RETRIES);
     }
 
     #[test]

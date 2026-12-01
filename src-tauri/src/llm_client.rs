@@ -518,6 +518,31 @@ pub async fn send_chat_completion_with_schema(
     json_schema: Option<Value>,
     reasoning_level: Option<Reasoning>,
 ) -> Result<Option<String>, String> {
+    let reply = chat_with_schema(
+        provider,
+        api_key,
+        model,
+        user_content,
+        system_prompt,
+        json_schema,
+        reasoning_level,
+    )
+    .await;
+    if let Err(e) = &reply {
+        crate::features::note_error(&provider.id, model, e);
+    }
+    reply
+}
+
+async fn chat_with_schema(
+    provider: &PostProcessProvider,
+    api_key: String,
+    model: &str,
+    user_content: String,
+    system_prompt: Option<String>,
+    json_schema: Option<Value>,
+    reasoning_level: Option<Reasoning>,
+) -> Result<Option<String>, String> {
     if provider.api_format == PostProcessApiFormat::Anthropic {
         return send_anthropic_message(
             provider,

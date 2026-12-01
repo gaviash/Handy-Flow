@@ -99,6 +99,36 @@ pub fn configured(settings: &AppSettings) -> Option<CloudAsr> {
     })
 }
 
+/// The speech APIs to try, in order: the chosen one, then its secours
+/// (plan 4, task 8 bis). A model at quota is skipped when a secours can
+/// answer. Empty: the local model alone; it also transcribes when all fail.
+pub fn chain(settings: &AppSettings) -> Vec<CloudAsr> {
+    use crate::features::{feature_target, Feature};
+    let Some(main) = configured(settings) else {
+        return Vec::new();
+    };
+    let timeout = main.timeout;
+    let secours = feature_target(settings, Feature::TranscriptionFallback)
+        .map(|(provider, key, model, _)| CloudAsr {
+            provider,
+            key,
+            model,
+            timeout,
+        })
+        .filter(|s| !(s.provider.id == main.provider.id && s.model == main.model));
+    match secours {
+        Some(s) if crate::features::at_quota(&main.provider.id, &main.model) => {
+            crate::features::secours_used(
+                Feature::TranscriptionFallback,
+                crate::features::SecoursReason::Quota,
+            );
+            vec![s]
+        }
+        Some(s) => vec![main, s],
+        None => vec![main],
+    }
+}
+
 /// The language to ask for: the selected one as an ISO-639-1 code, or `None`
 /// to let the API detect it.
 pub fn language(settings: &AppSettings) -> Option<String> {
@@ -148,6 +178,20 @@ pub(crate) fn error_message(body: &str) -> String {
 /// Transcribes `samples` with the speech API. `prompt` is Whisper's
 /// conditioning text (spellings, expressions, previous text).
 pub async fn transcribe(
+    asr: &CloudAsr,
+    samples: &[f32],
+    language: Option<&str>,
+    prompt: Option<&str>,
+    translate: bool,
+) -> Result<String, String> {
+    let out = transcribe_once(asr, samples, language, prompt, translate).await;
+    if let Err(e) = &out {
+        crate::features::note_error(&asr.provider.id, &asr.model, e);
+    }
+    out
+}
+
+async fn transcribe_once(
     asr: &CloudAsr,
     samples: &[f32],
     language: Option<&str>,
@@ -262,6 +306,78 @@ where
 mod tests {
     use super::*;
     use crate::asr_context::Echo;
+
+    fn speech_settings(secours: &str) -> crate::settings::AppSettings {
+        use crate::features::FeatureModel;
+        let mut s = crate::settings::AppSettings::default();
+        for p in ["groq", "openai"] {
+            s.post_process_api_keys.insert(p.into(), "test-key".into());
+        }
+        s.provider_models.insert(
+            "groq".into(),
+            ["whisper-large-v3", "whisper-large-v3-turbo"]
+                .map(|id| crate::features::ModelEntry {
+                    id: id.into(),
+                    speech: true,
+                    reasoning: false,
+                    decision: false,
+                })
+                .to_vec(),
+        );
+        s.provider_models.insert(
+            "openai".into(),
+            vec![crate::features::ModelEntry {
+                id: "whisper-1".into(),
+                speech: true,
+                reasoning: false,
+                decision: false,
+            }],
+        );
+        let pick = |p: &str, m: &str| FeatureModel {
+            provider_id: p.into(),
+            model: m.into(),
+            ..Default::default()
+        };
+        s.features.transcription_api = pick("groq", "whisper-large-v3");
+        if !secours.is_empty() {
+            s.features.transcription_fallback = pick(secours, "whisper-1");
+        }
+        s
+    }
+
+    fn models(chain: &[CloudAsr]) -> Vec<&str> {
+        chain.iter().map(|c| c.provider.id.as_str()).collect()
+    }
+
+    #[test]
+    fn speech_falls_back_to_the_chosen_api_then_local() {
+        let s = speech_settings("openai");
+        assert_eq!(models(&chain(&s)), ["groq", "openai"]);
+        // No secours: the speech API, then the local model, as before.
+        assert_eq!(models(&chain(&speech_settings(""))), ["groq"]);
+        // No speech API: the local model alone; a secours never stands in.
+        let mut s = speech_settings("openai");
+        s.features.transcription_api = Default::default();
+        assert!(chain(&s).is_empty());
+    }
+
+    #[test]
+    fn a_speech_api_at_quota_goes_straight_to_its_secours() {
+        // Its own model: the quota note is shared by the tests running alongside.
+        let turbo = |secours| {
+            let mut s = speech_settings(secours);
+            s.features.transcription_api.model = "whisper-large-v3-turbo".into();
+            s
+        };
+        crate::features::note_error(
+            "groq",
+            "whisper-large-v3-turbo",
+            "HTTP 429 Too Many Requests: slow down",
+        );
+        assert_eq!(models(&chain(&turbo("openai"))), ["openai"]);
+        // Without a secours it is still asked: better than no API at all.
+        assert_eq!(models(&chain(&turbo(""))), ["groq"]);
+    }
 
     /// Runs `without_echo` with canned replies; returns its result and the
     /// prompts the calls saw.

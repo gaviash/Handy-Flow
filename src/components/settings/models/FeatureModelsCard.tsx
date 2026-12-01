@@ -20,6 +20,8 @@ const keys = {
   LearningValidator: "learning_validator",
   TranscriptionApi: "transcription_api",
   ValidatorFallback: "learning_validator_fallback",
+  TranscriptionFallback: "transcription_fallback",
+  JudgeFallback: "judge_fallback",
 } as const satisfies Record<Feature, keyof FeatureModels>;
 
 const emptyChoice: FeatureModel = {
@@ -190,7 +192,8 @@ export function FeatureModelsCard() {
         const providerId = drafts[feature] ?? choice.provider_id;
         const validator = feature === "LearningValidator";
         const secours = feature === "ValidatorFallback";
-        const speech = feature === "TranscriptionApi";
+        const speech =
+          feature === "TranscriptionApi" || feature === "TranscriptionFallback";
         const providers = (settings?.post_process_providers ?? []).filter(
           (provider) =>
             feature === "Rewrite" ||
