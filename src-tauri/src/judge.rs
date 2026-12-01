@@ -315,17 +315,25 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
         ..
     } = &lesson;
     let rules = crate::learning::all_rules(&app);
-    let past = {
+    let (past, apps) = {
         use tauri::Manager;
         let now = chrono::Utc::now().timestamp();
-        app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>()
+        let all = app
+            .state::<std::sync::Arc<crate::managers::history::HistoryManager>>()
             .past_dictations(now - 30 * 86_400)
             .map(|p| crate::learning::allowed_past(p, &crate::settings::get_settings(&app)))
-            .map(|p| crate::recall::similar_dictations(&p, kept, app_name, now))
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let past = crate::recall::similar_dictations(&all, kept, app_name, now);
+        let apps = crate::learning::example_apps(&all, &past);
+        (past, apps)
     };
     let message = judge_message(inserted, kept, app_name, &rules, &past);
-    let still = || crate::learning::lesson_may_go(&app, &lesson);
+    // Checked before each try: the lesson's app or an example's may be
+    // excluded meanwhile (the lesson stays, rebuilt at the next start).
+    let still = || {
+        crate::learning::lesson_may_go(&app, &lesson)
+            && crate::learning::examples_allowed(&apps, &crate::settings::get_settings(&app))
+    };
     let secours = secours_target(&crate::settings::get_settings(&app)).is_some();
     let delays = primary_delays(secours);
     // Items that can't be read are no answer: the secours, else the lesson stays.

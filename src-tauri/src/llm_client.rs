@@ -294,7 +294,8 @@ pub(crate) fn error_reason(body: &str) -> String {
         .and_then(|v| v["error"]["code"].as_str().map(str::to_string))
         .map(|c| format!(", {}", c.chars().take(60).collect::<String>()))
         .unwrap_or_default();
-    format!("{code}{}", crate::cloud_asr::error_message(body))
+    // The code only: a message may quote what was sent (plan 3, K).
+    code
 }
 
 /// Process-wide client. A short idle timeout and TCP keepalive keep the pool

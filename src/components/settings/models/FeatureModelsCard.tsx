@@ -74,6 +74,16 @@ const LOCAL_FALLBACK = new Set([
   "UnsupportedProvider",
 ]);
 
+const LIVE = new Set<Feature>([
+  "Rewrite",
+  "RewriteFallback",
+  "TranscriptionApi",
+  "TranscriptionFallback",
+]);
+
+/** The validator's own switches stop the judge too. */
+const JUDGE_OFF = new Set(["ValidatorOff", "LearningOff", "ContextOff"]);
+
 /** One line on what a feature uses, or why it doesn't run. */
 export function featureStatusText(
   t: (key: string, options?: Record<string, unknown>) => string,
@@ -102,7 +112,9 @@ export function featureStatusText(
         level: t(`settings.features.level.${status.reasoning}`),
       }),
     );
-  if (!problem && status.at_quota) parts.push(t("settings.features.atQuota"));
+  // Only the live features skip a model at quota; the background ones retry.
+  if (!problem && status.at_quota && LIVE.has(status.feature))
+    parts.push(t("settings.features.atQuota"));
   return parts.join(" · ");
 }
 
@@ -348,11 +360,15 @@ function JudgeModel({ statuses }: { statuses: FeatureStatus[] }) {
     validator?.provider_id ?? ""
   ]?.find((model) => model.id === validator?.model)?.decision;
   const secours = of("ValidatorFallback");
-  const [via, status] = !decision
-    ? (["validator", of("LearningValidator")] as const)
-    : secours && !secours.problem
-      ? (["secours", secours] as const)
-      : (["rewrite", of("Rewrite")] as const);
+  const validatorStatus = of("LearningValidator");
+  const off =
+    !!validatorStatus?.problem && JUDGE_OFF.has(validatorStatus.problem);
+  const [via, status] =
+    !decision || off
+      ? (["validator", of("LearningValidator")] as const)
+      : secours && !secours.problem
+        ? (["secours", secours] as const)
+        : (["rewrite", of("Rewrite")] as const);
   return (
     <div className="space-y-1">
       {status && (

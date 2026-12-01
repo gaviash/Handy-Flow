@@ -137,6 +137,22 @@ pub(crate) fn allowed_past(
         .collect()
 }
 
+/// The apps of the past dictations a model got as examples.
+pub(crate) fn example_apps(
+    past: &[crate::managers::history::PastDictation],
+    examples: &[String],
+) -> Vec<String> {
+    past.iter()
+        .filter(|p| examples.contains(&p.text))
+        .filter_map(|p| p.app.clone())
+        .collect()
+}
+
+/// None of those apps excluded since: the examples may go again.
+pub(crate) fn examples_allowed(apps: &[String], s: &crate::settings::AppSettings) -> bool {
+    !apps.iter().any(|a| destination_excluded(a, s))
+}
+
 /// The destination a dictation went to (its History label, "process ·
 /// host") is now excluded: nothing of it may leave.
 pub(crate) fn destination_excluded(label: &str, s: &crate::settings::AppSettings) -> bool {

@@ -513,11 +513,11 @@ mod tests {
             "API request failed with status 400 Bad Request"
         );
         assert!(!error_kind(e).contains("gag"));
-        // Groq's reason is logged, never the generation it quotes.
-        let e = "API request failed with status 400 Bad Request: {\"error\":{\"message\":\"Failed to validate JSON.\",\"code\":\"json_validate_failed\",\"failed_generation\":\"regarde le gag\"}}";
+        // Groq's code is logged, never a message that may quote the text.
+        let e = "API request failed with status 400 Bad Request: {\"error\":{\"message\":\"Failed on: regarde le gag\",\"code\":\"json_validate_failed\",\"failed_generation\":\"regarde le gag\"}}";
         assert_eq!(
             error_kind(e),
-            "API request failed with status 400 Bad Request, json_validate_failed: Failed to validate JSON."
+            "API request failed with status 400 Bad Request, json_validate_failed"
         );
     }
 
