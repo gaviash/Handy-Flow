@@ -30,6 +30,12 @@ pub struct FeatureModels {
     /// Asked once when the validator gives no answer (plan 4, task 8).
     #[serde(default)]
     pub learning_validator_fallback: FeatureModel,
+    /// Asked once when the speech API fails; empty = the local model.
+    #[serde(default)]
+    pub transcription_fallback: FeatureModel,
+    /// Asked once when the style judge's model gives no answer.
+    #[serde(default)]
+    pub judge_fallback: FeatureModel,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Type)]
@@ -51,16 +57,24 @@ pub enum Feature {
     LearningValidator,
     TranscriptionApi,
     ValidatorFallback,
+    TranscriptionFallback,
+    JudgeFallback,
 }
 
 impl Feature {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::Rewrite,
         Self::RewriteFallback,
         Self::LearningValidator,
         Self::TranscriptionApi,
         Self::ValidatorFallback,
+        Self::TranscriptionFallback,
+        Self::JudgeFallback,
     ];
+
+    fn speech(self) -> bool {
+        matches!(self, Self::TranscriptionApi | Self::TranscriptionFallback)
+    }
 
     fn choose(self, models: &mut FeatureModels) -> &mut FeatureModel {
         match self {
@@ -69,6 +83,8 @@ impl Feature {
             Self::LearningValidator => &mut models.learning_validator,
             Self::TranscriptionApi => &mut models.transcription_api,
             Self::ValidatorFallback => &mut models.learning_validator_fallback,
+            Self::TranscriptionFallback => &mut models.transcription_fallback,
+            Self::JudgeFallback => &mut models.judge_fallback,
         }
     }
 
@@ -79,6 +95,8 @@ impl Feature {
             Self::LearningValidator => &models.learning_validator,
             Self::TranscriptionApi => &models.transcription_api,
             Self::ValidatorFallback => &models.learning_validator_fallback,
+            Self::TranscriptionFallback => &models.transcription_fallback,
+            Self::JudgeFallback => &models.judge_fallback,
         }
     }
 }
@@ -230,6 +248,8 @@ pub fn migrate(s: &mut AppSettings) -> bool {
         learning_validator,
         transcription_api,
         learning_validator_fallback: FeatureModel::default(),
+        transcription_fallback: FeatureModel::default(),
+        judge_fallback: FeatureModel::default(),
     };
     s.features_migrated = true;
     true
@@ -269,6 +289,93 @@ pub enum FeatureProblem {
     UnsupportedProvider,
 }
 
+/// Why a secours answered instead of the main model (plan 4, task 8 bis).
+#[derive(Clone, Copy, Debug, Serialize, Type, PartialEq, Eq)]
+pub enum SecoursReason {
+    Quota,
+    Timeout,
+    Network,
+    Server,
+    Refused,
+    Empty,
+    NoAnswer,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Type, PartialEq, Eq)]
+pub struct SecoursUse {
+    /// Unix seconds.
+    pub at: i64,
+    pub reason: SecoursReason,
+}
+
+/// The reason in a provider error (`llm_client`, `cloud_asr`).
+pub fn reason_of(error: &str) -> SecoursReason {
+    let status = |code: &str| {
+        error.contains(&format!("status {code}")) || error.contains(&format!("HTTP {code}"))
+    };
+    if status("429") {
+        SecoursReason::Quota
+    } else if (500..600).any(|c| status(&c.to_string())) {
+        SecoursReason::Server
+    } else if error.to_lowercase().contains("timed out") || error.contains("Timeout") {
+        SecoursReason::Timeout
+    } else if error.contains("status ")
+        || error
+            .strip_prefix("HTTP ")
+            .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+    {
+        SecoursReason::Refused
+    } else {
+        SecoursReason::Network
+    }
+}
+
+static USED: std::sync::Mutex<Vec<(Feature, SecoursUse)>> = std::sync::Mutex::new(Vec::new());
+
+fn secours_used_at(secours: Feature, reason: SecoursReason, at: i64) {
+    let mut used = USED.lock().unwrap_or_else(|e| e.into_inner());
+    used.retain(|(f, _)| *f != secours);
+    used.push((secours, SecoursUse { at, reason }));
+}
+
+/// Notes that `secours` answered for its feature, for the log and the
+/// settings line. Never the text (plan 3, K).
+pub fn secours_used(secours: Feature, reason: SecoursReason) {
+    log::info!("Secours {secours:?} used ({reason:?})");
+    secours_used_at(secours, reason, chrono::Utc::now().timestamp());
+}
+
+/// A model that answered 429 is skipped this long, so each dictation doesn't
+/// wait for it again. Per model: Groq's quotas are.
+const QUOTA_S: i64 = 300;
+static QUOTA: std::sync::Mutex<Vec<(String, String, i64)>> = std::sync::Mutex::new(Vec::new());
+
+fn note_quota_at(provider: &str, model: &str, now: i64) {
+    let mut q = QUOTA.lock().unwrap_or_else(|e| e.into_inner());
+    q.retain(|(p, m, at)| !(p == provider && m == model) && now - at < QUOTA_S);
+    q.push((provider.to_owned(), model.to_owned(), now));
+}
+
+fn at_quota_at(provider: &str, model: &str, now: i64) -> bool {
+    QUOTA
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|(p, m, at)| p == provider && m == model && now - at <= QUOTA_S)
+}
+
+/// Remembers a 429 from `model`; any other error is ignored.
+pub fn note_error(provider: &str, model: &str, error: &str) {
+    if reason_of(error) == SecoursReason::Quota {
+        log::warn!("Provider '{provider}' ({model}) is at quota; skipped for {QUOTA_S} s");
+        note_quota_at(provider, model, chrono::Utc::now().timestamp());
+    }
+}
+
+pub fn at_quota(provider: &str, model: &str) -> bool {
+    at_quota_at(provider, model, chrono::Utc::now().timestamp())
+}
+
 #[derive(Serialize, Type)]
 pub struct FeatureStatus {
     pub feature: Feature,
@@ -278,11 +385,19 @@ pub struct FeatureStatus {
     pub problem: Option<FeatureProblem>,
     pub reasoning: Reasoning,
     pub model_reasons: bool,
+    /// The last time this secours answered, since the app started.
+    pub secours_used: Option<SecoursUse>,
+    /// Its model answered 429 a few minutes ago: skipped for now.
+    pub at_quota: bool,
 }
 
 fn compatible_provider(p: &PostProcessProvider, feature: Feature) -> bool {
     match feature {
-        Feature::LearningValidator | Feature::TranscriptionApi | Feature::ValidatorFallback => {
+        Feature::LearningValidator
+        | Feature::TranscriptionApi
+        | Feature::ValidatorFallback
+        | Feature::TranscriptionFallback
+        | Feature::JudgeFallback => {
             p.api_format == PostProcessApiFormat::OpenAi && p.id != APPLE_INTELLIGENCE_PROVIDER_ID
         }
         Feature::Rewrite => true,
@@ -313,7 +428,7 @@ fn validate_choice<'a>(
         return Err(UnsupportedProvider);
     }
     let m = model_entry(s, choice).ok_or(NoModel)?;
-    match (f == Feature::TranscriptionApi, m.speech) {
+    match (f.speech(), m.speech) {
         (true, false) => Err(NotSpeechModel),
         (false, true) => Err(NotChatModel),
         _ if m.decision && f != Feature::LearningValidator => Err(NotChatModel),
@@ -406,6 +521,13 @@ pub fn feature_status(s: &AppSettings, f: Feature) -> FeatureStatus {
         } else {
             choice.reasoning
         },
+        secours_used: USED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(used, _)| *used == f)
+            .map(|(_, u)| *u),
+        at_quota: at_quota(&choice.provider_id, &choice.model),
     }
 }
 
@@ -636,10 +758,8 @@ fn set_api_format_in(
     }
     if api_format == PostProcessApiFormat::Anthropic
         && provider_users(s, provider_id).iter().any(|feature| {
-            matches!(
-                feature,
-                Feature::LearningValidator | Feature::TranscriptionApi | Feature::ValidatorFallback
-            )
+            // Only the rewrite and its secours speak Anthropic's format.
+            !matches!(feature, Feature::Rewrite | Feature::RewriteFallback)
         })
     {
         return Err("FormatInUse".into());
@@ -1032,6 +1152,87 @@ mod tests {
         // No secours: the rewrite model does.
         s.features.learning_validator_fallback = FeatureModel::default();
         assert_eq!(chat_target(&s).unwrap().2, "gpt-5-mini");
+    }
+
+    #[test]
+    fn each_secours_takes_the_kind_of_model_its_feature_needs() {
+        let mut s = with_clef(legacy());
+        migrate(&mut s);
+        let whisper = choice("groq", "whisper-large-v3");
+        let llama = choice("groq", "llama");
+        assert!(
+            set_feature_model_in(&mut s, Feature::TranscriptionFallback, whisper.clone()).is_ok()
+        );
+        assert!(
+            set_feature_model_in(&mut s, Feature::TranscriptionFallback, llama.clone()).is_err()
+        );
+        assert!(set_feature_model_in(&mut s, Feature::JudgeFallback, whisper).is_err());
+        assert!(set_feature_model_in(&mut s, Feature::JudgeFallback, llama).is_ok());
+        let clef = choice("cloudflare", "@cf/cloudflare/clef-omni");
+        assert!(set_feature_model_in(&mut s, Feature::JudgeFallback, clef).is_err());
+        // An older settings file has neither secours: none, as before.
+        let old: FeatureModels = serde_json::from_value(serde_json::json!({
+            "rewrite": choice("openai", "gpt-5-mini"),
+            "rewrite_fallback": FeatureModel::default(),
+            "learning_validator": FeatureModel::default(),
+            "transcription_api": choice("groq", "whisper-large-v3"),
+        }))
+        .unwrap();
+        assert_eq!(old.transcription_fallback, FeatureModel::default());
+        assert_eq!(old.judge_fallback, FeatureModel::default());
+    }
+
+    #[test]
+    fn a_model_at_quota_is_skipped_for_a_while() {
+        note_quota_at("groq-test", "whisper", 1_000);
+        assert!(at_quota_at("groq-test", "whisper", 1_000 + 60));
+        // Groq's quotas are per model: another model of the provider still answers.
+        assert!(!at_quota_at("groq-test", "llama", 1_000 + 60));
+        assert!(!at_quota_at("groq-test", "whisper", 1_000 + QUOTA_S + 1));
+    }
+
+    #[test]
+    fn why_a_secours_was_used_comes_from_the_error() {
+        use SecoursReason::*;
+        let r = |e: &str| reason_of(e);
+        assert_eq!(
+            r("API request failed with status 429 Too Many Requests: {}"),
+            Quota
+        );
+        assert_eq!(
+            r("API request failed with status 503 Service Unavailable: x"),
+            Server
+        );
+        assert_eq!(r("timed out"), Timeout);
+        assert_eq!(r("HTTP request failed: connection reset"), Network);
+        assert_eq!(
+            r("API request failed with status 400 Bad Request: x"),
+            Refused
+        );
+        // The speech API's own wording.
+        assert_eq!(r("HTTP 429 Too Many Requests: slow down"), Quota);
+        assert_eq!(r("HTTP 502 Bad Gateway"), Server);
+        assert_eq!(r("timed out after 20s"), Timeout);
+        assert_eq!(r("request failed: dns error"), Network);
+    }
+
+    #[test]
+    fn a_used_secours_shows_when_and_why() {
+        let mut s = legacy();
+        migrate(&mut s);
+        assert_eq!(
+            feature_status(&s, Feature::JudgeFallback).secours_used,
+            None
+        );
+        secours_used_at(Feature::JudgeFallback, SecoursReason::Quota, 42);
+        assert_eq!(
+            feature_status(&s, Feature::JudgeFallback).secours_used,
+            Some(SecoursUse {
+                at: 42,
+                reason: SecoursReason::Quota
+            })
+        );
+        assert_eq!(feature_status(&s, Feature::Rewrite).secours_used, None);
     }
 
     #[test]

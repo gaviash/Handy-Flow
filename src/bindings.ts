@@ -1829,15 +1829,31 @@ top_apps: ([string, number])[]; learned_words: number;
  * Words dictated today (local calendar day).
  */
 words_today: number }
-export type Feature = "Rewrite" | "RewriteFallback" | "LearningValidator" | "TranscriptionApi" | "ValidatorFallback"
+export type Feature = "Rewrite" | "RewriteFallback" | "LearningValidator" | "TranscriptionApi" | "ValidatorFallback" | "TranscriptionFallback" | "JudgeFallback"
 export type FeatureModel = { provider_id: string; model: string; reasoning?: Reasoning }
 export type FeatureModels = { rewrite: FeatureModel; rewrite_fallback: FeatureModel; learning_validator: FeatureModel; transcription_api: FeatureModel; 
 /**
  * Asked once when the validator gives no answer (plan 4, task 8).
  */
-learning_validator_fallback?: FeatureModel }
+learning_validator_fallback?: FeatureModel; 
+/**
+ * Asked once when the speech API fails; empty = the local model.
+ */
+transcription_fallback?: FeatureModel; 
+/**
+ * Asked once when the style judge's model gives no answer.
+ */
+judge_fallback?: FeatureModel }
 export type FeatureProblem = "NotChosen" | "NoProvider" | "NoKey" | "NoModel" | "RewriteOff" | "LearningOff" | "ValidatorOff" | "ContextOff" | "NotSpeechModel" | "NotChatModel" | "UnsupportedProvider"
-export type FeatureStatus = { feature: Feature; provider_label: string | null; model: string | null; automatic: boolean; problem: FeatureProblem | null; reasoning: Reasoning; model_reasons: boolean }
+export type FeatureStatus = { feature: Feature; provider_label: string | null; model: string | null; automatic: boolean; problem: FeatureProblem | null; reasoning: Reasoning; model_reasons: boolean; 
+/**
+ * The last time this secours answered, since the app started.
+ */
+secours_used: SecoursUse | null; 
+/**
+ * Its model answered 429 a few minutes ago: skipped for now.
+ */
+at_quota: boolean }
 /**
  * What was read from the focused field (F23).
  */
@@ -2182,6 +2198,15 @@ export type ReportKind = "dictation" | "instruction" | "polish" | "transform"
  * A retired ONNX model found on disk.
  */
 export type RetiredModel = { id: string; name: string; size_mb: number; replacement_repo: string }
+/**
+ * Why a secours answered instead of the main model (plan 4, task 8 bis).
+ */
+export type SecoursReason = "Quota" | "Timeout" | "Network" | "Server" | "Refused" | "Empty" | "NoAnswer"
+export type SecoursUse = { 
+/**
+ * Unix seconds.
+ */
+at: number; reason: SecoursReason }
 export type SecretMap = Partial<{ [key in string]: string }>
 export type SecureInputStatus = { 
 /**

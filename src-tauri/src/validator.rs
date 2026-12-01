@@ -289,6 +289,10 @@ async fn clef_verdicts(
         let Some((provider, key, model, _)) = validator_target(&settings) else {
             return Try::Stop;
         };
+        if crate::features::at_quota(&provider.id, &model) {
+            log::debug!("Learning: validator skipped ({model} at quota)");
+            return Try::Again { refused: false };
+        }
         let url = crate::clef::run_url(&provider.base_url, &model);
         let language = text_language(&settings);
         let mut out = Vec::new();
@@ -315,6 +319,7 @@ async fn clef_verdicts(
                     "unreadable reply".to_string()
                 }
                 Ok(Err(e)) => {
+                    crate::features::note_error(&provider.id, &model, &e);
                     log::warn!("Learning: {model} try failed ({})", error_kind(&e));
                     return crate::judge::after_error(&e);
                 }
@@ -365,7 +370,10 @@ pub(crate) async fn verdicts(
     if !still() || secours_target(&crate::settings::get_settings(app)).is_none() {
         return None;
     }
-    log::info!("Learning: validator secours used (no answer)");
+    crate::features::secours_used(
+        Feature::ValidatorFallback,
+        crate::features::SecoursReason::NoAnswer,
+    );
     chat_verdicts(app, secours_target, &[], ask, inserted, kept, cands, still).await
 }
 
