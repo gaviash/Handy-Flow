@@ -285,7 +285,9 @@ async fn transcribe_take(
                 }
             }
             Some(Err(e)) => {
-                warn!("Speech API '{label}' failed ({e}); trying the next");
+                // The status alone: a provider's message may quote the prompt.
+                let status = crate::clef::status_line(&e);
+                warn!("Speech API '{label}' failed ({status}); trying the next");
                 tm.set_asr_screen(screen_kept.clone());
                 why = crate::features::reason_of(&e);
                 report.cloud_error = Some(e);
