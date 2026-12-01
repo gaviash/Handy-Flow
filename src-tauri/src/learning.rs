@@ -106,6 +106,12 @@ static CONTEXT_ASKING: AtomicBool = AtomicBool::new(false);
 
 /// Learning may still read the screen: the user hasn't turned it off since.
 /// [`may_go_on`] for a dictation, read now.
+/// A lesson may still go to the judge: kept in memory, its app not
+/// excluded since, its dictation neither deleted nor made private.
+pub(crate) fn lesson_may_go(app: &AppHandle, l: &Lesson) -> bool {
+    lesson_kept(app, l) && still_open(app, &l.app, false, l.history_id)
+}
+
 fn still_open(app: &AppHandle, label: &str, screen: bool, history_id: Option<i64>) -> bool {
     use tauri::Manager;
     let history = app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>();

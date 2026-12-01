@@ -220,6 +220,23 @@ fn text_language(s: &crate::settings::AppSettings) -> String {
     crate::languages::language_name(code)
 }
 
+/// What a chat model reads: a screen word goes alone, its term, never a
+/// dictated word; a correction goes with its text.
+fn chat_payload(
+    ask: crate::clef::Ask,
+    inserted: &str,
+    kept: &str,
+    cands: &[Candidate],
+) -> (Vec<Candidate>, String) {
+    if ask == crate::clef::Ask::Screen {
+        let sent = crate::learning::judged_alone(cands);
+        let m = message("", "", &sent);
+        (sent, m)
+    } else {
+        (cands.to_vec(), message(inserted, kept, cands))
+    }
+}
+
 /// A chat model's verdicts with the chat prompt. A screen word goes alone:
 /// its term, never a dictated word.
 #[allow(clippy::too_many_arguments)]
@@ -233,17 +250,7 @@ async fn chat_verdicts(
     cands: &[Candidate],
     still: &(dyn Fn() -> bool + Sync),
 ) -> Option<Vec<(Candidate, Decision)>> {
-    let screen = ask == crate::clef::Ask::Screen;
-    let sent = if screen {
-        crate::learning::judged_alone(cands)
-    } else {
-        cands.to_vec()
-    };
-    let message = if screen {
-        message("", "", &sent)
-    } else {
-        message(inserted, kept, &sent)
-    };
+    let (sent, message) = chat_payload(ask, inserted, kept, cands);
     let reply = crate::judge::ask(
         app,
         "validator",
@@ -297,6 +304,13 @@ async fn clef_verdicts(
         let language = text_language(&settings);
         let mut out = Vec::new();
         for (n, c) in cands.iter().enumerate() {
+            // Checked again before each request: the user may switch learning
+            // or context off, exclude the app or delete the dictation meanwhile.
+            if n > 0
+                && (!still() || !crate::judge::judge_allowed(&crate::settings::get_settings(app)))
+            {
+                return Try::Stop;
+            }
             let body = crate::clef::request(&model, ask, c, inserted, kept, &language);
             let call = crate::llm_client::post_json(&provider, key.clone(), &url, &body);
             let timed = tokio::time::timeout(timeout(crate::features::Reasoning::Off), call);
@@ -320,7 +334,8 @@ async fn clef_verdicts(
                 }
                 Ok(Err(e)) => {
                     crate::features::note_error(&provider.id, &model, &e);
-                    log::warn!("Learning: {model} try failed ({})", error_kind(&e));
+                    let status = crate::clef::status_line(&e);
+                    log::warn!("Learning: {model} try failed ({status})");
                     return crate::judge::after_error(&e);
                 }
                 Err(_) => "timeout".to_string(),
@@ -515,6 +530,23 @@ mod tests {
         use crate::features::Reasoning;
         assert_eq!(timeout(Reasoning::Off), Duration::from_secs(15));
         assert_eq!(timeout(Reasoning::Medium), Duration::from_secs(45));
+    }
+
+    #[test]
+    fn a_chat_secours_gets_a_screen_word_alone() {
+        let a = cand("Conex", "Codex", WordKind::Term);
+        let (sent, m) = chat_payload(
+            crate::clef::Ask::Screen,
+            "le Conex",
+            "le Codex",
+            &[a.clone()],
+        );
+        assert_eq!(sent[0].heard, "");
+        assert!(!m.contains("Conex") && !m.contains("le Codex"));
+        // A correction goes with its text, as before.
+        let (sent, m) = chat_payload(crate::clef::Ask::Correction, "le Conex", "le Codex", &[a]);
+        assert_eq!(sent[0].heard, "Conex");
+        assert!(m.contains("le Conex") && m.contains("le Codex"));
     }
 
     #[test]

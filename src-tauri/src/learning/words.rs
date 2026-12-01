@@ -678,6 +678,11 @@ pub(crate) fn record_context(m: &mut Memory, sent: &[Candidate], accepted: Optio
             if let Some(w) = m.words.iter_mut().find(|w| pending(w)) {
                 w.active = true;
                 w.trial = true;
+                // A heard word far from the term was a swap (auth.py →
+                // billing.py), not a mishearing: never a hint.
+                let term = w.term.clone();
+                w.heard
+                    .retain(|h| h.contains(' ') || !crate::clef::far(h, &term));
             }
         } else {
             m.words.retain(|w| !pending(w));

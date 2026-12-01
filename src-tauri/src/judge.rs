@@ -329,7 +329,7 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
             .unwrap_or_default()
     };
     let message = judge_message(inserted, kept, app_name, &rules, &past);
-    let still = || crate::learning::lesson_kept(&app, &lesson);
+    let still = || crate::learning::lesson_may_go(&app, &lesson);
     let secours = secours_target(&crate::settings::get_settings(&app)).is_some();
     let delays = primary_delays(secours);
     let mut reply = ask(

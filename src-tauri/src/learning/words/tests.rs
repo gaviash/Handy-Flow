@@ -987,6 +987,25 @@ fn a_context_word_is_on_trial_once_accepted() {
 }
 
 #[test]
+fn a_far_swap_seen_before_never_becomes_a_heard_form() {
+    let mut m = Memory::default();
+    let c = |heard: &str| Candidate {
+        term: "billing.py".into(),
+        heard: heard.into(),
+        kind: WordKind::Term,
+    };
+    // Signal A once (auth.py → billing.py), then signal B on the term alone.
+    note_context(&mut m, &[c("auth.py")], 0);
+    note_context(&mut m, &[c("bilin.py")], 1);
+    let sent = note_context(&mut m, &[c("")], 2);
+    record_context(&mut m, &sent, Some(&sent));
+    assert_eq!(
+        terms(&m),
+        vec![("billing.py", vec!["bilin.py"], true, Source::AppContext)]
+    );
+}
+
+#[test]
 fn a_context_word_is_judged_without_what_was_dictated() {
     let a = Candidate {
         term: "Claude".into(),
