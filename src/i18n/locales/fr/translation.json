@@ -372,7 +372,8 @@
         "TranscriptionApi": "Transcription par API",
         "ValidatorFallback": "Secours du validateur",
         "TranscriptionFallback": "Secours de la transcription",
-        "JudgeFallback": "Secours du juge de style"
+        "JudgeFallback": "Secours du juge de style",
+        "StyleJudge": "Juge de style"
       },
       "empty": {
         "Rewrite": "Configurer l'amélioration",
@@ -404,7 +405,11 @@
       },
       "help": {
         "Rewrite": "L'amélioration doit être rapide. Laissez le raisonnement désactivé, sauf si la qualité compte plus que l'attente.",
-        "LearningValidator": "Le validateur décide si une correction doit être apprise. Un modèle qui raisonne se trompe moins : choisis-en un, avec un raisonnement moyen. Il tourne en arrière-plan, la lenteur ne se voit pas."
+        "LearningValidator": "Le validateur décide si une correction doit être apprise. Un modèle qui raisonne se trompe moins : choisis-en un, avec un raisonnement moyen. Il tourne en arrière-plan, la lenteur ne se voit pas.",
+        "RewriteFallback": "Interrogé une fois quand l'amélioration échoue. Sans secours, le texte est collé tel que transcrit.",
+        "TranscriptionFallback": "Interrogé une fois quand la transcription par API échoue. S'il échoue aussi, le modèle local transcrit : une dictée n'est jamais perdue.",
+        "ValidatorFallback": "Interrogé une fois quand le validateur ne répond pas. Sans secours, une règle simple décide sur ton PC.",
+        "JudgeFallback": "Interrogé une fois quand le modèle du juge ne répond pas. Sans secours, la leçon attend et sera redemandée plus tard."
       },
       "provider": "Fournisseur",
       "model": "Modèle",
@@ -420,7 +425,20 @@
       "saveError": "Choix du modèle non enregistré",
       "speechOptions": "Options de transcription par API",
       "validatorLocal": "Sans modèle · décision locale (lexique)",
-      "decisionModel": "{{model}} · décision"
+      "decisionModel": "{{model}} · décision",
+      "secoursLine": "Secours : {{status}}",
+      "secoursUsed": "Secours utilisé à {{time}} : {{reason}}",
+      "secoursReason": {
+        "Quota": "quota atteint",
+        "Timeout": "délai dépassé",
+        "Network": "erreur réseau",
+        "Server": "erreur du serveur",
+        "Refused": "requête refusée",
+        "Empty": "réponse vide",
+        "NoAnswer": "pas de réponse"
+      },
+      "atQuota": "Quota atteint, ignoré quelques minutes",
+      "judgeFollows": "Rédige ses leçons avec le modèle du validateur, ou avec le secours du validateur quand celui-ci est un modèle de décision."
     },
     "modelSettings": {
       "title": "Paramètres de {{model}}"
