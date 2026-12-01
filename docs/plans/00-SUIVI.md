@@ -92,6 +92,26 @@ Fait sur ton PC Windows, `clef-omni` seul (pas de Gemma, ta décision). ~1 400 a
 
 **Effet attendu au quotidien** : modeste en volume. Sur tes 519 dictées : ~29 vraies corrections, 1 signal A, 23 termes de signal B (dont une quinzaine de nouveaux). Le gain est surtout la sûreté (plus de faute de grammaire apprise), la vitesse (0,3 s au lieu de 8 à 37 s) et le quota (le validateur ne prend plus le quota de la reformulation). À mesurer après installation : relire le journal après une à deux semaines.
 
+## Plan 4 : revue de la release 0.3.4 (01/12)
+
+Revue Codex Sol (raisonnement high, mode fast) de tout `flow-v0.3.3..HEAD`, puis deux revues des correctifs. Commit `5c39057e`, chaque correctif avec un test qui échouait avant ; 768 tests Rust.
+
+**Corrigé**
+1. Le remplacement local d'un mot ajouté était bloqué par un voisin protégé (« charge bee sur » avec `sûr` dans la liste ne donnait plus « ChargeBee sur », comme en 0.3.3).
+2. Une app exclue, ou une dictée supprimée ou rendue privée, pendant le suivi ou pendant les nouvelles tentatives du validateur : plus rien n'est appris ni envoyé (validateur, juge, texte gardé). Une seule règle `may_go_on`, revérifiée sous le verrou et avant le juge.
+3. Ajouter un mot ou importer une liste n'annonce plus un succès si `learned.bin` n'a pas pu être écrit ; un message propre à chacun (« Le mot n'a pas pu être enregistré », « La liste n'a pas pu être enregistrée »).
+4. Une réponse tardive du validateur ne recrée plus un mot que tu viens de supprimer de la liste ; les réponses sur les autres mots restent valables.
+
+**Laissé, avec la raison** (ta règle du 01/12 : niche et coûteux → non)
+- Une forme en attente (« Quen → Qwen ») devient un indice pour le LLM quand tu ajoutes toi-même « Qwen » : voulu, ton ajout confirme la correction.
+- Deux mots ajoutés qui ne diffèrent que par la casse (`Neovim`, `NeoVim`) sont fusionnés dans « Mots » : cas de niche.
+- Après avoir supprimé un mot, une **nouvelle** correction vers lui est ignorée pendant 10 minutes : choix assumé ; le corriger demanderait de transmettre l'heure de chaque demande jusqu'à l'écriture.
+- Fenêtres de quelques millisecondes entre un contrôle et une écriture, et double message si le disque est plein : de niche.
+
+**Installé chez toi** : la **0.3.4** (01/12, 11 h 53), build `release`, même ZIP que la release (54 fichiers, comme la 0.3.3). Tes 18 mots sont tous là et actifs, avec leurs formes ; réglages et historique intacts. Sauvegardes : `backups/handy-flow-20261201-105242/` (exe 0.3.3, DLL, `resources\`, `Data\` sans modèles) et `backups/handy-flow-20261201-115255-data/` (`Data\` juste avant l'installation). Retour à la 0.3.3 : fermer Handy Flow, recopier l'exe, les DLL et `resources\` depuis la première sauvegarde (le `learned.bin` actuel reste lisible : tu n'as pas de mots ajoutés `manual`).
+
+**Tests Rust sous Windows** : lancer `cargo test --lib` avec `src-tauri/transcribe-libs` dans le `PATH`, sinon l'exe de test ne démarre pas (`STATUS_DLL_NOT_FOUND`).
+
 **Incidents de la session (01/12)**
 - 42 captures de référence Playwright Linux (`*-linux.png`) écrites par une exécution locale avaient été commitées par erreur : retirées avant le push. Les 26 « échecs » Playwright sur Linux sont ces captures sans référence Linux, pas des défauts.
 - Codex ne répondait plus (aucune sortie) : cause, le serveur MCP `base44` de `~/.codex/config.toml` (connexion expirée) ; section retirée le 01/12 à ta demande (copie : `~/.codex/config.toml.bak-base44`).
