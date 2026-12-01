@@ -436,6 +436,7 @@ function ProviderEditor({
                   <input
                     type="checkbox"
                     checked={model.speech}
+                    disabled={!!model.decision}
                     className="accent-logo-primary"
                     onChange={(event) => {
                       const speech = event.target.checked;
@@ -455,8 +456,29 @@ function ProviderEditor({
                 <label className="flex items-center gap-1">
                   <input
                     type="checkbox"
-                    checked={!!model.reasoning}
+                    checked={!!model.decision}
                     disabled={model.speech}
+                    className="accent-logo-primary"
+                    onChange={(event) => {
+                      const decision = event.target.checked;
+                      void edit(() =>
+                        persist(
+                          models.map((entry) =>
+                            entry.id === model.id
+                              ? { ...entry, decision, reasoning: false }
+                              : entry,
+                          ),
+                        ),
+                      );
+                    }}
+                  />
+                  {t("settings.providers.decision")}
+                </label>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={!!model.reasoning}
+                    disabled={model.speech || !!model.decision}
                     className="accent-logo-primary"
                     onChange={(event) => {
                       const reasoning = event.target.checked;

@@ -27,6 +27,9 @@ pub struct FeatureModels {
     pub rewrite_fallback: FeatureModel,
     pub learning_validator: FeatureModel,
     pub transcription_api: FeatureModel,
+    /// Asked once when the validator gives no answer (plan 4, task 8).
+    #[serde(default)]
+    pub learning_validator_fallback: FeatureModel,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq, Type)]
@@ -35,6 +38,10 @@ pub struct ModelEntry {
     pub speech: bool,
     #[serde(default)]
     pub reasoning: bool,
+    /// A decision model (Cloudflare Clef): probabilities, no text. Only the
+    /// learning validator may use one.
+    #[serde(default)]
+    pub decision: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Type)]
@@ -43,14 +50,16 @@ pub enum Feature {
     RewriteFallback,
     LearningValidator,
     TranscriptionApi,
+    ValidatorFallback,
 }
 
 impl Feature {
-    const ALL: [Self; 4] = [
+    const ALL: [Self; 5] = [
         Self::Rewrite,
         Self::RewriteFallback,
         Self::LearningValidator,
         Self::TranscriptionApi,
+        Self::ValidatorFallback,
     ];
 
     fn choose(self, models: &mut FeatureModels) -> &mut FeatureModel {
@@ -59,6 +68,7 @@ impl Feature {
             Self::RewriteFallback => &mut models.rewrite_fallback,
             Self::LearningValidator => &mut models.learning_validator,
             Self::TranscriptionApi => &mut models.transcription_api,
+            Self::ValidatorFallback => &mut models.learning_validator_fallback,
         }
     }
 
@@ -68,6 +78,7 @@ impl Feature {
             Self::RewriteFallback => &models.rewrite_fallback,
             Self::LearningValidator => &models.learning_validator,
             Self::TranscriptionApi => &models.transcription_api,
+            Self::ValidatorFallback => &models.learning_validator_fallback,
         }
     }
 }
@@ -101,6 +112,22 @@ pub fn guess_reasoning(model: &str) -> bool {
         || model.contains("-r1")
 }
 
+/// Cloudflare's Clef family and Scira's Amos answer with probabilities.
+fn guess_decision(model: &str) -> bool {
+    let model = model.to_ascii_lowercase();
+    ["@cf/cloudflare/clef", "@cf/cloudflare/clairic"]
+        .iter()
+        .any(|p| {
+            model
+                .strip_prefix(p)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        })
+        || model
+            .rsplit('/')
+            .next()
+            .is_some_and(|m| m.starts_with("amos-"))
+}
+
 fn guessed_model(provider_id: &str, id: String) -> ModelEntry {
     let name = id.to_ascii_lowercase();
     let speech = crate::cloud_asr::PROVIDERS
@@ -109,10 +136,12 @@ fn guessed_model(provider_id: &str, id: String) -> ModelEntry {
         || name.starts_with("whisper-")
         || name.starts_with("gpt-4o-transcribe")
         || name.starts_with("gpt-4o-mini-transcribe");
+    let decision = !speech && guess_decision(&id);
     ModelEntry {
-        reasoning: !speech && guess_reasoning(&id),
+        reasoning: !speech && !decision && guess_reasoning(&id),
         id,
         speech,
+        decision,
     }
 }
 
@@ -166,6 +195,7 @@ pub fn migrate(s: &mut AppSettings) -> bool {
                 id: model.to_owned(),
                 speech,
                 reasoning: !speech && guess_reasoning(model),
+                decision: false,
             };
             if let Some(existing) = entries.iter_mut().find(|existing| existing.id == model) {
                 *existing = entry;
@@ -199,6 +229,7 @@ pub fn migrate(s: &mut AppSettings) -> bool {
         rewrite_fallback,
         learning_validator,
         transcription_api,
+        learning_validator_fallback: FeatureModel::default(),
     };
     s.features_migrated = true;
     true
@@ -251,7 +282,7 @@ pub struct FeatureStatus {
 
 fn compatible_provider(p: &PostProcessProvider, feature: Feature) -> bool {
     match feature {
-        Feature::LearningValidator | Feature::TranscriptionApi => {
+        Feature::LearningValidator | Feature::TranscriptionApi | Feature::ValidatorFallback => {
             p.api_format == PostProcessApiFormat::OpenAi && p.id != APPLE_INTELLIGENCE_PROVIDER_ID
         }
         Feature::Rewrite => true,
@@ -285,6 +316,7 @@ fn validate_choice<'a>(
     match (f == Feature::TranscriptionApi, m.speech) {
         (true, false) => Err(NotSpeechModel),
         (false, true) => Err(NotChatModel),
+        _ if m.decision && f != Feature::LearningValidator => Err(NotChatModel),
         _ => Ok((p, m)),
     }
 }
@@ -333,6 +365,20 @@ pub fn feature_target(s: &AppSettings, f: Feature) -> Option<Target> {
     resolve(s, f).ok()
 }
 
+/// Whether the feature's usable model is a decision model.
+pub fn is_decision(s: &AppSettings, f: Feature) -> bool {
+    resolve(s, f).is_ok() && model_entry(s, resolved_choice(s, f).0).is_some_and(|m| m.decision)
+}
+
+/// The style judge writes lessons: the validator's model when it writes
+/// text, else the validator's secours, else the rewrite model.
+pub fn chat_target(s: &AppSettings) -> Option<Target> {
+    if !is_decision(s, Feature::LearningValidator) {
+        return feature_target(s, Feature::LearningValidator);
+    }
+    feature_target(s, Feature::ValidatorFallback).or_else(|| feature_target(s, Feature::Rewrite))
+}
+
 pub fn feature_status(s: &AppSettings, f: Feature) -> FeatureStatus {
     use FeatureProblem::*;
     let (choice, automatic) = resolved_choice(s, f);
@@ -375,6 +421,23 @@ fn set_feature_model_in(
             validate_choice(s, feature, &choice).map_err(|problem| format!("{problem:?}"))?;
         if !entry.reasoning {
             choice.reasoning = Reasoning::Off;
+        }
+        // Task 8: a decision validator keeps the chat model it replaces as
+        // its secours, unless the user chose one.
+        if entry.decision
+            && s.features
+                .learning_validator_fallback
+                .provider_id
+                .is_empty()
+        {
+            let (old, _) = resolved_choice(s, Feature::LearningValidator);
+            let mut old = old.clone();
+            if validate_choice(s, Feature::ValidatorFallback, &old).is_ok() {
+                if old.reasoning == Reasoning::Off {
+                    old.reasoning = validator_default(&old.model);
+                }
+                s.features.learning_validator_fallback = old;
+            }
         }
     }
     *feature.choose(&mut s.features) = choice;
@@ -476,10 +539,11 @@ pub fn set_provider_models(
                     .provider_models
                     .get(&provider_id)
                     .is_some_and(|entries| entries.iter().any(|entry| entry.id == model.id));
-                if !known && !model.speech && !model.reasoning {
+                if !known && !model.speech && !model.reasoning && !model.decision {
                     model = guessed_model(&provider_id, model.id);
                 }
-                model.reasoning &= !model.speech;
+                model.decision &= !model.speech;
+                model.reasoning &= !model.speech && !model.decision;
                 (!model.id.is_empty() && ids.insert(model.id.clone())).then_some(model)
             })
             .collect();
@@ -574,7 +638,7 @@ fn set_api_format_in(
         && provider_users(s, provider_id).iter().any(|feature| {
             matches!(
                 feature,
-                Feature::LearningValidator | Feature::TranscriptionApi
+                Feature::LearningValidator | Feature::TranscriptionApi | Feature::ValidatorFallback
             )
         })
     {
@@ -859,6 +923,115 @@ mod tests {
             Err("FormatInUse".into())
         );
         assert!(feature_target(&s, Feature::TranscriptionApi).is_some());
+    }
+
+    fn with_clef(mut s: AppSettings) -> AppSettings {
+        s.post_process_api_keys
+            .insert("cloudflare".into(), "test-key".into());
+        s.provider_models.insert(
+            "cloudflare".into(),
+            vec![
+                guessed_model("cloudflare", "@cf/cloudflare/clef-omni".into()),
+                guessed_model("cloudflare", "@cf/google/gemma-3-12b-it".into()),
+            ],
+        );
+        s
+    }
+
+    #[test]
+    fn decision_models_are_detected_and_never_speech_or_reasoning() {
+        for id in [
+            "@cf/cloudflare/clef-omni",
+            "@cf/cloudflare/clef",
+            "@cf/cloudflare/clairic-1",
+            "amos-small",
+        ] {
+            let m = guessed_model("cloudflare", id.into());
+            assert!(m.decision && !m.speech && !m.reasoning, "{id}");
+        }
+        for id in [
+            "@cf/meta/llama-3.1-8b-instruct",
+            "whisper-large-v3",
+            "clefs",
+        ] {
+            assert!(!guessed_model("cloudflare", id.into()).decision, "{id}");
+        }
+        // Settings saved before plan 4 task 8 have no `decision` field.
+        let old: ModelEntry = serde_json::from_str(r#"{"id":"llama","speech":false}"#).unwrap();
+        assert!(!old.decision);
+    }
+
+    #[test]
+    fn a_decision_model_serves_the_learning_validator_only() {
+        let mut s = with_clef(legacy());
+        migrate(&mut s);
+        let clef = choice("cloudflare", "@cf/cloudflare/clef-omni");
+        for f in [
+            Feature::Rewrite,
+            Feature::RewriteFallback,
+            Feature::ValidatorFallback,
+        ] {
+            assert!(
+                set_feature_model_in(&mut s, f, clef.clone()).is_err(),
+                "{f:?}"
+            );
+        }
+        assert!(set_feature_model_in(&mut s, Feature::TranscriptionApi, clef.clone()).is_err());
+        assert!(set_feature_model_in(&mut s, Feature::LearningValidator, clef).is_ok());
+        assert!(is_decision(&s, Feature::LearningValidator));
+        assert!(!is_decision(&s, Feature::Rewrite));
+    }
+
+    #[test]
+    fn a_decision_validator_keeps_the_chat_one_as_its_secours() {
+        let mut s = with_clef(legacy());
+        migrate(&mut s);
+        let chat = s.features.learning_validator.clone();
+        assert!(!chat.provider_id.is_empty());
+        let clef = choice("cloudflare", "@cf/cloudflare/clef-omni");
+        set_feature_model_in(&mut s, Feature::LearningValidator, clef.clone()).unwrap();
+        assert_eq!(s.features.learning_validator_fallback, chat);
+        // A secours the user chose is never replaced.
+        let gemma = choice("cloudflare", "@cf/google/gemma-3-12b-it");
+        set_feature_model_in(&mut s, Feature::ValidatorFallback, gemma.clone()).unwrap();
+        set_feature_model_in(&mut s, Feature::LearningValidator, FeatureModel::default()).unwrap();
+        set_feature_model_in(&mut s, Feature::LearningValidator, clef).unwrap();
+        assert_eq!(s.features.learning_validator_fallback, gemma);
+    }
+
+    #[test]
+    fn an_automatic_validator_hands_the_rewrite_model_to_its_secours() {
+        let mut s = with_clef(legacy());
+        s.post_process_enabled = false;
+        s.post_process_api_keys.remove("groq");
+        migrate(&mut s);
+        s.post_process_enabled = true;
+        assert_eq!(s.features.learning_validator, FeatureModel::default());
+        let clef = choice("cloudflare", "@cf/cloudflare/clef-omni");
+        set_feature_model_in(&mut s, Feature::LearningValidator, clef).unwrap();
+        assert_eq!(
+            s.features.learning_validator_fallback,
+            FeatureModel {
+                reasoning: Reasoning::Medium,
+                ..choice("openai", "gpt-5-mini")
+            }
+        );
+    }
+
+    #[test]
+    fn the_style_judge_keeps_a_chat_model() {
+        let mut s = with_clef(legacy());
+        migrate(&mut s);
+        let chat = feature_target(&s, Feature::LearningValidator).unwrap();
+        // Today: the judge asks the validator's model.
+        assert_eq!(chat_target(&s).unwrap().2, chat.2);
+        let clef = choice("cloudflare", "@cf/cloudflare/clef-omni");
+        set_feature_model_in(&mut s, Feature::LearningValidator, clef).unwrap();
+        // A decision validator: its chat secours writes the lessons.
+        assert_eq!(chat_target(&s).unwrap().2, chat.2);
+        // No secours: the rewrite model does.
+        s.features.learning_validator_fallback = FeatureModel::default();
+        assert_eq!(chat_target(&s).unwrap().2, "gpt-5-mini");
     }
 
     #[test]

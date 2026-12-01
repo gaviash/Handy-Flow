@@ -9,6 +9,7 @@ mod autostart;
 mod branding;
 mod catalog;
 mod chinese_script;
+mod clef;
 pub mod cli;
 mod clipboard;
 mod cloud_asr;
