@@ -109,7 +109,7 @@ fn schema() -> serde_json::Value {
 }
 
 pub fn judge_target(s: &crate::settings::AppSettings) -> Option<crate::features::Target> {
-    crate::features::feature_target(s, crate::features::Feature::LearningValidator)
+    crate::features::chat_target(s)
 }
 
 /// Whether a correction may go to the judge at all: learning, the judge and
@@ -138,8 +138,8 @@ pub(crate) const WORD_RETRIES: &[u64] = &[5, 30];
 
 /// What one try gave.
 #[derive(Debug, PartialEq)]
-enum Try {
-    Reply(String),
+pub(crate) enum Try<T = String> {
+    Reply(T),
     /// Nothing a later try could change (switched off, no provider, bad key).
     Stop,
     Again {
@@ -148,7 +148,7 @@ enum Try {
     },
 }
 
-fn after_error(e: &str) -> Try {
+pub(crate) fn after_error<T>(e: &str) -> Try<T> {
     let status = |codes: &[&str]| codes.iter().any(|c| e.contains(&format!("status {c}")));
     if status(&["401", "403", "404"]) {
         return Try::Stop;
@@ -177,10 +177,10 @@ pub(crate) async fn unless_revoked<F: std::future::Future>(
 }
 
 /// Calls `call(strict schema?)` until it replies or `delays` (seconds) run out.
-async fn with_retries<F, Fut>(delays: &[u64], mut call: F) -> Option<String>
+pub(crate) async fn with_retries<T, F, Fut>(delays: &[u64], mut call: F) -> Option<T>
 where
     F: FnMut(bool) -> Fut,
-    Fut: std::future::Future<Output = Try>,
+    Fut: std::future::Future<Output = Try<T>>,
 {
     let mut strict = true;
     let mut delays = delays.iter();
@@ -198,9 +198,11 @@ where
 /// the judge). Settings are read at each try: switching learning off stops it.
 /// `still`: checked before each try; false stops (a deleted dictation's
 /// lesson is never sent again).
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn ask(
     app: &AppHandle,
     who: &str,
+    target: fn(&crate::settings::AppSettings) -> Option<crate::features::Target>,
     system: &str,
     message: &str,
     schema: serde_json::Value,
@@ -224,7 +226,7 @@ pub(crate) async fn ask(
                 log::debug!("Learning: {who} skipped (disabled)");
                 return Try::Stop;
             }
-            let Some((provider, key, model, reasoning)) = judge_target(&settings) else {
+            let Some((provider, key, model, reasoning)) = target(&settings) else {
                 log::debug!("Learning: {who} skipped (no provider)");
                 return Try::Stop;
             };
@@ -312,6 +314,7 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
     let Some(reply) = ask(
         &app,
         "judge",
+        judge_target,
         JUDGE_PROMPT,
         &message,
         schema(),

@@ -360,7 +360,8 @@
       "providerInUse": "Fournisseur utilisé par {{features}}",
       "formatInUse": "Choisis un autre fournisseur pour le validateur ou la transcription par API avant de changer le format.",
       "modelInUse": "Change le modèle dans Utilisation par fonction avant de modifier son type.",
-      "resetFeatures": "Modèle supprimé. Choix réinitialisé pour {{features}}."
+      "resetFeatures": "Modèle supprimé. Choix réinitialisé pour {{features}}.",
+      "decision": "Modèle de décision"
     },
     "features": {
       "title": "Utilisation par fonction",
@@ -368,13 +369,15 @@
         "Rewrite": "Amélioration",
         "RewriteFallback": "Secours de l'amélioration",
         "LearningValidator": "Validateur d’apprentissage",
-        "TranscriptionApi": "Transcription par API"
+        "TranscriptionApi": "Transcription par API",
+        "ValidatorFallback": "Secours du validateur"
       },
       "empty": {
         "Rewrite": "Configurer l'amélioration",
         "RewriteFallback": "Aucun",
         "LearningValidator": "Automatique",
-        "TranscriptionApi": "Modèle local seulement"
+        "TranscriptionApi": "Modèle local seulement",
+        "ValidatorFallback": "Aucun"
       },
       "problem": {
         "NotChosen": "Choisis un fournisseur",
@@ -412,7 +415,8 @@
       "changeInModels": "Modifier dans Modèles",
       "saveError": "Choix du modèle non enregistré",
       "speechOptions": "Options de transcription par API",
-      "validatorLocal": "Sans modèle · décision locale (lexique)"
+      "validatorLocal": "Sans modèle · décision locale (lexique)",
+      "decisionModel": "{{model}} · décision"
     },
     "modelSettings": {
       "title": "Paramètres de {{model}}"

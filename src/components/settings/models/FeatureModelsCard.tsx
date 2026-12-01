@@ -19,6 +19,7 @@ const keys = {
   RewriteFallback: "rewrite_fallback",
   LearningValidator: "learning_validator",
   TranscriptionApi: "transcription_api",
+  ValidatorFallback: "learning_validator_fallback",
 } as const satisfies Record<Feature, keyof FeatureModels>;
 
 const emptyChoice: FeatureModel = {
@@ -188,15 +189,21 @@ export function FeatureModelsCard() {
         const choice = settings?.features?.[keys[feature]] ?? emptyChoice;
         const providerId = drafts[feature] ?? choice.provider_id;
         const validator = feature === "LearningValidator";
+        const secours = feature === "ValidatorFallback";
         const speech = feature === "TranscriptionApi";
         const providers = (settings?.post_process_providers ?? []).filter(
           (provider) =>
             feature === "Rewrite" ||
             (provider.id !== "apple_intelligence" &&
-              (!(speech || validator) || provider.api_format !== "anthropic")),
+              (!(speech || validator || secours) ||
+                provider.api_format !== "anthropic")),
         );
+        // Only the validator takes a decision model (Clef): the others write text.
         const models = (settings?.provider_models?.[providerId] ?? [])
-          .filter((model) => model.speech === speech)
+          .filter(
+            (model) =>
+              model.speech === speech && (validator || !model.decision),
+          )
           .slice()
           .sort((a, b) => a.id.localeCompare(b.id));
         const selectedModel =
@@ -207,10 +214,14 @@ export function FeatureModelsCard() {
             <option key={model.id} value={model.id}>
               {model.reasoning
                 ? t("settings.features.reasoningModel", { model: model.id })
-                : model.id}
+                : model.decision
+                  ? t("settings.features.decisionModel", { model: model.id })
+                  : model.id}
             </option>
           ));
-        const recommended = validator ? models.filter((m) => m.reasoning) : [];
+        const recommended = validator
+          ? models.filter((m) => m.reasoning || m.decision)
+          : [];
         return (
           <fieldset
             key={feature}
@@ -272,7 +283,9 @@ export function FeatureModelsCard() {
                     )}
                     {options(
                       validator
-                        ? models.filter((model) => !model.reasoning)
+                        ? models.filter(
+                            (model) => !model.reasoning && !model.decision,
+                          )
                         : models,
                     )}
                   </select>

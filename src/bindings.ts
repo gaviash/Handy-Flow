@@ -1829,9 +1829,13 @@ top_apps: ([string, number])[]; learned_words: number;
  * Words dictated today (local calendar day).
  */
 words_today: number }
-export type Feature = "Rewrite" | "RewriteFallback" | "LearningValidator" | "TranscriptionApi"
+export type Feature = "Rewrite" | "RewriteFallback" | "LearningValidator" | "TranscriptionApi" | "ValidatorFallback"
 export type FeatureModel = { provider_id: string; model: string; reasoning?: Reasoning }
-export type FeatureModels = { rewrite: FeatureModel; rewrite_fallback: FeatureModel; learning_validator: FeatureModel; transcription_api: FeatureModel }
+export type FeatureModels = { rewrite: FeatureModel; rewrite_fallback: FeatureModel; learning_validator: FeatureModel; transcription_api: FeatureModel; 
+/**
+ * Asked once when the validator gives no answer (plan 4, task 8).
+ */
+learning_validator_fallback?: FeatureModel }
 export type FeatureProblem = "NotChosen" | "NoProvider" | "NoKey" | "NoModel" | "RewriteOff" | "LearningOff" | "ValidatorOff" | "ContextOff" | "NotSpeechModel" | "NotChatModel" | "UnsupportedProvider"
 export type FeatureStatus = { feature: Feature; provider_label: string | null; model: string | null; automatic: boolean; problem: FeatureProblem | null; reasoning: Reasoning; model_reasons: boolean }
 /**
@@ -2017,7 +2021,12 @@ export type LogLevel = "trace" | "debug" | "info" | "warn" | "error"
  * A macOS privacy permission Handy asks for during onboarding.
  */
 export type MacPermission = "accessibility" | "microphone"
-export type ModelEntry = { id: string; speech: boolean; reasoning?: boolean }
+export type ModelEntry = { id: string; speech: boolean; reasoning?: boolean; 
+/**
+ * A decision model (Cloudflare Clef): probabilities, no text. Only the
+ * learning validator may use one.
+ */
+decision?: boolean }
 export type ModelInfo = { id: string; name: string; description: string; filename: string; source: ModelSource; size_mb: number; is_downloaded: boolean; is_downloading: boolean; partial_size: number; accuracy_score: number; speed_score: number; supports_translation: boolean; is_recommended: boolean; supported_languages: string[]; supports_language_selection: boolean; is_custom: boolean; supports_streaming: boolean; supports_language_detection: boolean }
 export type ModelLoadStatus = { is_loaded: boolean; current_model: string | null }
 /**
