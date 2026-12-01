@@ -21,10 +21,10 @@
 | **3 — Suivi des corrections** | **Fait.** Codé, relu par Codex à chaque étape, corrigé après ton essai dans claude.ai, fusionné dans `main` et publié en **0.3.2** le 29/11. Les corrections claude.ai faites après la release (17 h 38) sont publiées en **0.3.3** le 29/11. 660 tests Rust, Playwright 108 réussis. Voir « Plan 3 : ce qui a été fait ». |
 | **16 — Architecture modulaire, lot 1** | **Exécuté, fusionné dans `main` et publié en 0.3.3 le 29/11.** `learning.rs` (4 638 lignes) devient une façade de 328 lignes et 7 sous-modules : `watch`, `text`, `store`, `words`, `verdicts`, `commands`, `test_support`. Les commandes ASR passent dans `commands::transcription`. Déplacements purs, vérifiés ligne à ligne ; 654 tests Rust identiques, Playwright `learning` 11/11, clippy sans nouvel avertissement. Carte et règle « cœur pur » dans `AGENTS.md`. Commits `e3b102f1..f169a3f8`, relus par Codex (aucune régression ; corrections des plans 4 et 5, de `AGENTS.md` et d'une doc de `Watch` faites ensuite). Point ouvert : `bindings.ts` n'a pas été régénéré (il faut lancer l'app en debug) ; les noms de commandes viennent des noms de fonctions, donc rien ne devrait changer : à confirmer au prochain lancement en debug. |
 | **16 — Architecture modulaire, lot 2** | **Exécuté le 29/11, essayé par toi (« ça a l'air de fonctionner »), fusionné dans `main` et publié en 0.3.3 le 29/11.** `stop()` passe de 902 à 755 lignes : `transcribe_take` (API ou modèle local, attente de l'écran, Échap, repli), `merge_asr_report`, `watch_plan` (décision du suivi, pure) et `follow_paste`. 6 nouveaux tests écrits avant le code ; 660 tests Rust, clippy sans nouvel avertissement. Relu par Codex (aucune régression ; 4 petites corrections faites, dont le temps de collage du journal). Fusion : les 3 corrections claude.ai de `main` (`4ea47c3e`, `b84372a6`, `32397d07`) ont été reportées dans `learning/text.rs` et `learning/watch.rs` ; 666 tests Rust réussis après la fusion. Branche `refactor/plan16-architecture` et son worktree supprimés après la fusion. |
-| **4 — Mots et dictionnaire** | **Code fait (tâches 0 à 6 + page unique « Mots »), fusionné dans `main` et poussé le 01/12 (`d118c4e`). Pas encore publié ni installé.** 764 tests Rust ; Playwright 112 réussis + 26 captures d'écran sans référence Linux (références Windows seulement). Chaque tâche relue par Codex Sol (raisonnement élevé), revue finale de la branche, puis vérifications jusqu'à ne plus rien trouver d'important. **Restent : le benchmark (manquant, voir plus bas), la tâche 7 (release, installation, essai partie F) et la tâche 8 (`clef-omni`).** Voir « Plan 4 : ce qui a été fait ». |
+| **4 — Mots et dictionnaire** | **Code fait (tâches 0 à 6 + page unique « Mots »), fusionné dans `main` et poussé le 01/12 (`d118c4e`). Pas encore publié ni installé.** 764 tests Rust ; Playwright 112 réussis + 26 captures d'écran sans référence Linux (références Windows seulement). Chaque tâche relue par Codex Sol (raisonnement élevé), revue finale de la branche, puis vérifications jusqu'à ne plus rien trouver d'important. **Banc `clef-omni` fait le 01/12 : `clef-omni` validé, avec deux consignes (voir « Plan 4 : banc `clef-omni` »). Restent : la tâche 7 (release, installation, essai partie F) puis la tâche 8 (brancher `clef-omni`).** Labo N6 non lancé (ta décision du 01/12 : pas de Gemma pour l'instant). Voir « Plan 4 : ce qui a été fait ». |
 | 5 à 15 | **À faire.** Chaque plan a une section **J** (26/11), et les plans 2 à 5 une section **K** (27/11), à lire avant de coder. |
 
-Prochain : **plan 4, sur ton PC Windows** — le benchmark manquant (labo de prompt N6, puis banc `clef-omni`), la release et l'installation, l'essai partie F ; puis la tâche 8 (`clef-omni`) si le banc la valide. Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
+Prochain : **plan 4, tâche 7** — release `flow-v0.3.4`, installation, essai partie F ; puis la tâche 8 (brancher `clef-omni` avec les deux consignes validées le 01/12). Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. Les essais du plan 3 (liste plus bas) restent à finir. Le plan 5 est à revoir avant de coder (apprentissage circulaire, voir sa section J).
 
 **27/11 : analyse de l'apprentissage (logs du 26–27/11).** Plans 2, 3, 4 et 5 : nouvelle section **K** à lire aussi. Résumé : 0 mot appris en 32 suivis, car tu corriges rarement. Décisions validées :
 - validateur `clef-omni` (modèle de décision) ;
@@ -62,15 +62,35 @@ Exécuté en natif par Claude sur la branche `feat/mots` (depuis `55be350`), **f
 
 ## Plan 4 : ce qui manque
 
-**1. Le benchmark — manquant.** Il demande tes clés API et tes vraies dictées : elles sont sur ton PC Windows (coffre chiffré de Handy Flow), pas sur la machine Linux où le plan a été codé. Deux parties :
-- **Labo de prompt pour N6** (tâche 3) : ~12 phrases annotées (variantes inédites hors écran, mots déjà justes, homophones courants, bruit A/B, « c'est pas Gabriel, c'est Gavriel »), avec 13 puis 80 termes, ancien ordre contre « mots proches en tête », même modèle et même écran. On ne remet le groupe 2 que si un cas s'améliore et qu'aucun ne casse.
-- **Banc d'essai `clef-omni`** (tâche 8) : ≥ 150 cas (vrais noms, refus attendus, mots courants, fusions N8, candidats A/B), passés au validateur actuel **et** à `clef-omni`, avec un budget de quota Cloudflare fixé avant de lancer (incident du 27/11). Script hors dépôt, comme le banc de 40 corrections du 27/11.
+**1. Le benchmark.**
+
+- **Banc `clef-omni`** (tâche 8) : **fait le 01/12**, résultat dans « Plan 4 : banc `clef-omni` » ci-dessous.
+- **Labo de prompt pour N6** (tâche 3) : **non lancé**, à ta demande (01/12 : pas de comparatif Gemma pour l'instant, quota). Le groupe 2 reste retiré ; l'ordre des noms envoyés au LLM est celui d'avant. À reprendre plus tard si besoin : ~12 phrases annotées, 13 puis 80 termes, ancien ordre contre « mots proches en tête ».
 
 **2. Tâche 7 : release et installation.** Build Windows (profil `fast`), sauvegarde de `learned.bin`, `history.db` et des réglages, installation, release `flow-v0.3.4` (procédure : `docs/release-portable.md`).
 
 **3. Essai par toi (partie F du plan 4, après installation)** : les 9 cas de la partie F ; ajouter « polish » (polisses) dans « Mots » ; vérifier que tes 13 mots et tes mots personnels sont là, avec le même prompt Whisper et la même ligne `terms:` qu'avant.
 
-**4. Tâche 8 : `clef-omni`**, seulement si le banc d'essai le valide.
+**4. Tâche 8 : brancher `clef-omni`**, validé par le banc du 01/12 : les deux consignes, les seuils et les garde-fous ci-dessous.
+
+## Plan 4 : banc `clef-omni` (01/12)
+
+Fait sur ton PC Windows, `clef-omni` seul (pas de Gemma, ta décision). ~1 400 appels en paliers, aucun refus de quota. Banc, cas, cache des réponses et scripts : `handy_remastered\bench-clef-omni\` (hors dépôt, sans clés ; `fam.py --dry` chiffre un essai avant de le lancer).
+
+**Méthode.** `clef-omni` est **déterministe** (même requête → même probabilité) : chaque réponse est gardée en cache, un seuil se règle sans appel. Bancs : travail (100 cas), juge (116), aveugle (120 cas écrits par Codex Sol sans voir les consignes) et 40 cas de signal A (Codex, aveugle). Règle de décision fixée avant chaque banc juge ou aveugle. Critère : d'abord **aucun mauvais mot actif**, puis le plus de bons mots actifs tout de suite (un mot refusé après une correction n'est pas perdu : une 2ᵉ correction l'active).
+
+**Décision : deux consignes, une par source.**
+
+1. **Mots corrigés** (correction dans le champ, depuis l'historique, revalidation au démarrage) : question de **classement** en 4 choix (`name`, `technical`, `english`, `common`), Handy apprend les trois premiers ; `text_language: French` dans l'état ; **actif ≥ 0,82**, attente ≥ 0,5. Résultat (bons actifs / mauvais actifs) : travail 38/42 et 0, juge 42/46 et 0, aveugle 44/51 et 1 (`Nina → Lina`, cas discutable) ; l'ancienne consigne oui/non à 0,70 : 35, 37, 38 bons, mêmes erreurs.
+2. **Mots appris à l'écran** : signal B (terme seul) en **oui/non** ; signal A (mot transcrit remplacé par un terme de l'écran) en **classement** (`name`, `technical`, `common`, `swap`) ; **un seul seuil, 0,60** (un mot de l'écran accepté passe à l'essai, sinon il est écarté : pas d'attente). Résultat : travail 18/23 et 0, juge 19/24 et 0, aveugle (signal B) 4/12 et 0.
+3. **Garde-fous dans le code** : un mot à majuscule remplacé par un mot dont l'écriture diffère de plus de 60 % n'est jamais actif tout de suite (`Pierre → Paul`, `Paris → Lyon`) ; pour le signal A, tout mot transcrit seul qui diffère de plus de 60 % est refusé, l'extension de fichier commune ignorée (`auth.py → billing.py`).
+4. Le texte exact des consignes est dans `bench-clef-omni\variants.py` : `RULE_V5` + `KINDS` (corrections), `SCREEN_V5R` + `CRIT_SCREEN_V5` (signal B), `SCREEN_V4R` + `A_V4` + `SCREEN_KINDS` (signal A).
+
+**Ce qui n'a pas marché** : reformuler la consigne (v4, v7) bouge peu le modèle ; « texte en français » seul n'aide pas ; le classement pour le signal B accepte le bruit de ton écran (`LES`, `Fichier`, `Terminal`), et `LES` à l'essai serait confirmé par n'importe quelle phrase.
+
+**Limites** : banc plus propre que tes vraies corrections ; les seuils ont été lus sur des bancs déjà vus (écarts de 1 à 5 cas) ; le signal B refuse les marques qui sont aussi des mots anglais (`Teams`, `Apple`, `Whisper`) ; pas de banc aveugle pour le signal A. Gemma (réglage actuel) n'a été comparée que sur les 40 cas du 27/11 : 35–36/40 en ~8 s et elle apprend des fautes de grammaire ; `clef-omni` 38–39/40 en 0,16 s.
+
+**Effet attendu au quotidien** : modeste en volume. Sur tes 519 dictées : ~29 vraies corrections, 1 signal A, 23 termes de signal B (dont une quinzaine de nouveaux). Le gain est surtout la sûreté (plus de faute de grammaire apprise), la vitesse (0,3 s au lieu de 8 à 37 s) et le quota (le validateur ne prend plus le quota de la reformulation). À mesurer après installation : relire le journal après une à deux semaines.
 
 **Incidents de la session (01/12)**
 - 42 captures de référence Playwright Linux (`*-linux.png`) écrites par une exécution locale avaient été commitées par erreur : retirées avant le push. Les 26 « échecs » Playwright sur Linux sont ces captures sans référence Linux, pas des défauts.
