@@ -151,3 +151,103 @@ test("a decision model serves the learning validator only", async ({
   await expect(row.getByLabel("Speech")).toBeDisabled();
   await expect(row.getByLabel("Reasoning")).toBeDisabled();
 });
+
+const status = (feature: string, extra: Record<string, unknown> = {}) => ({
+  feature,
+  provider_label: null,
+  model: null,
+  automatic: false,
+  problem: "NotChosen",
+  reasoning: "Off",
+  model_reasons: false,
+  secours_used: null,
+  at_quota: false,
+  ...extra,
+});
+
+test("each feature card shows its main model and its secours", async ({
+  page,
+}) => {
+  await mockTauri(page, {
+    settings: providerSettings,
+    results: {
+      get_feature_statuses: [
+        status("TranscriptionFallback"),
+        status("RewriteFallback", {
+          problem: null,
+          provider_label: "Groq",
+          model: "llama-3.3-70b-versatile",
+          secours_used: { at: 1_700_000_000, reason: "Quota" },
+        }),
+      ],
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  const card = (name: string) => page.getByRole("region", { name });
+  for (const name of [
+    "Rewrite",
+    "Speech API",
+    "Learning validator",
+    "Style judge",
+  ])
+    await expect(card(name)).toBeVisible();
+  await expect(
+    card("Speech API").getByRole("button", { name: /^Fallback:/ }),
+  ).toHaveText("Fallback: Local model");
+  await expect(
+    card("Rewrite").getByRole("button", { name: /^Fallback:/ }),
+  ).toHaveText("Fallback: Uses Groq · llama-3.3-70b-versatile");
+  await expect(card("Rewrite")).toContainText(
+    /Fallback used at .+: quota reached/,
+  );
+  // Closed by default: only the main choices show.
+  await expect(
+    page.getByRole("group", { name: "Rewrite fallback" }),
+  ).toHaveCount(0);
+});
+
+test("the arrow opens one secours, by keyboard too, and saves it alone", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, { settings: providerSettings });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  const arrow = page
+    .getByRole("region", { name: "Speech API" })
+    .getByRole("button", { name: /^Fallback:/ });
+  await expect(arrow).toHaveAttribute("aria-expanded", "false");
+  await arrow.focus();
+  await page.keyboard.press("Enter");
+  await expect(arrow).toHaveAttribute("aria-expanded", "true");
+  const secours = page.getByRole("group", { name: "Speech API fallback" });
+  await expect(secours).toBeVisible();
+  await expect(
+    page.getByRole("group", { name: "Rewrite fallback" }),
+  ).toHaveCount(0);
+  await secours.getByLabel("Provider").selectOption("groq");
+  await expect(
+    secours
+      .getByRole("combobox", { name: "Model", exact: true })
+      .locator("option"),
+  ).toHaveText(["Choose a model", "whisper-large-v3"]);
+  await secours
+    .getByRole("combobox", { name: "Model", exact: true })
+    .selectOption("whisper-large-v3");
+  await expect
+    .poll(async () =>
+      (await mock.calls()).filter((call) => call.cmd === "set_feature_model"),
+    )
+    .toEqual([
+      {
+        cmd: "set_feature_model",
+        args: {
+          feature: "TranscriptionFallback",
+          choice: choice("groq", "whisper-large-v3"),
+        },
+      },
+    ]);
+  await arrow.focus();
+  await page.keyboard.press("Space");
+  await expect(secours).toHaveCount(0);
+});
