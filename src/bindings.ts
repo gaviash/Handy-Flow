@@ -1483,7 +1483,11 @@ export type AddError = { kind: "empty" } | { kind: "too_long" } | { kind: "too_m
 /**
  * `;`, `|` or `=>`: the word list's separators.
  */
-{ kind: "separator" }
+{ kind: "separator" } | 
+/**
+ * The word list could not be written: nothing changed.
+ */
+{ kind: "not_saved" }
 /**
  * The container-level `serde(default)` (backed by the `Default` impl below)
  * guarantees every field — including ones added in the future — falls back to

@@ -902,6 +902,25 @@ pub enum AddError {
     NoForm,
     /// `;`, `|` or `=>`: the word list's separators.
     Separator,
+    /// The word list could not be written: nothing changed.
+    NotSaved,
+}
+
+/// [`add_manual`], kept only once `save` succeeds; a refused word writes nothing.
+pub(crate) fn add_saved(
+    m: &mut Memory,
+    term: &str,
+    heard: &[String],
+    kind: WordKind,
+    now: i64,
+    save: impl FnOnce(&mut Memory) -> Result<(), String>,
+) -> Result<(), AddError> {
+    let before = m.clone();
+    add_manual(m, term, heard, kind, now)?;
+    save(m).map_err(|_| {
+        *m = before;
+        AddError::NotSaved
+    })
 }
 
 /// 50 characters a field, 10 heard forms a word (W8).

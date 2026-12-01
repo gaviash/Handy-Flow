@@ -223,9 +223,6 @@ pub fn apply_custom_words(text: &str, custom_words: &[String], threshold: f64) -
 
     while i < words.len() {
         let mut best_match: Option<(usize, &String, f64)> = None;
-        // An everyday word that only lacks a custom word's accents ("orange"
-        // for "orangé") is never replaced, alone or with its neighbours.
-        let mut protected = false;
 
         // Consider n-grams up to three words and choose the closest match. A
         // longest-first match can consume a following ordinary word when both
@@ -248,12 +245,18 @@ pub fn apply_custom_words(text: &str, custom_words: &[String], threshold: f64) -
             let ngram = build_ngram(ngram_words);
 
             let found = find_best_match(&ngram, custom_words, &custom_word_match_keys, threshold);
-            protected |= found.is_some_and(|(r, _)| accent_only_change(ngram_words, r))
+            // An everyday word that only lacks a custom word's accents ("orange"
+            // for "orangé") is never replaced, alone or with its neighbours;
+            // a shorter n-gram without it still can be ("charge bee" in "charge bee sur").
+            let protected = found.is_some_and(|(r, _)| accent_only_change(ngram_words, r))
                 || ngram_words.iter().any(|w| {
                     custom_words
                         .iter()
                         .any(|r| accent_only_change(std::slice::from_ref(w), r))
                 });
+            if protected {
+                continue;
+            }
             if let Some((replacement, score)) = found.filter(|_| !accented(ngram_words)) {
                 let is_better = best_match
                     .as_ref()
@@ -264,7 +267,7 @@ pub fn apply_custom_words(text: &str, custom_words: &[String], threshold: f64) -
             }
         }
 
-        if let Some((n, replacement, _)) = best_match.filter(|_| !protected) {
+        if let Some((n, replacement, _)) = best_match {
             let ngram_words = &words[i..i + n];
             // Extract punctuation from first and last words of the n-gram.
             let (prefix, _) = extract_punctuation(ngram_words[0]);

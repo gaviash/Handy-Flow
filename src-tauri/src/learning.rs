@@ -104,8 +104,12 @@ pub(crate) fn confirms_trial(end: End, may_learn: bool) -> bool {
 static CONTEXT_ASKING: AtomicBool = AtomicBool::new(false);
 
 /// Learning may still read the screen: the user hasn't turned it off since.
-fn screen_allowed(app: &AppHandle) -> bool {
-    context_allowed(&crate::settings::get_settings(app))
+/// [`may_go_on`] for a dictation, read now.
+fn still_open(app: &AppHandle, label: &str, screen: bool, history_id: Option<i64>) -> bool {
+    use tauri::Manager;
+    let history = app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>();
+    let open = history_id.is_none_or(|id| matches!(history.is_private(id), Ok(false)));
+    may_go_on(&crate::settings::get_settings(app), label, screen, open)
 }
 
 /// Learning from the screen needs learning, context sending and the
@@ -128,6 +132,24 @@ pub(crate) fn destination_excluded(label: &str, s: &crate::settings::AppSettings
             &s.context_excluded_apps,
             &s.context_excluded_domains,
         )
+}
+
+/// Learning from a dictation may go on, checked again before each validator
+/// try and each write: learning is on (for the screen, context sending too),
+/// its app is not excluded, and `entry_open` (the dictation still exists and
+/// is not private, or there is none).
+pub(crate) fn may_go_on(
+    s: &crate::settings::AppSettings,
+    label: &str,
+    screen: bool,
+    entry_open: bool,
+) -> bool {
+    (if screen {
+        context_allowed(s)
+    } else {
+        s.learning_enabled
+    }) && !destination_excluded(label, s)
+        && entry_open
 }
 
 /// Corrections already counted this session, `(dictation, term)`: one
@@ -319,6 +341,10 @@ pub fn observe(
             };
             log::debug!("Learning: {}", watch.diagnosis(final_read.as_deref()));
             let (end, last) = watch.kept(end, final_read.as_deref());
+            // Excluded, deleted or made private during the watch: nothing is
+            // learned from it, and nothing of it goes to the validator or the judge.
+            let open = still_open(&app, &app_name, false, history_id);
+            let last = last.filter(|_| open);
             let edited = last.as_ref().filter(|fin| {
                 watch.may_learn(end, final_read.as_deref()) && worth_judging(&inserted, fin)
             });
@@ -330,12 +356,16 @@ pub fn observe(
                 .as_ref()
                 .filter(|_| confirms_trial(end, watch.may_learn(end, final_read.as_deref())));
             let context = kept
-                .filter(|_| screen_allowed(&app))
+                .filter(|_| still_open(&app, &app_name, true, history_id))
                 .map(|fin| words::context_candidates(&raw, &inserted, fin, &screen))
                 .unwrap_or_default();
             // Guards decide first: local rules, then what memory already says.
             // The epoch is read under the lock that prepares the batch.
             let (found, ask, prepared, counted) = with_memory(&app, |m| {
+                // Checked again under the lock: excluded or deleted meanwhile.
+                if !still_open(&app, &app_name, false, history_id) {
+                    return (Vec::new(), Vec::new(), epoch(), Vec::new());
+                }
                 if edited.is_some() {
                     note(m, Outcome::Observed, now);
                 }
@@ -363,18 +393,7 @@ pub fn observe(
                     // Checked before each try and before writing: the user may
                     // turn the screen off or exclude this app meanwhile.
                     // The dictation may also have been deleted meanwhile.
-                    let still = || {
-                        use tauri::Manager;
-                        let history =
-                            app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>();
-                        screen_allowed(&app)
-                            && !destination_excluded(
-                                &app_name,
-                                &crate::settings::get_settings(&app),
-                            )
-                            && history_id
-                                .is_none_or(|id| matches!(history.is_private(id), Ok(false)))
-                    };
+                    let still = || still_open(&app, &app_name, true, history_id);
                     let message = crate::validator::message("", "", &sent);
                     let reply = crate::validator::ask_while(&app, message, &still).await;
                     let accepted: Option<Vec<Candidate>> = reply
@@ -415,13 +434,13 @@ pub fn observe(
                     let (app, inserted, fin, app_name) =
                         (app.clone(), inserted.clone(), fin.clone(), app_name.clone());
                     tauri::async_runtime::spawn(async move {
+                        // Switched off, excluded or deleted while the validator was retried.
+                        let still = || still_open(&app, &app_name, false, history_id);
                         let decided =
-                            crate::validator::validate(&app, &inserted, &fin, found).await;
-                        // Switched off while the validator was retried.
-                        let news = if crate::settings::get_settings(&app).learning_enabled {
-                            record_decisions(&app, decided, &app_name, &counted, prepared, &|| {
-                                crate::settings::get_settings(&app).learning_enabled
-                            })
+                            crate::validator::validate_while(&app, &inserted, &fin, found, &still)
+                                .await;
+                        let news = if still() {
+                            record_decisions(&app, decided, &app_name, &counted, prepared, &still)
                         } else {
                             Vec::new()
                         };
@@ -433,7 +452,7 @@ pub fn observe(
                     });
                 }
                 // The judge reads the correction for style rules and fillers.
-                if judged {
+                if judged && still_open(&app, &app_name, false, history_id) {
                     let lesson = Lesson {
                         inserted: inserted.clone(),
                         kept: fin.clone(),
@@ -464,6 +483,25 @@ pub fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn learning_stops_when_the_app_is_excluded_or_the_dictation_gone() {
+        let mut s = crate::settings::AppSettings::default();
+        s.learning_enabled = true;
+        assert!(may_go_on(&s, "Code.exe", false, true));
+        // Excluded during the watch or the validation.
+        s.context_excluded_apps = vec!["code.exe".into()];
+        assert!(!may_go_on(&s, "Code.exe", false, true));
+        s.context_excluded_apps.clear();
+        // Deleted, or made private, meanwhile.
+        assert!(!may_go_on(&s, "Code.exe", false, false));
+        // The screen needs context sending too; a correction does not.
+        s.context_enabled = false;
+        assert!(!may_go_on(&s, "Code.exe", true, true));
+        assert!(may_go_on(&s, "Code.exe", false, true));
+        s.learning_enabled = false;
+        assert!(!may_go_on(&s, "Code.exe", false, true));
+    }
 
     #[test]
     fn a_terminal_is_observed_without_a_known_caret() {

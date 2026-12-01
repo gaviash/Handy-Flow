@@ -213,17 +213,8 @@ pub(crate) async fn ask_while(
     .await
 }
 
-/// EX-2: asks the validator about every candidate of one correction.
-pub async fn validate(
-    app: &AppHandle,
-    inserted: &str,
-    kept: &str,
-    cands: Vec<Candidate>,
-) -> Vec<(Candidate, Decision)> {
-    validate_while(app, inserted, kept, cands, &|| true).await
-}
-
-/// [`validate`], each try only while `still` holds.
+/// EX-2: asks the validator about every candidate of one correction, each
+/// try only while `still` holds.
 pub async fn validate_while(
     app: &AppHandle,
     inserted: &str,

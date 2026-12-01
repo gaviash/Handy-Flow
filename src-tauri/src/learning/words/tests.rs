@@ -599,6 +599,27 @@ fn list(words: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn a_word_not_saved_is_not_kept() {
+    let mut m = Memory::default();
+    let heard = list(&["Quen"]);
+    let failed = add_saved(&mut m, "Qwen", &heard, WordKind::Term, 0, |_| {
+        Err("disk full".into())
+    });
+    assert_eq!(failed, Err(AddError::NotSaved));
+    assert!(m.words.is_empty());
+    assert_eq!(
+        add_saved(&mut m, "Qwen", &heard, WordKind::Term, 0, |_| Ok(())),
+        Ok(())
+    );
+    assert_eq!(m.words.len(), 1);
+    // A refused word writes nothing: the user sees why it was refused.
+    let refused = add_saved(&mut m, " ", &heard, WordKind::Term, 0, |_| {
+        panic!("nothing to save")
+    });
+    assert_eq!(refused, Err(AddError::Empty));
+}
+
+#[test]
 fn custom_words_become_manual_words_once() {
     let mut m = Memory::default();
     m.words
@@ -1382,6 +1403,14 @@ fn an_everyday_word_is_not_given_a_custom_accent() {
     assert_eq!(orange("Une orange a disparu."), "Une orange a disparu.");
     assert_eq!(orange("Oh orange."), "Oh orange.");
     assert_eq!(fix("merci elo"), "merci Élo");
+}
+
+#[test]
+fn a_protected_word_does_not_block_its_neighbours() {
+    // 0.3.3 gave "ChargeBee sur": the guard on "sur" covers "sur" only.
+    let custom = list(&["ChargeBee", "sûr"]);
+    let fix = |t: &str| crate::audio_toolkit::apply_custom_words(t, &custom, 0.18);
+    assert_eq!(fix("charge bee sur"), "ChargeBee sur");
 }
 
 #[test]
