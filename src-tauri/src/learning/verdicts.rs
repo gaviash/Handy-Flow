@@ -212,21 +212,27 @@ pub(crate) fn pending_candidates(m: &Memory) -> Vec<Candidate> {
         .collect()
 }
 
-/// The validator's reply on pending words: accepted → active, refused →
-/// removed; a void or missing reply changes nothing (retried at next start).
+/// The validator's verdicts on pending words: active → usable, otherwise
+/// it waits for a second correction; no answer changes nothing (asked
+/// again at the next start).
 pub(crate) fn apply_revalidation(
     m: &mut Memory,
     sent: &[Candidate],
-    reply: Option<&str>,
+    decided: Option<&[(Candidate, crate::validator::Decision)]>,
     now: i64,
 ) -> Vec<LearnedNews> {
-    let Some(accepted) = reply.and_then(|r| crate::validator::parse_reply(r, sent)) else {
+    let Some(decided) = decided else {
         return Vec::new();
     };
+    let accepted: Vec<&Candidate> = decided
+        .iter()
+        .filter(|(_, d)| *d == crate::validator::Decision::Active)
+        .map(|(c, _)| c)
+        .collect();
     let mut news = Vec::new();
     let mut note_later = Vec::new();
     for c in sent {
-        let ok = accepted.iter().any(|(a, _)| a == c);
+        let ok = accepted.contains(&c);
         if let Some(w) = m
             .words
             .iter_mut()
@@ -270,13 +276,14 @@ pub async fn revalidate_pending(app: AppHandle) {
     if sent.is_empty() {
         return;
     }
-    let reply = crate::validator::ask(&app, crate::validator::message("", "", &sent)).await;
+    let correction = crate::clef::Ask::Correction;
+    let decided = crate::validator::verdicts(&app, correction, "", "", &sent, &|| true).await;
     let news = with_memory(&app, |m| {
         if epoch != super::epoch() {
             return Vec::new();
         }
-        let news = apply_revalidation(m, &sent, reply.as_deref(), now);
-        if reply.is_some() {
+        let news = apply_revalidation(m, &sent, decided.as_deref(), now);
+        if decided.is_some() {
             if save(&app, m).is_err() {
                 return Vec::new();
             }
@@ -951,11 +958,13 @@ mod tests {
         assert_eq!(sent.len(), 3);
         // Void or unreachable: nothing changes, retried at the next start.
         assert!(apply_revalidation(&mut m, &sent, None, 5).is_empty());
-        assert!(apply_revalidation(&mut m, &sent, Some("nope"), 5).is_empty());
+        let void = crate::validator::chat_decisions(&sent, "nope");
+        assert!(apply_revalidation(&mut m, &sent, void.as_deref(), 5).is_empty());
         assert_eq!((m.words.len(), m.revalidated_at), (3, 0));
         let reply = r#"{"accepted":[{"heard":"spikes","term":"specs","kind":"technical"},
             {"heard":"slope","term":"slop","kind":"technical"}]}"#;
-        let news = apply_revalidation(&mut m, &sent, Some(reply), 5);
+        let decided = crate::validator::chat_decisions(&sent, reply);
+        let news = apply_revalidation(&mut m, &sent, decided.as_deref(), 5);
         assert_eq!(news.len(), 2);
         let terms: Vec<(&str, bool, WordKind)> = m
             .words

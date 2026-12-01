@@ -110,3 +110,44 @@ test("a provider in use cannot be removed", async ({ page }) => {
       .getByLabel("Provider"),
   ).toHaveValue("custom");
 });
+
+test("a decision model serves the learning validator only", async ({
+  page,
+}) => {
+  const groq = [
+    ...providerSettings.provider_models.groq,
+    { id: "clef-omni", speech: false, decision: true },
+  ];
+  await mockTauri(page, {
+    settings: {
+      ...providerSettings,
+      features: {
+        ...providerSettings.features,
+        rewrite: choice("groq", "llama-3.3-70b-versatile"),
+      },
+      provider_models: { ...providerSettings.provider_models, groq },
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  const model = (name: string) =>
+    page
+      .getByRole("group", { name, exact: true })
+      .getByRole("combobox", { name: "Model", exact: true })
+      .locator("option");
+  await expect(model("Learning validator")).toHaveText([
+    "Choose a model",
+    "clef-omni · decision",
+    "openai/gpt-oss-120b · reasoning",
+    "llama-3.3-70b-versatile",
+  ]);
+  await expect(model("Rewrite").filter({ hasText: "clef-omni" })).toHaveCount(
+    0,
+  );
+  await page.getByRole("button", { name: /^Providers/ }).click();
+  await page.getByRole("button", { name: /^Groq/ }).click();
+  const row = page.getByRole("listitem").filter({ hasText: "clef-omni" });
+  await expect(row.getByLabel("Decision model")).toBeChecked();
+  await expect(row.getByLabel("Speech")).toBeDisabled();
+  await expect(row.getByLabel("Reasoning")).toBeDisabled();
+});

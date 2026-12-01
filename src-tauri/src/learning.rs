@@ -33,6 +33,7 @@ pub use verdicts::{record_verdicts, revalidate_pending};
 use watch::{motif, End, Watch};
 #[cfg(test)]
 pub use words::candidates;
+pub(crate) use words::judged_alone;
 use words::local_candidates;
 #[cfg(test)]
 pub(crate) use words::mark_used;
@@ -389,16 +390,21 @@ pub fn observe(
             if !ask.is_empty() && !CONTEXT_ASKING.swap(true, Ordering::SeqCst) {
                 let (app, app_name) = (app.clone(), app_name.clone());
                 tauri::async_runtime::spawn(async move {
-                    let sent = words::judged_alone(&ask);
                     // Checked before each try and before writing: the user may
                     // turn the screen off or exclude this app meanwhile.
                     // The dictation may also have been deleted meanwhile.
                     let still = || still_open(&app, &app_name, true, history_id);
-                    let message = crate::validator::message("", "", &sent);
-                    let reply = crate::validator::ask_while(&app, message, &still).await;
-                    let accepted: Option<Vec<Candidate>> = reply
-                        .and_then(|r| crate::validator::parse_reply(&r, &sent))
-                        .map(|v| v.into_iter().map(|(c, _)| c).collect());
+                    let screen = crate::clef::Ask::Screen;
+                    let accepted: Option<Vec<Candidate>> =
+                        crate::validator::verdicts(&app, screen, "", "", &ask, &still)
+                            .await
+                            .map(|v| {
+                                v.into_iter()
+                                    .filter(|(_, d)| *d == crate::validator::Decision::Active)
+                                    .map(|(c, _)| c)
+                                    .collect()
+                            });
+                    let sent = ask;
                     {
                         // Checked under the memory lock ("Forget all" takes it
                         // too): nothing changes between the check and the write.

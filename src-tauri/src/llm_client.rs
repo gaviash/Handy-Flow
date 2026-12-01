@@ -450,6 +450,37 @@ fn redact_key(text: String, api_key: &str) -> String {
 /// Send a chat completion request to an OpenAI-compatible API
 /// Returns Ok(Some(content)) on success, Ok(None) if response has no content,
 /// or Err on actual errors (HTTP, parsing, etc.)
+/// POSTs `body` to `url` with the provider's headers; the reply's body.
+/// Errors read like a chat completion's ("API request failed with status …").
+pub(crate) async fn post_json(
+    provider: &PostProcessProvider,
+    api_key: String,
+    url: &str,
+    body: &serde_json::Value,
+) -> Result<String, String> {
+    let client = create_client(provider, &api_key)?;
+    debug!("Sending request to: {}", sanitized_url_for_log(url));
+    let response = client
+        .post(url)
+        .json(body)
+        .send()
+        .await
+        .map_err(|e| report_reqwest_error("HTTP request failed", &e))?;
+    let status = response.status();
+    let text = response
+        .text()
+        .await
+        .map_err(|e| report_reqwest_error("Failed to read API response", &e))?;
+    if !status.is_success() {
+        return Err(format!(
+            "API request failed with status {}: {}",
+            status,
+            redact_key(text, &api_key)
+        ));
+    }
+    Ok(text)
+}
+
 pub async fn send_chat_completion(
     provider: &PostProcessProvider,
     api_key: String,

@@ -360,7 +360,8 @@
       "providerInUse": "Provider in use by {{features}}",
       "formatInUse": "Choose another provider for the validator or Speech API before changing the format.",
       "modelInUse": "Change the model in Usage by feature before changing its type.",
-      "resetFeatures": "Model removed. Selection reset for {{features}}."
+      "resetFeatures": "Model removed. Selection reset for {{features}}.",
+      "decision": "Decision model"
     },
     "features": {
       "title": "Usage by feature",
@@ -368,13 +369,15 @@
         "Rewrite": "Rewrite",
         "RewriteFallback": "Rewrite fallback",
         "LearningValidator": "Learning validator",
-        "TranscriptionApi": "Speech API"
+        "TranscriptionApi": "Speech API",
+        "ValidatorFallback": "Validator fallback"
       },
       "empty": {
         "Rewrite": "Configure rewrite",
         "RewriteFallback": "None",
         "LearningValidator": "Automatic",
-        "TranscriptionApi": "Local model only"
+        "TranscriptionApi": "Local model only",
+        "ValidatorFallback": "None"
       },
       "problem": {
         "NotChosen": "Choose a provider",
@@ -412,7 +415,8 @@
       "changeInModels": "Change in Models",
       "saveError": "Could not save the model choice",
       "speechOptions": "Speech API options",
-      "validatorLocal": "No model · decided on your PC (lexicon)"
+      "validatorLocal": "No model · decided on your PC (lexicon)",
+      "decisionModel": "{{model}} · decision"
     },
     "modelSettings": {
       "title": "Nastavení {{model}}"

@@ -121,54 +121,65 @@ pub fn message(inserted: &str, kept: &str, cands: &[Candidate]) -> String {
     .to_string()
 }
 
-/// Each sent candidate's decision from the validator's raw reply (`None`:
-/// no provider, timeout, network error).
+/// Each sent candidate's decision from a chat validator's reply; `None`
+/// when the reply is void (not JSON, or an invented or repeated candidate).
 /// Logs lengths and verdicts only, never the words (EX-7.1).
-pub fn decide(sent: Vec<Candidate>, reply: Option<&str>) -> Vec<(Candidate, Decision)> {
-    let len = |c: &Candidate| c.term.chars().count();
-    let Some(accepted) = reply.and_then(|r| parse_reply(r, &sent)) else {
-        let why = if reply.is_some() {
-            "void reply"
-        } else {
-            "no reply"
-        };
-        return sent
-            .into_iter()
-            .enumerate()
-            .map(|(n, c)| {
-                let d = fallback(&c);
-                log::debug!(
-                    "Learning: candidate {n}, {} chars → fallback ({why}): {d:?}",
-                    len(&c)
-                );
-                (c, d)
-            })
-            .collect();
-    };
+pub fn chat_decisions(sent: &[Candidate], reply: &str) -> Option<Vec<(Candidate, Decision)>> {
+    let accepted = parse_reply(reply, sent)?;
     // A number per candidate, never the word (plan 3, K): a verdict line is
     // linked to the candidate's other lines.
+    Some(
+        sent.iter()
+            .enumerate()
+            .map(|(n, c)| {
+                let d = match accepted.iter().find(|(a, _)| a == c) {
+                    Some((_, kind)) => {
+                        log::debug!(
+                            "Learning: candidate {n}, {} chars → validator {kind:?}",
+                            c.term.chars().count()
+                        );
+                        Decision::Active
+                    }
+                    None => {
+                        log::debug!(
+                            "Learning: candidate {n}, {} chars → validator refused",
+                            c.term.chars().count()
+                        );
+                        Decision::Rejected("refused")
+                    }
+                };
+                (c.clone(), d)
+            })
+            .collect(),
+    )
+}
+
+/// The local rule's decision on each candidate, when no model answered.
+fn fallbacks(sent: Vec<Candidate>, why: &str) -> Vec<(Candidate, Decision)> {
     sent.into_iter()
         .enumerate()
         .map(|(n, c)| {
-            let d = match accepted.iter().find(|(a, _)| a == &c) {
-                Some((_, kind)) => {
-                    log::debug!(
-                        "Learning: candidate {n}, {} chars → validator {kind:?}",
-                        len(&c)
-                    );
-                    Decision::Active
-                }
-                None => {
-                    log::debug!(
-                        "Learning: candidate {n}, {} chars → validator refused",
-                        len(&c)
-                    );
-                    Decision::Rejected("refused")
-                }
-            };
+            let d = fallback(&c);
+            log::debug!(
+                "Learning: candidate {n}, {} chars → fallback ({why}): {d:?}",
+                c.term.chars().count()
+            );
             (c, d)
         })
         .collect()
+}
+
+/// Each sent candidate's decision from the validator's raw reply (`None`:
+/// no provider, timeout, network error).
+#[cfg(test)]
+pub fn decide(sent: Vec<Candidate>, reply: Option<&str>) -> Vec<(Candidate, Decision)> {
+    match reply {
+        Some(r) => match chat_decisions(&sent, r) {
+            Some(d) => d,
+            None => fallbacks(sent, "void reply"),
+        },
+        None => fallbacks(sent, "no reply"),
+    }
 }
 
 fn schema() -> serde_json::Value {
@@ -189,32 +200,177 @@ fn schema() -> serde_json::Value {
     })
 }
 
-/// The validator's raw reply; `None` when it can't or may not answer.
-pub(crate) async fn ask(app: &AppHandle, message: String) -> Option<String> {
-    ask_while(app, message, &|| true).await
+fn validator_target(s: &crate::settings::AppSettings) -> Option<crate::features::Target> {
+    crate::features::feature_target(s, crate::features::Feature::LearningValidator)
 }
 
-/// [`ask`], each try only while `still` holds (the user may turn a switch
-/// off between tries).
-pub(crate) async fn ask_while(
+fn secours_target(s: &crate::settings::AppSettings) -> Option<crate::features::Target> {
+    crate::features::feature_target(s, crate::features::Feature::ValidatorFallback)
+}
+
+/// The language a decision model is told the text is in: the dictation
+/// language, else the app's.
+fn text_language(s: &crate::settings::AppSettings) -> String {
+    let l = s.selected_language.trim();
+    let code = if l.is_empty() || l.eq_ignore_ascii_case("auto") {
+        s.app_language.as_str()
+    } else {
+        l
+    };
+    crate::languages::language_name(code)
+}
+
+/// A chat model's verdicts with the chat prompt. A screen word goes alone:
+/// its term, never a dictated word.
+#[allow(clippy::too_many_arguments)]
+async fn chat_verdicts(
     app: &AppHandle,
-    message: String,
+    target: fn(&crate::settings::AppSettings) -> Option<crate::features::Target>,
+    delays: &[u64],
+    ask: crate::clef::Ask,
+    inserted: &str,
+    kept: &str,
+    cands: &[Candidate],
     still: &(dyn Fn() -> bool + Sync),
-) -> Option<String> {
-    crate::judge::ask(
+) -> Option<Vec<(Candidate, Decision)>> {
+    let screen = ask == crate::clef::Ask::Screen;
+    let sent = if screen {
+        crate::learning::judged_alone(cands)
+    } else {
+        cands.to_vec()
+    };
+    let message = if screen {
+        message("", "", &sent)
+    } else {
+        message(inserted, kept, &sent)
+    };
+    let reply = crate::judge::ask(
         app,
         "validator",
+        target,
         VALIDATOR_PROMPT,
         &message,
         schema(),
-        crate::judge::WORD_RETRIES,
+        delays,
         still,
     )
+    .await?;
+    let decided = chat_decisions(&sent, &reply)?;
+    Some(
+        cands
+            .iter()
+            .cloned()
+            .zip(decided.into_iter().map(|(_, d)| d))
+            .collect(),
+    )
+}
+
+/// A decision model's verdicts (plan 4, task 8): one question per
+/// candidate, every candidate answered or the try fails.
+async fn clef_verdicts(
+    app: &AppHandle,
+    ask: crate::clef::Ask,
+    inserted: &str,
+    kept: &str,
+    cands: &[Candidate],
+    still: &(dyn Fn() -> bool + Sync),
+) -> Option<Vec<(Candidate, Decision)>> {
+    use crate::judge::Try;
+    crate::judge::with_retries(crate::judge::WORD_RETRIES, |_| async move {
+        if !still() {
+            return Try::Stop;
+        }
+        let settings = crate::settings::get_settings(app);
+        if !crate::judge::judge_allowed(&settings)
+            || !crate::features::is_decision(&settings, crate::features::Feature::LearningValidator)
+        {
+            return Try::Stop;
+        }
+        let Some((provider, key, model, _)) = validator_target(&settings) else {
+            return Try::Stop;
+        };
+        let url = crate::clef::run_url(&provider.base_url, &model);
+        let language = text_language(&settings);
+        let mut out = Vec::new();
+        for (n, c) in cands.iter().enumerate() {
+            let body = crate::clef::request(&model, ask, c, inserted, kept, &language);
+            let call = crate::llm_client::post_json(&provider, key.clone(), &url, &body);
+            let timed = tokio::time::timeout(timeout(crate::features::Reasoning::Off), call);
+            let Some(answer) = crate::judge::unless_revoked(timed, still).await else {
+                return Try::Stop;
+            };
+            let why = match answer {
+                Ok(Ok(text)) => {
+                    let verdict = serde_json::from_str(&text)
+                        .ok()
+                        .and_then(|v| crate::clef::verdict(ask, c, &v));
+                    if let Some(d) = verdict {
+                        log::debug!(
+                            "Learning: candidate {n}, {} chars → {model} {d:?}",
+                            c.term.chars().count()
+                        );
+                        out.push((c.clone(), d));
+                        continue;
+                    }
+                    "unreadable reply".to_string()
+                }
+                Ok(Err(e)) => {
+                    log::warn!("Learning: {model} try failed ({})", error_kind(&e));
+                    return crate::judge::after_error(&e);
+                }
+                Err(_) => "timeout".to_string(),
+            };
+            log::warn!("Learning: {model} try failed ({why})");
+            return Try::Again { refused: false };
+        }
+        Try::Reply(out)
+    })
     .await
 }
 
+/// The validator's decision on each candidate; `None` when no model
+/// answered (the caller decides what that means). A decision model is
+/// asked first when chosen; the validator's secours gets one try last.
+pub(crate) async fn verdicts(
+    app: &AppHandle,
+    ask: crate::clef::Ask,
+    inserted: &str,
+    kept: &str,
+    cands: &[Candidate],
+    still: &(dyn Fn() -> bool + Sync),
+) -> Option<Vec<(Candidate, Decision)>> {
+    use crate::features::{is_decision, Feature};
+    let first = if is_decision(
+        &crate::settings::get_settings(app),
+        Feature::LearningValidator,
+    ) {
+        clef_verdicts(app, ask, inserted, kept, cands, still).await
+    } else {
+        let retries = crate::judge::WORD_RETRIES;
+        chat_verdicts(
+            app,
+            validator_target,
+            retries,
+            ask,
+            inserted,
+            kept,
+            cands,
+            still,
+        )
+        .await
+    };
+    if first.is_some() {
+        return first;
+    }
+    if !still() || secours_target(&crate::settings::get_settings(app)).is_none() {
+        return None;
+    }
+    log::info!("Learning: validator secours used (no answer)");
+    chat_verdicts(app, secours_target, &[], ask, inserted, kept, cands, still).await
+}
+
 /// EX-2: asks the validator about every candidate of one correction, each
-/// try only while `still` holds.
+/// try only while `still` holds; the local rule decides when none answers.
 pub async fn validate_while(
     app: &AppHandle,
     inserted: &str,
@@ -222,8 +378,11 @@ pub async fn validate_while(
     cands: Vec<Candidate>,
     still: &(dyn Fn() -> bool + Sync),
 ) -> Vec<(Candidate, Decision)> {
-    let reply = ask_while(app, message(inserted, kept, &cands), still).await;
-    decide(cands, reply.as_deref())
+    let ask = crate::clef::Ask::Correction;
+    match verdicts(app, ask, inserted, kept, &cands, still).await {
+        Some(d) => d,
+        None => fallbacks(cands, "no reply"),
+    }
 }
 
 #[cfg(test)]
