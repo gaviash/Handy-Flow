@@ -296,10 +296,6 @@ async fn clef_verdicts(
         let Some((provider, key, model, _)) = validator_target(&settings) else {
             return Try::Stop;
         };
-        if crate::features::at_quota(&provider.id, &model) {
-            log::debug!("Learning: validator skipped ({model} at quota)");
-            return Try::Again { refused: false };
-        }
         let url = crate::clef::run_url(&provider.base_url, &model);
         let language = text_language(&settings);
         let mut out = Vec::new();

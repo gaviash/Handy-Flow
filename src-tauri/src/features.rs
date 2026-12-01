@@ -134,14 +134,13 @@ pub fn guess_reasoning(model: &str) -> bool {
 /// (Clairic extracts fields: another API).
 fn guess_decision(model: &str) -> bool {
     let model = model.to_ascii_lowercase();
-    ["@cf/cloudflare/clef"].iter().any(|p| {
-        model
-            .strip_prefix(p)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-    }) || model
-        .rsplit('/')
-        .next()
-        .is_some_and(|m| m.starts_with("amos-"))
+    model
+        .strip_prefix("@cf/cloudflare/clef")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
+        || model
+            .rsplit('/')
+            .next()
+            .is_some_and(|m| m.starts_with("amos-"))
 }
 
 fn guessed_model(provider_id: &str, id: String) -> ModelEntry {
@@ -306,25 +305,25 @@ pub struct SecoursUse {
     pub reason: SecoursReason,
 }
 
-/// The reason in a provider error (`llm_client`, `cloud_asr`).
+/// The HTTP status at the head of a provider error (`llm_client`,
+/// `cloud_asr`), never one quoted in its body.
+fn status_code(error: &str) -> Option<u16> {
+    let rest = error
+        .strip_prefix("API request failed with status ")
+        .or_else(|| error.strip_prefix("HTTP "))?;
+    rest.get(..3)?.parse().ok()
+}
+
+/// The reason in a provider error.
 pub fn reason_of(error: &str) -> SecoursReason {
-    let status = |code: &str| {
-        error.contains(&format!("status {code}")) || error.contains(&format!("HTTP {code}"))
-    };
-    if status("429") {
-        SecoursReason::Quota
-    } else if (500..600).any(|c| status(&c.to_string())) {
-        SecoursReason::Server
-    } else if error.to_lowercase().contains("timed out") || error.contains("Timeout") {
-        SecoursReason::Timeout
-    } else if error.contains("status ")
-        || error
-            .strip_prefix("HTTP ")
-            .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
-    {
-        SecoursReason::Refused
-    } else {
-        SecoursReason::Network
+    match status_code(error) {
+        Some(429) => SecoursReason::Quota,
+        Some(500..=599) => SecoursReason::Server,
+        Some(_) => SecoursReason::Refused,
+        None if error.to_lowercase().contains("timed out") || error.contains("Timeout") => {
+            SecoursReason::Timeout
+        }
+        None => SecoursReason::Network,
     }
 }
 
@@ -558,7 +557,12 @@ fn set_feature_model_in(
                 // The automatic validator asked the rewrite model with medium
                 // reasoning; a chosen one keeps its own level.
                 if automatic {
-                    old.reasoning = validator_default(&old.model);
+                    let reasons = model_entry(s, &old).is_some_and(|m| m.reasoning);
+                    old.reasoning = if reasons {
+                        Reasoning::Medium
+                    } else {
+                        Reasoning::Off
+                    };
                 }
                 s.features.learning_validator_fallback = old;
             }
@@ -1146,6 +1150,29 @@ mod tests {
                 ..choice("openai", "gpt-5-mini")
             }
         );
+        // A model the user marked as reasoning, unknown by name: Medium too,
+        // as the automatic validator used it.
+        let mut s = with_clef(legacy());
+        s.post_process_enabled = false;
+        s.post_process_api_keys.remove("groq");
+        migrate(&mut s);
+        s.post_process_enabled = true;
+        s.provider_models
+            .get_mut("openai")
+            .unwrap()
+            .push(ModelEntry {
+                id: "house-thinker".into(),
+                speech: false,
+                reasoning: true,
+                decision: false,
+            });
+        s.features.rewrite = choice("openai", "house-thinker");
+        let clef = choice("cloudflare", "@cf/cloudflare/clef-omni");
+        set_feature_model_in(&mut s, Feature::LearningValidator, clef).unwrap();
+        assert_eq!(
+            s.features.learning_validator_fallback.reasoning,
+            Reasoning::Medium
+        );
     }
 
     #[test]
@@ -1228,6 +1255,12 @@ mod tests {
         assert_eq!(r("HTTP 502 Bad Gateway"), Server);
         assert_eq!(r("timed out after 20s"), Timeout);
         assert_eq!(r("request failed: dns error"), Network);
+        // Only the status line counts, never a body quoting another status.
+        assert_eq!(
+            r(r#"API request failed with status 400 Bad Request: {"message":"HTTP 429 seen"}"#),
+            Refused
+        );
+        assert_eq!(r("HTTP 400 Bad Request: status 503 upstream"), Refused);
     }
 
     #[test]

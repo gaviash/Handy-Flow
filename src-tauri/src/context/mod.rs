@@ -999,7 +999,10 @@ pub fn enriched_context(
                 .state::<std::sync::Arc<crate::managers::history::HistoryManager>>()
                 .past_dictations(now - 30 * 86_400)
             {
-                Ok(past) => c.past = crate::recall::similar_dictations(&past, text, &label, now),
+                Ok(past) => {
+                    let past = crate::learning::allowed_past(past, settings);
+                    c.past = crate::recall::similar_dictations(&past, text, &label, now)
+                }
                 Err(e) => log::warn!("Couldn't read past dictations: {e}"),
             }
         }

@@ -125,6 +125,18 @@ pub(crate) fn context_allowed(s: &crate::settings::AppSettings) -> bool {
     s.learning_enabled && s.context_enabled && s.context_send_enabled && s.rewrite_context.screen
 }
 
+/// Past dictations that may go to a model as examples: none from an app
+/// or site excluded since (plan 0 marks new ones private; older ones carry
+/// only their label).
+pub(crate) fn allowed_past(
+    past: Vec<crate::managers::history::PastDictation>,
+    s: &crate::settings::AppSettings,
+) -> Vec<crate::managers::history::PastDictation> {
+    past.into_iter()
+        .filter(|p| !p.app.as_deref().is_some_and(|a| destination_excluded(a, s)))
+        .collect()
+}
+
 /// The destination a dictation went to (its History label, "process ·
 /// host") is now excluded: nothing of it may leave.
 pub(crate) fn destination_excluded(label: &str, s: &crate::settings::AppSettings) -> bool {

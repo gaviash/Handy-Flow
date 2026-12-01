@@ -243,11 +243,6 @@ pub(crate) async fn ask(
                 log::debug!("Learning: {who} skipped (no provider)");
                 return Try::Stop;
             };
-            // A model that just answered 429 is not asked again for a while.
-            if crate::features::at_quota(&provider.id, &model) {
-                log::debug!("Learning: {who} skipped ({model} at quota)");
-                return Try::Again { refused: false };
-            }
             let schema = judge_schema(&provider, &model, schema).filter(|_| strict);
             log::debug!(
                 "Learning: {who} asks {} ({model}), {} chars, schema: {}, reasoning: {reasoning:?}",
@@ -325,6 +320,7 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
         let now = chrono::Utc::now().timestamp();
         app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>()
             .past_dictations(now - 30 * 86_400)
+            .map(|p| crate::learning::allowed_past(p, &crate::settings::get_settings(&app)))
             .map(|p| crate::recall::similar_dictations(&p, kept, app_name, now))
             .unwrap_or_default()
     };
@@ -332,7 +328,16 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
     let still = || crate::learning::lesson_may_go(&app, &lesson);
     let secours = secours_target(&crate::settings::get_settings(&app)).is_some();
     let delays = primary_delays(secours);
-    let mut reply = ask(
+    // Items that can't be read are no answer: the secours, else the lesson stays.
+    let readable = |r: Option<String>| {
+        let r = r?;
+        let unreadable = no_answer(&r, &parse_verdicts(&r));
+        if unreadable {
+            log::warn!("Learning: judge items unreadable");
+        }
+        (!unreadable).then_some(r)
+    };
+    let reply = ask(
         &app,
         "judge",
         judge_target,
@@ -343,6 +348,7 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
         &still,
     )
     .await;
+    let mut reply = readable(reply);
     // Plan 4, task 8 bis: one try on the secours, else the lesson stays.
     if reply.is_none() && secours && still() {
         crate::features::secours_used(
@@ -360,16 +366,13 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
             &still,
         )
         .await;
+        reply = readable(reply);
     }
     let Some(reply) = reply else {
         return;
     };
     let verdicts = parse_verdicts(&reply);
     log::debug!("Learning: judge returned {} item(s)", verdicts.len());
-    if no_answer(&reply, &verdicts) {
-        log::warn!("Learning: judge items unreadable, the lesson stays");
-        return;
-    }
     let Some(news) = crate::learning::record_verdicts(&app, &lesson, &verdicts, &rules) else {
         return;
     };

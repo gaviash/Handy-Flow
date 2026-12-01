@@ -39,6 +39,13 @@ export function useFeatureStatuses() {
     Object.values(state.isUpdating).some(Boolean),
   );
   const [statuses, setStatuses] = useState<FeatureStatus[]>([]);
+  // A secours used or a quota over changes nothing in the settings: read
+  // the statuses again now and then.
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    const id = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => clearInterval(id);
+  }, []);
   useEffect(() => {
     if (!settings || saving) return;
     let current = true;
@@ -53,7 +60,7 @@ export function useFeatureStatuses() {
     return () => {
       current = false;
     };
-  }, [settings, saving]);
+  }, [settings, saving, tick]);
   return statuses;
 }
 
@@ -195,7 +202,6 @@ function FeatureChoice({
     .filter(
       (model) => model.speech === speech && (validator || !model.decision),
     )
-    .slice()
     .sort((a, b) => a.id.localeCompare(b.id));
   const selectedModel = providerId === choice.provider_id ? choice.model : "";
   const selected = models.find((model) => model.id === selectedModel);
@@ -331,6 +337,38 @@ function SecoursUsed({ status }: { status?: FeatureStatus }) {
   );
 }
 
+/** The model the style judge writes with: the validator's when it writes
+ * text, else the validator's secours, else the rewrite's (features::chat_target). */
+function JudgeModel({ statuses }: { statuses: FeatureStatus[] }) {
+  const { t } = useTranslation();
+  const { settings } = useSettings();
+  const of = (feature: Feature) => statuses.find((s) => s.feature === feature);
+  const validator = settings?.features?.learning_validator;
+  const decision = settings?.provider_models?.[
+    validator?.provider_id ?? ""
+  ]?.find((model) => model.id === validator?.model)?.decision;
+  const secours = of("ValidatorFallback");
+  const [via, status] = !decision
+    ? (["validator", of("LearningValidator")] as const)
+    : secours && !secours.problem
+      ? (["secours", secours] as const)
+      : (["rewrite", of("Rewrite")] as const);
+  return (
+    <div className="space-y-1">
+      {status && (
+        <p role="status" className="text-sm text-ink-2">
+          {t(`settings.features.judgeVia.${via}`, {
+            status: featureStatusText(t, status),
+          })}
+        </p>
+      )}
+      <p className="text-xs text-ink-2">
+        {t("settings.features.judgeFollows")}
+      </p>
+    </div>
+  );
+}
+
 /** Each feature with its secours, one card each (plan 4, task 8 bis). */
 const CARDS: { name: string; main?: Feature; secours: Feature }[] = [
   { name: "Rewrite", main: "Rewrite", secours: "RewriteFallback" },
@@ -387,9 +425,7 @@ function FeatureCard({
           appleUnavailable={card.main === "Rewrite" && appleUnavailable}
         />
       ) : (
-        <p className="text-sm text-ink-2">
-          {t("settings.features.judgeFollows")}
-        </p>
+        <JudgeModel statuses={statuses} />
       )}
       {card.main && t(`settings.features.help.${card.main}`, "") && (
         <p className="text-xs text-ink-2">

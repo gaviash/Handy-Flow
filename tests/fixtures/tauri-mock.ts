@@ -167,6 +167,9 @@ export async function mockTauri(page: Page, opts: MockOptions = {}) {
             RewriteFallback: "rewrite_fallback",
             LearningValidator: "learning_validator",
             TranscriptionApi: "transcription_api",
+            ValidatorFallback: "learning_validator_fallback",
+            TranscriptionFallback: "transcription_fallback",
+            JudgeFallback: "judge_fallback",
           };
           const persist = () =>
             sessionStorage.setItem("mock.settings", JSON.stringify(settings));
@@ -178,7 +181,7 @@ export async function mockTauri(page: Page, opts: MockOptions = {}) {
           if (cmd === "remove_custom_provider") {
             const used = Object.keys(featureKeys).filter(
               (feature) =>
-                settings.features[featureKeys[feature]].provider_id ===
+                settings.features[featureKeys[feature]]?.provider_id ===
                 args.providerId,
             );
             if (used.length) throw used;

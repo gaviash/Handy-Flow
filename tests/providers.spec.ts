@@ -250,4 +250,47 @@ test("the arrow opens one secours, by keyboard too, and saves it alone", async (
   await arrow.focus();
   await page.keyboard.press("Space");
   await expect(secours).toHaveCount(0);
+  // Saved: still there after a reload.
+  await page.reload();
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  await arrow.click();
+  await expect(
+    secours.getByRole("combobox", { name: "Model", exact: true }),
+  ).toHaveValue("whisper-large-v3");
+});
+
+test("the style judge card names the model that writes its lessons", async ({
+  page,
+}) => {
+  const groq = [
+    ...providerSettings.provider_models.groq,
+    { id: "clef-omni", speech: false, decision: true },
+  ];
+  const uses = { problem: null, provider_label: "Groq" };
+  await mockTauri(page, {
+    settings: {
+      ...providerSettings,
+      features: {
+        ...providerSettings.features,
+        learning_validator: choice("groq", "clef-omni"),
+        learning_validator_fallback: choice("groq", "llama-3.3-70b-versatile"),
+      },
+      provider_models: { ...providerSettings.provider_models, groq },
+    },
+    results: {
+      get_feature_statuses: [
+        status("LearningValidator", { ...uses, model: "clef-omni" }),
+        status("ValidatorFallback", {
+          ...uses,
+          model: "llama-3.3-70b-versatile",
+        }),
+        status("Rewrite", { ...uses, model: "gpt-4o-mini" }),
+      ],
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Models", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Style judge" })).toContainText(
+    "Validator fallback: Uses Groq · llama-3.3-70b-versatile",
+  );
 });
