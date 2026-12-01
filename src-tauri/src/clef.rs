@@ -71,6 +71,11 @@ of it.",
     ),
 ];
 
+/// A provider error without the body it quotes, which may echo the state.
+pub fn status_line(e: &str) -> &str {
+    e.split_once(':').map_or(e, |(head, _)| head).trim()
+}
+
 /// The model's run endpoint, next to the OpenAI-compatible base
 /// (Cloudflare: `…/ai/v1` → `…/ai/run/<model>`).
 pub fn run_url(base_url: &str, model: &str) -> String {
@@ -126,7 +131,8 @@ fn stems<'a>(a: &'a str, b: &'a str) -> (&'a str, &'a str) {
     }
 }
 
-fn far(a: &str, b: &str) -> bool {
+/// A swap, not a mishearing: the two spellings differ by more than `FAR`.
+pub fn far(a: &str, b: &str) -> bool {
     let (a, b) = stems(a, b);
     crate::learning::distance(&a.to_lowercase(), &b.to_lowercase()) > FAR
 }
@@ -136,17 +142,23 @@ fn far(a: &str, b: &str) -> bool {
 pub fn verdict(ask: Ask, c: &Candidate, reply: &Value) -> Option<Decision> {
     let answers = reply.get("result").unwrap_or(reply).get("answers")?;
     let learn = &answers["learn"];
-    let sum = |kinds: &[&str]| -> Option<f64> {
+    let unit = |v: &Value| v.as_f64().filter(|p| (0.0..=1.0).contains(p));
+    // Every option asked must come back: a partial map is no answer.
+    let sum = |asked: &[(&str, &str)], learned: &[&str]| -> Option<f64> {
         let p = learn.get("probabilities")?.as_object()?;
-        kinds
-            .iter()
-            .map(|k| p.get(*k).map_or(Some(0.0), Value::as_f64))
-            .sum()
+        let mut sum = 0.0;
+        for (k, _) in asked {
+            let v = unit(p.get(*k)?)?;
+            if learned.contains(k) {
+                sum += v;
+            }
+        }
+        Some(sum)
     };
     let refused = Decision::Rejected("refused");
     Some(match ask {
         Ask::Correction => {
-            let p = sum(&["name", "technical", "english"])?;
+            let p = sum(&CORRECTION_KINDS, &["name", "technical", "english"])?;
             // Pierre → Paul: another name, not a mishearing, waits for a second fix.
             let swapped =
                 c.heard.chars().next().is_some_and(char::is_uppercase) && far(&c.heard, &c.term);
@@ -159,14 +171,14 @@ pub fn verdict(ask: Ask, c: &Candidate, reply: &Value) -> Option<Decision> {
             }
         }
         Ask::Screen if c.heard.is_empty() => {
-            if learn.get("noul")?.as_f64()? >= SCREEN {
+            if unit(learn.get("noul")?)? >= SCREEN {
                 Decision::Active
             } else {
                 refused
             }
         }
         Ask::Screen => {
-            let p = sum(&["name", "technical"])?;
+            let p = sum(&SCREEN_KINDS, &["name", "technical"])?;
             if p >= SCREEN && (c.heard.contains(' ') || !far(&c.heard, &c.term)) {
                 Decision::Active
             } else {
@@ -375,5 +387,26 @@ mod tests {
             ),
             None
         );
+        // An empty or partial map, or a value out of range, is not a refusal.
+        assert_eq!(verdict(Ask::Correction, &c, &choice(json!({}))), None);
+        let partial = choice(json!({"name": 0.9}));
+        assert_eq!(
+            verdict(Ask::Screen, &cand("Conex", "Codex"), &partial),
+            None
+        );
+        let wild = choice(json!({"name": 1.5, "technical": 0.0, "english": 0.0, "common": 0.0}));
+        assert_eq!(verdict(Ask::Correction, &c, &wild), None);
+        let noul = json!({"answers": {"learn": {"noul": 1.2}}});
+        assert_eq!(verdict(Ask::Screen, &cand("", "Codex"), &noul), None);
+    }
+
+    #[test]
+    fn a_provider_error_is_logged_by_its_status_alone() {
+        let e = r#"API request failed with status 400 Bad Request: {"errors":[{"message":"bad state: lance Quen"}]}"#;
+        assert_eq!(
+            status_line(e),
+            "API request failed with status 400 Bad Request"
+        );
+        assert!(!status_line("HTTP request failed: lance Quen").contains("Quen"));
     }
 }
