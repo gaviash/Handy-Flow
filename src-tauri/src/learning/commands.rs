@@ -6,11 +6,11 @@ use specta::Type;
 use tauri::AppHandle;
 
 use super::store::{
-    change_saved, clear_rules, forget_all, save, stats, with_memory, Learned, LearningStats,
-    StyleRule, WordKind,
+    change_saved, clear_rules, forget_all, forget_one, save, stats, with_memory, Learned,
+    LearningStats, StyleRule, WordKind,
 };
 use super::words::{
-    add_manual, common_forms, drop_forms, expires_at, forget_word, format_word_list, has_separator,
+    add_manual, add_saved, common_forms, drop_forms, expires_at, format_word_list, has_separator,
     history_correction, mirror, parse_word_list, readable_lines, same_term, unlist, AddError,
     LearnedNews,
 };
@@ -67,10 +67,9 @@ pub fn add_user_word(
     if has_separator(&given) {
         return Err(AddError::Separator);
     }
+    let now = chrono::Utc::now().timestamp();
     with_memory(&app, |m| {
-        add_manual(m, &term, &heard, kind, chrono::Utc::now().timestamp())?;
-        let _ = save(&app, m);
-        Ok(())
+        add_saved(m, &term, &heard, kind, now, |m| save(&app, m))
     })?;
     keep_user_words(&app, &[(term, kind)]);
     Ok(common_forms(&heard))
@@ -100,15 +99,21 @@ pub fn import_word_list(app: AppHandle, path: String) -> Result<ImportReport, St
     let bad = bad + unreadable;
     let read = lines.len();
     let now = chrono::Utc::now().timestamp();
+    // Kept only once saved: an import that can't be written changes nothing.
     let added: Vec<(String, WordKind)> = with_memory(&app, |m| {
-        let added: Vec<_> = lines
-            .into_iter()
-            .filter(|(term, heard, kind)| add_manual(m, term, heard, *kind, now).is_ok())
-            .map(|(term, _, kind)| (term, kind))
-            .collect();
-        let _ = save(&app, m);
-        added
-    });
+        change_saved(
+            m,
+            |m| {
+                lines
+                    .into_iter()
+                    .filter(|(term, heard, kind)| add_manual(m, term, heard, *kind, now).is_ok())
+                    .map(|(term, _, kind)| (term, kind))
+                    .collect()
+            },
+            |m| save(&app, m),
+        )
+    })
+    .map_err(|_| "not_saved".to_string())?;
     keep_user_words(&app, &added);
     Ok(ImportReport {
         added: added.len() as u32,
@@ -211,7 +216,7 @@ pub fn get_learning_stats(app: AppHandle) -> LearningStats {
 #[specta::specta]
 pub fn delete_learned_word(app: AppHandle, term: String) -> Result<(), String> {
     with_memory(&app, |m| {
-        change_saved(m, |m| forget_word(m, &term), |m| save(&app, m))
+        forget_one(m, &term, chrono::Utc::now().timestamp(), |m| save(&app, m))
     })?;
     // One of the user's words leaves their custom words too.
     let mut settings = crate::settings::get_settings(&app);

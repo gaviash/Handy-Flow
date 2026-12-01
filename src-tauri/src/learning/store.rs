@@ -110,7 +110,15 @@ pub struct Memory {
     /// Style lessons the judge hasn't answered yet (plan 3, K0).
     #[serde(default)]
     pub lessons: Vec<Lesson>,
+    /// Words the user deleted from the list, with when, lowercased: an answer
+    /// asked before can't bring them back (never written to disk).
+    #[serde(skip)]
+    pub deleted: Vec<(String, i64)>,
 }
+
+/// How long a deleted word ignores the validator's late answers: longer
+/// than any validator try with its retries.
+pub(crate) const DELETED_FOR_S: i64 = 600;
 
 /// A correction sent to the judge and not answered yet: kept (encrypted, as
 /// the rest of memory) so a refusal or a restart doesn't lose it.
@@ -525,6 +533,20 @@ pub(super) fn forget_all(
     Ok(())
 }
 
+/// The list's delete: the word goes once saved, and the answers still
+/// coming about it (a correction toward it, asked before) are ignored.
+pub(super) fn forget_one(
+    m: &mut Memory,
+    term: &str,
+    now: i64,
+    save: impl FnOnce(&mut Memory) -> Result<(), String>,
+) -> Result<(), String> {
+    change_saved(m, |m| super::words::forget_word(m, term), save)?;
+    m.deleted.retain(|(_, at)| now - at < DELETED_FOR_S);
+    m.deleted.push((term.to_lowercase(), now));
+    Ok(())
+}
+
 pub(super) fn save(app: &AppHandle, m: &mut Memory) -> Result<(), String> {
     let result = if MEMORY_UNSAFE_TO_SAVE.load(Ordering::SeqCst) {
         Err("Learned memory could not be safely loaded".to_string())
@@ -611,6 +633,38 @@ mod tests {
         assert_eq!(m.words.len(), 1);
         change_saved(&mut m, |m| m.words.clear(), |_| Ok(())).unwrap();
         assert!(m.words.is_empty());
+    }
+
+    #[test]
+    fn a_late_answer_cannot_bring_back_a_deleted_word() {
+        use crate::learning::verdicts::record_decision;
+        use crate::learning::words::Candidate;
+        use crate::validator::Decision;
+        let cand = |heard: &str, term: &str| Candidate {
+            heard: heard.into(),
+            term: term.into(),
+            kind: WordKind::Term,
+        };
+        let mut m = Memory::default();
+        m.words
+            .push(word("Qwen", "Quen", 1, 0, WordKind::Term, true));
+        assert!(forget_one(&mut m, "Qwen", 100, |_| Err("disk full".into())).is_err());
+        assert_eq!(m.words.len(), 1);
+        forget_one(&mut m, "Qwen", 100, |_| Ok(())).unwrap();
+        // "Coen → Qwen", asked before the delete, can't bring it back…
+        assert!(record_decision(&mut m, cand("Coen", "Qwen"), &Decision::Active, 110).is_none());
+        assert!(m.words.is_empty());
+        // …while an answer about another word still counts.
+        assert!(record_decision(
+            &mut m,
+            cand("charge bee", "ChargeBee"),
+            &Decision::Active,
+            110
+        )
+        .is_some());
+        // Later, a new correction teaches it again.
+        let later = 100 + DELETED_FOR_S + 1;
+        assert!(record_decision(&mut m, cand("Coen", "Qwen"), &Decision::Active, later).is_some());
     }
 
     #[test]
