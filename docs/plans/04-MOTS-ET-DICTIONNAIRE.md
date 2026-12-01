@@ -167,8 +167,8 @@ Avec reformulation : le LLM reçoit « dis : écris ». Sans reformulation : `ap
 Ne commence qu'après les tâches 0 à 7, livrées et essayées.
 - [x] **Fait le 01/12, `clef-omni` validé** (voir `00-SUIVI.md`, « Plan 4 : banc `clef-omni` ») : **deux consignes** (mots corrigés : classement en 4 choix, actif ≥ 0,82 ; mots de l'écran : signal B oui/non, signal A classement, seuil unique 0,60) et deux garde-fous dans le code. Elles remplacent les seuils 0,8 / 0,5 ci-dessous. Comparatif Gemma non refait (ta décision).
 - [x] Banc d'essai hors dépôt : ≥ 150 cas (vrais noms, refus attendus, mots courants, fusions N8, candidats A/B), passés au validateur actuel **et** à `clef-omni`, avec un budget de quota Cloudflare fixé avant de lancer (incident du 27/11).
-- [ ] Si `clef-omni` fait au moins aussi bien : `ModelEntry.decision: bool` (`#[serde(default)]`), case « Modèle de décision » dans `ProvidersCard.tsx` (détection `@cf/cloudflare/clef*`, `clairic*`, `amos-*`), sélection dans le validateur seulement (`FeatureModelsCard`), seuils 0,8 / 0,5, aussi pour la revalidation au démarrage (`revalidate_pending`). Le juge de style partage aujourd'hui la cible du validateur (`judge.rs`) : il garde une cible chat. Le secours est le modèle chat du validateur actuel. Le validateur actuel reste le secours si `clef-omni` ne répond pas. Sinon : rien n'est changé, résultat noté dans le suivi.
-- [ ] Commit `feat(validator): decision models for the learning validator`.
+- [x] **Fait le 01/12** (branche `feat/clef-omni-secours`, voir `00-SUIVI.md`, « Plan 4 : tâches 8 et 8 bis »). Si `clef-omni` fait au moins aussi bien : `ModelEntry.decision: bool` (`#[serde(default)]`), case « Modèle de décision » dans `ProvidersCard.tsx` (détection `@cf/cloudflare/clef*`, `clairic*`, `amos-*`), sélection dans le validateur seulement (`FeatureModelsCard`), seuils 0,8 / 0,5, aussi pour la revalidation au démarrage (`revalidate_pending`). Le juge de style partage aujourd'hui la cible du validateur (`judge.rs`) : il garde une cible chat. Le secours est le modèle chat du validateur actuel. Le validateur actuel reste le secours si `clef-omni` ne répond pas. Sinon : rien n'est changé, résultat noté dans le suivi.
+- [x] Commit `feat(validator): decision models for the learning validator`.
 
 #### Tâche 8 bis : un secours clair pour chaque modèle (demande du 01/12)
 
@@ -196,7 +196,7 @@ Ne commence qu'après les tâches 0 à 7, livrées et essayées.
 
 **Hors périmètre** : plusieurs secours en chaîne, choix automatique du « meilleur » modèle, secours pour le modèle local lui-même.
 
-- [ ] Commit `feat(models): a clear secours for every model`.
+- [x] **Fait le 01/12** : commits `feat(models): a secours for speech and the style judge, and a quota guard` et `feat(models): one card per feature, with its secours behind an arrow`.
 
 **Hors de ce plan (section J, à reprendre plus tard si besoin)** : normalisation NFC à la lecture du champ (B5), casse des sigles (B6), suivi d'un mot juste avant la dictée suivante (B1).
 
