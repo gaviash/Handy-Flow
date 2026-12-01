@@ -170,6 +170,34 @@ Ne commence qu'après les tâches 0 à 7, livrées et essayées.
 - [ ] Si `clef-omni` fait au moins aussi bien : `ModelEntry.decision: bool` (`#[serde(default)]`), case « Modèle de décision » dans `ProvidersCard.tsx` (détection `@cf/cloudflare/clef*`, `clairic*`, `amos-*`), sélection dans le validateur seulement (`FeatureModelsCard`), seuils 0,8 / 0,5, aussi pour la revalidation au démarrage (`revalidate_pending`). Le juge de style partage aujourd'hui la cible du validateur (`judge.rs`) : il garde une cible chat. Le secours est le modèle chat du validateur actuel. Le validateur actuel reste le secours si `clef-omni` ne répond pas. Sinon : rien n'est changé, résultat noté dans le suivi.
 - [ ] Commit `feat(validator): decision models for the learning validator`.
 
+#### Tâche 8 bis : un secours clair pour chaque modèle (demande du 01/12)
+
+**But** : dans le menu des modèles, chaque fonction montre son modèle **principal** et son **secours** ; quand le principal échoue après ses nouvelles tentatives, le secours prend le relais tout seul. Refonte légère de `FeatureModelsCard.tsx` et de `features.rs`, pas une réécriture. Impeccable pour l'interface.
+
+**Aujourd'hui (vérifié dans le code le 01/12)** :
+
+| Fonction | Secours actuel |
+|---|---|
+| Reformulation | `rewrite_fallback` (réglé à part), un essai (`ask_fallback`, `actions.rs`), sinon le texte brut est collé |
+| Transcription par API | le modèle local choisi, toujours, non réglable (`transcribe_take`) |
+| Validateur d'apprentissage | nouvelles tentatives sur le même modèle (`judge::WORD_RETRIES` : 5 s, 30 s), puis la règle locale `validator::fallback` ; aucun autre modèle |
+| Juge de style | le modèle du validateur (`judge.rs`), mêmes tentatives ; la leçon est gardée et redemandée plus tard |
+
+**Ce qui change**
+1. **Données** : chaque fonction a un principal et un secours facultatif, de même forme (`FeatureModel`). `rewrite_fallback` devient le secours de la reformulation (migration : réglage et valeur gardés, aucun changement de comportement). Nouveaux secours : validateur (par défaut le modèle de chat actuel, Gemma, quand le principal devient `clef-omni`) et transcription.
+2. **Transcription** : le secours est **le modèle local** (par défaut, comme aujourd'hui) **ou un autre modèle de parole par API** (ex. Groq `whisper-large-v3-turbo`, ou un autre fournisseur). Si le secours API échoue aussi, le modèle local transcrit quand même : une dictée n'est jamais perdue. Une dictée privée ou exclue reste au modèle local, comme aujourd'hui.
+3. **Quand passer au secours** : délai dépassé, erreur réseau, réponse 5xx ou 429 (quota), réponse vide ou illisible, après les nouvelles tentatives prévues pour la fonction. Fonctions en direct (transcription, reformulation) : pas de nouvelle tentative longue, le secours est appelé tout de suite ; fonctions en arrière-plan (validateur, juge) : après `WORD_RETRIES`. Un seul essai sur le secours, puis le comportement d'aujourd'hui (texte brut, modèle local, règle locale du validateur, leçon gardée).
+4. **Validateur `clef-omni` + secours chat** : le secours reçoit l'ancienne consigne de chat (`VALIDATOR_PROMPT`) ; ses verdicts suivent les règles d'aujourd'hui. Le juge de style garde une cible de chat : le secours du validateur s'il est un modèle de chat, sinon la reformulation.
+5. **Menu (refonte légère)** : une carte par fonction, deux lignes « Principal » et « Secours », chacune avec fournisseur, modèle et état (prêt, clé manquante, modèle absent, quota atteint…) ; « Aucun secours » possible ; « Modèle local » proposé seulement pour la transcription ; seuls les modèles compatibles sont proposés (parole pour la transcription, chat pour la reformulation et le juge, chat ou modèle de décision pour le validateur). Une ligne discrète dit quand le secours a servi pour la dernière fois et pourquoi (« Secours utilisé à 14 h 02 : quota atteint »).
+6. **Journal** : chaque passage au secours est écrit avec la fonction et la raison, jamais le texte (règle K).
+7. **Garde-fou quota** : un fournisseur qui vient de répondre 429 est sauté pendant quelques minutes, pour ne pas ajouter de l'attente à chaque dictée.
+
+**Tests** (avant le code) : `rewrite_fallback_migrates_to_the_rewrites_secours` ; `speech_falls_back_to_the_chosen_api_then_local` ; `a_private_dictation_stays_local` ; `the_validator_falls_back_to_its_chat_model_with_the_chat_prompt` ; `no_secours_keeps_todays_behaviour` (fonction par fonction) ; `a_provider_at_quota_is_skipped_for_a_while` ; Playwright : la carte montre principal, secours et l'état.
+
+**Hors périmètre** : plusieurs secours en chaîne, choix automatique du « meilleur » modèle, secours pour le modèle local lui-même.
+
+- [ ] Commit `feat(models): a clear secours for every model`.
+
 **Hors de ce plan (section J, à reprendre plus tard si besoin)** : normalisation NFC à la lecture du champ (B5), casse des sigles (B6), suivi d'un mot juste avant la dictée suivante (B1).
 
 
