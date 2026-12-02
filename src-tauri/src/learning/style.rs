@@ -71,10 +71,10 @@ pub(crate) fn edges_only(pasted: &str, kept: &str) -> bool {
         let s = s
             .trim()
             .trim_end_matches(|c: char| ".!?…,;:".contains(c) || c.is_whitespace());
-        // The first letter, after an opening quote, bracket or dash only: a
-        // Markdown `#` and what follows it are the user's.
+        // The first letter, after an opening quote or parenthesis only: a
+        // Markdown `#`, `- ` or `[` and what follows are the user's.
         let start = s
-            .find(|c: char| !"«“‘„‹\"'([—–- \u{a0}\u{202f}".contains(c))
+            .find(|c: char| !"«“‘„‹\"'( \u{a0}\u{202f}".contains(c))
             .unwrap_or(s.len());
         let (head, rest) = s.split_at(start);
         let mut chars = rest.chars();
@@ -1130,6 +1130,10 @@ mod tests {
         assert!(!edges_only(
             "## bilan de la semaine",
             "## Bilan de la semaine"
+        ));
+        assert!(!edges_only(
+            "- bilan de la semaine",
+            "- Bilan de la semaine"
         ));
         assert!(!edges_only("確認しました。", "確認しました！"));
         assert!(!edges_only("説明します。", "説明します"));

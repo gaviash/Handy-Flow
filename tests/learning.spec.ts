@@ -186,26 +186,40 @@ test("removing the last rule leaves the focus in the block", async ({
 const holdStyleReads = (page: import("@playwright/test").Page, hold = false) =>
   page.addInitScript((hold) => {
     const w = window as any;
-    const ipc = w.__TAURI_INTERNALS__;
-    const invoke = ipc.invoke;
     w.__hold = hold;
     w.__held = [];
     let removed = false;
-    ipc.invoke = (cmd: string, args: unknown) => {
-      if (cmd === "delete_style_rule") removed = true;
-      if (cmd !== "get_style_rules") return invoke(cmd, args);
-      const gone = removed;
-      const answer = invoke(cmd, args).then((r: { id: number }[]) =>
-        gone ? r.filter((x) => x.id !== 0) : r,
-      );
-      if (!w.__hold) return answer;
-      return new Promise((resolve, reject) =>
-        w.__held.push({
-          ok: () => answer.then(resolve),
-          fail: () => reject("locked"),
-        }),
-      );
+    const wrap = (ipc: any) => {
+      const invoke = ipc.invoke;
+      ipc.invoke = (cmd: string, args: unknown) => {
+        if (cmd === "delete_style_rule") removed = true;
+        if (cmd !== "get_style_rules") return invoke(cmd, args);
+        const gone = removed;
+        const answer = invoke(cmd, args).then((r: { id: number }[]) =>
+          gone ? r.filter((x) => x.id !== 0) : r,
+        );
+        if (!w.__hold) return answer;
+        return new Promise((resolve, reject) =>
+          w.__held.push({
+            ok: () => answer.then(resolve),
+            fail: () => reject("locked"),
+          }),
+        );
+      };
     };
+    // Init scripts run in no set order: wrap the mock whenever it is set.
+    if (w.__TAURI_INTERNALS__) wrap(w.__TAURI_INTERNALS__);
+    else {
+      let ipc: unknown;
+      Object.defineProperty(w, "__TAURI_INTERNALS__", {
+        configurable: true,
+        get: () => ipc,
+        set: (v) => {
+          ipc = v;
+          wrap(v);
+        },
+      });
+    }
   }, hold);
 
 const heldReads = (page: import("@playwright/test").Page) =>
@@ -296,6 +310,35 @@ test("a removal shows even when a later read never answers", async ({
         .forEach((h: { ok: () => void }) => h.ok()),
     mine,
   );
+  await expect(vouvoyer).toHaveCount(0);
+  await expect(
+    page.getByRole("button", {
+      name: "Remove Écrire « puis » plutôt que « et ensuite ».",
+    }),
+  ).toBeFocused();
+});
+
+test("a later read failing first doesn't hide a removal", async ({ page }) => {
+  const mock = await mockTauri(page, {
+    results: { get_style_rules: STYLE_RULES },
+  });
+  await holdStyleReads(page);
+  await openLearning(page, "Style rules");
+  const vouvoyer = page.getByRole("button", { name: "Remove Vouvoyer." });
+  await expect(vouvoyer).toBeVisible();
+  await page.evaluate(() => ((window as any).__hold = true));
+  await vouvoyer.click();
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(0);
+  const mine = await heldReads(page);
+  await mock.emit("learning-changed", null);
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(mine);
+  // The event's read fails, then the removal's read comes back.
+  await page.evaluate(async (mine) => {
+    const held = (window as any).__held;
+    held.slice(mine).forEach((h: { fail: () => void }) => h.fail());
+    await new Promise((r) => setTimeout(r, 200));
+    held.slice(0, mine).forEach((h: { ok: () => void }) => h.ok());
+  }, mine);
   await expect(vouvoyer).toHaveCount(0);
   await expect(
     page.getByRole("button", {
