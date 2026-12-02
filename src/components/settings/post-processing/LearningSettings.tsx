@@ -38,18 +38,28 @@ export function useLearning() {
     const n = ++reads.current;
     // Strict: `.then(refresh)` passes a command's result here.
     if (action === true) actionRead.current = n;
-    // A read lands if asked after the last action and after the read shown:
-    // one answered late never undoes an action, one never answered never
-    // hides it.
+    // A read is fresh if asked after the last action and after the read
+    // shown: one answered late never undoes an action, one never answered
+    // never hides it. Only an answer is shown; a failure carries no list,
+    // so it never holds back a newer answer.
+    const fresh = (kind: "words" | "rules" | "stats") =>
+      n >= actionRead.current && n >= shownRead.current[kind];
     const latest = (kind: "words" | "rules" | "stats") => {
-      if (n < actionRead.current || n < shownRead.current[kind]) return false;
+      if (!fresh(kind)) return false;
       shownRead.current[kind] = n;
       return true;
     };
     const rulesDone = (r: StyleRuleView[] | null) => {
+      if (r === null) {
+        if (!fresh("rules")) return;
+        setRulesFailed(true);
+        // Only the action's own read gives up the focus it waits for.
+        if (n === actionRead.current) setRulesRead((k) => k + 1);
+        return;
+      }
       if (!latest("rules")) return;
-      if (r) setRules(r);
-      setRulesFailed(r === null);
+      setRules(r);
+      setRulesFailed(false);
       setRulesRead((k) => k + 1);
     };
     return Promise.all([
@@ -64,7 +74,7 @@ export function useLearning() {
           setRows(r);
           setFailed(unreadable);
         },
-        () => latest("words") && setFailed(true),
+        () => fresh("words") && setFailed(true),
       ),
       commands.getStyleRules().then(rulesDone, () => rulesDone(null)),
       commands.getLearningStats().then((s) => latest("stats") && setStats(s)),
