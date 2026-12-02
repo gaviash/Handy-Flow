@@ -180,6 +180,111 @@ test("removing the last rule leaves the focus in the block", async ({
   ).toBeFocused();
 });
 
+/** Holds `get_style_rules` while `window.__hold` is set: each held read waits
+ * in `window.__held` for `ok()` (the rules as they were when it was asked,
+ * rule 0 gone once removed) or `fail()`. */
+const holdStyleReads = (page: import("@playwright/test").Page, hold = false) =>
+  page.addInitScript((hold) => {
+    const w = window as any;
+    const ipc = w.__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    w.__hold = hold;
+    w.__held = [];
+    let removed = false;
+    ipc.invoke = (cmd: string, args: unknown) => {
+      if (cmd === "delete_style_rule") removed = true;
+      if (cmd !== "get_style_rules") return invoke(cmd, args);
+      const gone = removed;
+      const answer = invoke(cmd, args).then((r: { id: number }[]) =>
+        gone ? r.filter((x) => x.id !== 0) : r,
+      );
+      if (!w.__hold) return answer;
+      return new Promise((resolve, reject) =>
+        w.__held.push({
+          ok: () => answer.then(resolve),
+          fail: () => reject("locked"),
+        }),
+      );
+    };
+  }, hold);
+
+const heldReads = (page: import("@playwright/test").Page) =>
+  page.evaluate(() => (window as any).__held.length);
+
+test("a read answered late never brings back a removed rule", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, {
+    results: { get_style_rules: STYLE_RULES },
+  });
+  await holdStyleReads(page);
+  await openLearning(page, "Style rules");
+  const vouvoyer = page.getByRole("button", { name: "Remove Vouvoyer." });
+  await expect(vouvoyer).toBeVisible();
+  // A read asked before the removal…
+  await page.evaluate(() => ((window as any).__hold = true));
+  await mock.emit("learning-changed", null);
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(0);
+  await page.evaluate(() => ((window as any).__hold = false));
+  await vouvoyer.click();
+  const next = page.getByRole("button", {
+    name: "Remove Écrire « puis » plutôt que « et ensuite ».",
+  });
+  await expect(next).toBeFocused();
+  // …answered after it.
+  await page.evaluate(async () => {
+    (window as any).__held.forEach((h: { ok: () => void }) => h.ok());
+    await new Promise((r) => setTimeout(r, 200));
+  });
+  await expect(vouvoyer).toHaveCount(0);
+  await expect(next).toBeFocused();
+});
+
+test("a read failing late doesn't take the focus a removal waits for", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, {
+    results: { get_style_rules: STYLE_RULES },
+  });
+  await holdStyleReads(page);
+  await openLearning(page, "Style rules");
+  const vouvoyer = page.getByRole("button", { name: "Remove Vouvoyer." });
+  await expect(vouvoyer).toBeVisible();
+  await page.evaluate(() => ((window as any).__hold = true));
+  await mock.emit("learning-changed", null);
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(0);
+  // Every listener has asked (React may mount twice in development).
+  await page.waitForTimeout(200);
+  const older = await heldReads(page);
+  await vouvoyer.click();
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(older);
+  // The older reads fail first, then the removal's read comes back.
+  await page.evaluate(async (older) => {
+    const held = (window as any).__held;
+    held.slice(0, older).forEach((h: { fail: () => void }) => h.fail());
+    await new Promise((r) => setTimeout(r, 200));
+    held.slice(older).forEach((h: { ok: () => void }) => h.ok());
+  }, older);
+  await expect(
+    page.getByRole("button", {
+      name: "Remove Écrire « puis » plutôt que « et ensuite ».",
+    }),
+  ).toBeFocused();
+});
+
+test("style rules not read yet are not shown as none", async ({ page }) => {
+  await mockTauri(page, { results: { get_style_rules: [] } });
+  await holdStyleReads(page, true);
+  await openLearning(page, "Style rules");
+  // Shown, but empty while its read is pending.
+  await expect(page.getByRole("group", { name: "Style Rules" })).toBeAttached();
+  await expect(page.getByText("No rule yet.")).toHaveCount(0);
+  await page.evaluate(() =>
+    (window as any).__held.forEach((h: { ok: () => void }) => h.ok()),
+  );
+  await expect(page.getByText("No rule yet.")).toBeVisible();
+});
+
 test("style rules that can't be read are not shown as none", async ({
   page,
 }) => {
