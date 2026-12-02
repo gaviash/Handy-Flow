@@ -246,6 +246,7 @@ async fn chat_verdicts(
         VALIDATOR_PROMPT,
         &message,
         schema(),
+        |r| crate::judge::holds_list(r, "accepted"),
         delays,
         still,
     )
