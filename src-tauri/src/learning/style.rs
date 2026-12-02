@@ -11,8 +11,9 @@ pub(crate) const ACTIVE_AT: usize = 3;
 pub(crate) const RULE_CHARS: usize = 160;
 pub(crate) const RULES_PER_CATEGORY: usize = 12;
 pub(crate) const SUPPORTS_KEPT: usize = 10;
-/// New rules one reply may create: a runaway reply can't empty a category.
-pub(crate) const MAX_NEW_PER_REPLY: usize = 3;
+/// Rules one reply may create, and rules it may retire: a runaway reply
+/// can't empty a category.
+pub(crate) const MAX_PER_REPLY: usize = 3;
 /// What the rewrite gets of a category's rules, at most.
 pub(crate) const SENT_CHARS: usize = 600;
 /// Refused rules shown to the judge, the latest of the category.
@@ -69,12 +70,15 @@ pub(crate) fn edges_only(pasted: &str, kept: &str) -> bool {
     let core = |s: &str| {
         let s = s
             .trim()
-            .trim_end_matches(|c: char| ".!?…,;:".contains(c) || c.is_whitespace());
-        let mut chars = s.chars();
-        chars
-            .next()
-            .map(|first| first.to_lowercase().chain(chars).collect::<String>())
-            .unwrap_or_default()
+            .trim_end_matches(|c: char| ".!?…,;:。！？".contains(c) || c.is_whitespace());
+        // The first letter, after an opening quote or dash if any.
+        match s.char_indices().find(|(_, c)| c.is_alphanumeric()) {
+            Some((i, c)) => {
+                let rest = &s[i + c.len_utf8()..];
+                format!("{}{}{rest}", &s[..i], c.to_lowercase())
+            }
+            None => s.to_string(),
+        }
     };
     core(pasted) == core(kept)
 }
@@ -251,7 +255,12 @@ pub(crate) fn apply(
             news.extend(support(r, l, history_id, now));
         }
     }
-    for id in v.retire.iter().filter(|id| sent.contains(id)) {
+    for id in v
+        .retire
+        .iter()
+        .filter(|id| sent.contains(id))
+        .take(MAX_PER_REPLY)
+    {
         m.rules
             .retain(|r| r.id != *id || r.ever_active || r.by_user);
     }
@@ -275,20 +284,12 @@ pub(crate) fn apply(
             .find(|r| r.category == category && normalized(&r.rule) == key);
         match same {
             Some(r) => news.extend(support(r, l, history_id, now)),
-            None => fresh.push(text),
+            // Two new rules alike in one reply take one place.
+            None if !fresh.iter().any(|f| normalized(f) == key) => fresh.push(text),
+            None => {}
         }
     }
-    for text in fresh.into_iter().take(MAX_NEW_PER_REPLY) {
-        // Two new rules alike in one reply: the second supports the first.
-        let key = normalized(text);
-        if let Some(r) = m
-            .rules
-            .iter_mut()
-            .find(|r| r.category == category && normalized(&r.rule) == key)
-        {
-            news.extend(support(r, l, history_id, now));
-            continue;
-        }
+    for text in fresh.into_iter().take(MAX_PER_REPLY) {
         if !make_room(m, category) {
             continue;
         }
@@ -920,7 +921,50 @@ mod tests {
             .iter()
             .filter(|r| r.id < RULES_PER_CATEGORY as u64)
             .count();
-        assert_eq!(old, RULES_PER_CATEGORY - MAX_NEW_PER_REPLY);
+        // A literal: raising the cap must fail here (Codex final review).
+        assert_eq!(old, 9);
+    }
+
+    /// Codex final review: a runaway reply can't retire a whole category
+    /// of pending rules either.
+    #[test]
+    fn one_reply_retires_three_rules_at_most() {
+        let mut m = Memory::default();
+        for i in 0..RULES_PER_CATEGORY as u64 {
+            m.rules.push(rule(i, &format!("Règle {i}."), Content::Ai));
+        }
+        let all: Vec<u64> = (0..RULES_PER_CATEGORY as u64).collect();
+        apply(
+            &mut m,
+            &verdicts(&[], &[], &all),
+            &lesson(1, 0),
+            Content::Ai,
+            &all,
+            "",
+            100,
+        );
+        assert_eq!(m.rules.len(), 9);
+    }
+
+    /// Codex final review: three wordings of one new rule take one place,
+    /// not the reply's three, so a distinct fourth proposal still gets in.
+    #[test]
+    fn wordings_of_one_new_rule_take_one_place() {
+        let mut m = Memory::default();
+        let v = verdicts(
+            &[
+                "Écrire « puis ».",
+                "écrire puis",
+                "Ecrire « puis » !",
+                "Tutoyer.",
+                "Phrases courtes.",
+            ],
+            &[],
+            &[],
+        );
+        apply(&mut m, &v, &lesson(1, 0), Content::Ai, &[], "", 0);
+        let rules: Vec<&str> = m.rules.iter().map(|r| r.rule.as_str()).collect();
+        assert_eq!(rules, ["Écrire « puis ».", "Tutoyer.", "Phrases courtes."]);
     }
 
     #[test]
@@ -1044,6 +1088,16 @@ mod tests {
             "Super ! C'est en prod"
         ));
         assert!(!edges_only("Bonjour Marc", "bonjour marc"));
+    }
+
+    /// Codex final review: the first letter after an opening quote, and a
+    /// full-width final mark, are edges too.
+    #[test]
+    fn a_quoted_first_letter_or_a_cjk_final_mark_is_an_edge() {
+        assert!(edges_only("« Bonjour. »", "« bonjour. »"));
+        assert!(edges_only("説明します。", "説明します"));
+        assert!(edges_only("本当？", "本当"));
+        assert!(!edges_only("« Bonjour Marc. »", "« bonjour marc. »"));
     }
 
     #[test]

@@ -28,29 +28,36 @@ export function useLearning() {
   // waits for.
   const [rulesRead, setRulesRead] = useState(0);
   const [stats, setStats] = useState<LearningStats | null>(null);
-  const refresh = () =>
-    Promise.all([
+  const reads = useRef(0);
+  const refresh = () => {
+    // Only the latest read lands: an older one answered late would bring
+    // back what an action just changed (Codex final review of plan 5).
+    const n = ++reads.current;
+    const latest = () => n === reads.current;
+    const rulesDone = (r: StyleRuleView[] | null) => {
+      if (!latest()) return;
+      if (r) setRules(r);
+      setRulesFailed(r === null);
+      setRulesRead((k) => k + 1);
+    };
+    return Promise.all([
       // Memory that couldn't be read at start still lists the user's words,
       // but says so.
       Promise.all([
         commands.getLearnedWords(),
         commands.learningMemoryUnreadable(),
-      ])
-        .then(([r, unreadable]) => {
+      ]).then(
+        ([r, unreadable]) => {
+          if (!latest()) return;
           setRows(r);
           setFailed(unreadable);
-        })
-        .catch(() => setFailed(true)),
-      commands
-        .getStyleRules()
-        .then((r) => {
-          setRules(r);
-          setRulesFailed(false);
-        })
-        .catch(() => setRulesFailed(true))
-        .finally(() => setRulesRead((n) => n + 1)),
-      commands.getLearningStats().then(setStats),
+        },
+        () => latest() && setFailed(true),
+      ),
+      commands.getStyleRules().then(rulesDone, () => rulesDone(null)),
+      commands.getLearningStats().then((s) => latest() && setStats(s)),
     ]);
+  };
   useEffect(() => {
     // A word learned, refused or confirmed while the page is open shows up
     // at once: every memory write says "learning-changed", announced or not.
@@ -162,7 +169,9 @@ export const StyleRules: React.FC<Learning> = ({
             </p>
           )}
           {rules.length === 0 ? (
-            !rulesFailed && (
+            // Not read yet is not "none".
+            !rulesFailed &&
+            rulesRead > 0 && (
               <p className="text-sm text-mid-gray">{t(k("empty"))}</p>
             )
           ) : (
