@@ -143,6 +143,52 @@ test("Keep and Remove act on one rule, by its id", async ({ page }) => {
   ).toBeFocused();
 });
 
+test("Keep leaves the focus on the rule's Remove", async ({ page }) => {
+  await mockTauri(page, { results: { get_style_rules: STYLE_RULES } });
+  await openLearning(page, "Style rules");
+  await page.getByRole("button", { name: "Keep Vouvoyer." }).click();
+  await expect(
+    page.getByRole("button", { name: "Remove Vouvoyer." }),
+  ).toBeFocused();
+});
+
+test("removing the last rule leaves the focus in the block", async ({
+  page,
+}) => {
+  await mockTauri(page, {
+    results: { get_style_rules: [STYLE_RULES[0]] },
+  });
+  // Once removed, the rule is gone from the next read.
+  await page.addInitScript(() => {
+    const ipc = (window as any).__TAURI_INTERNALS__;
+    const invoke = ipc.invoke;
+    let removed = false;
+    ipc.invoke = (cmd: string, args: unknown) => {
+      if (cmd === "delete_style_rule") removed = true;
+      if (cmd === "get_style_rules" && removed) return Promise.resolve([]);
+      return invoke(cmd, args);
+    };
+  });
+  await openLearning(page, "Style rules");
+  await page.getByRole("button", { name: "Remove Vouvoyer." }).click();
+  await expect(page.getByText("No rule yet.")).toBeVisible();
+  // The block inside the "Style Rules" group, which stays on the page.
+  await expect(
+    page
+      .getByRole("group", { name: "Style Rules" })
+      .locator('[tabindex="-1"]', { hasText: "No rule yet." }),
+  ).toBeFocused();
+});
+
+test("style rules that can't be read are not shown as none", async ({
+  page,
+}) => {
+  await mockTauri(page, { errors: { get_style_rules: "locked" } });
+  await openLearning(page, "Style rules");
+  await expect(page.getByText("Couldn't read the style rules")).toBeVisible();
+  await expect(page.getByText("No rule yet.")).toHaveCount(0);
+});
+
 test("a rule that can't be removed says so and stays", async ({ page }) => {
   await mockTauri(page, {
     results: { get_style_rules: STYLE_RULES },

@@ -1053,14 +1053,15 @@
             "pending": "Pending",
             "kept": "Kept by you"
           },
-          "supports_one": "Supported by {{count}} dictation",
-          "supports_other": "Supported by {{count}} dictations",
+          "supports_one": "Dictations: {{count}}",
+          "supports_other": "Dictations: {{count}}",
           "keepRule": "Keep {{rule}}",
           "removeRule": "Remove {{rule}}",
           "keep": "Keep",
           "remove": "Remove",
           "help": "Remove: this wording will be blocked. Clear All: rules and waiting lessons go; blocked wordings stay blocked.",
-          "actionError": "Couldn't save the change to this rule"
+          "actionError": "Couldn't save the change to this rule",
+          "readError": "Couldn't read the style rules"
         },
         "asr": {
           "label": "转写上下文",

@@ -25,8 +25,8 @@ pub use store::{
 use store::{note, save, store_lesson, with_memory, Outcome};
 #[cfg(test)]
 pub(crate) use store::{prune, Memory};
-pub(crate) use style::changed_sentences;
-pub use style::{RuleState, StyleRuleView};
+pub use style::StyleRuleView;
+pub(crate) use style::{changed_sentences, edges_only};
 pub use text::distance;
 use text::worth_judging;
 pub(crate) use text::{key, unify};
@@ -124,11 +124,6 @@ static CONTEXT_ASKING: AtomicBool = AtomicBool::new(false);
 /// excluded since, its dictation neither deleted nor made private.
 pub(crate) fn lesson_may_go(app: &AppHandle, l: &Lesson) -> bool {
     lesson_kept(app, l) && still_open(app, &l.app, false, l.history_id)
-}
-
-/// [`lesson_may_go`] without the memory: safe under its lock.
-pub(crate) fn lesson_open(app: &AppHandle, l: &Lesson) -> bool {
-    still_open(app, &l.app, false, l.history_id)
 }
 
 fn still_open(app: &AppHandle, label: &str, screen: bool, history_id: Option<i64>) -> bool {

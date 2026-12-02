@@ -53,10 +53,12 @@ pub fn record_verdicts(
     dictated: &str,
 ) -> Option<Vec<LearnedNews>> {
     let now = chrono::Utc::now().timestamp();
-    // Settings and History only: never the memory lock, held here.
+    // Settings only under the memory lock: no lock nor database wait there
+    // (a dictation may be waiting for the lock). Deletion is caught by the
+    // lesson leaving, privacy by the judge's check before writing.
     let allowed = || {
-        crate::judge::judge_allowed(&crate::settings::get_settings(app))
-            && super::lesson_open(app, lesson)
+        let s = crate::settings::get_settings(app);
+        crate::judge::judge_allowed(&s) && !super::destination_excluded(&lesson.app, &s)
     };
     let news = with_memory(app, |m| {
         answer_lesson(

@@ -22,6 +22,8 @@ export function useLearning() {
   const [rows, setRows] = useState<WordRow[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [rules, setRules] = useState<StyleRuleView[]>([]);
+  // The last read of the style rules failed: the list shown may be stale.
+  const [rulesFailed, setRulesFailed] = useState(false);
   const [stats, setStats] = useState<LearningStats | null>(null);
   const refresh = () =>
     Promise.all([
@@ -36,7 +38,13 @@ export function useLearning() {
           setFailed(unreadable);
         })
         .catch(() => setFailed(true)),
-      commands.getStyleRules().then(setRules),
+      commands
+        .getStyleRules()
+        .then((r) => {
+          setRules(r);
+          setRulesFailed(false);
+        })
+        .catch(() => setRulesFailed(true)),
       commands.getLearningStats().then(setStats),
     ]);
   useEffect(() => {
@@ -48,7 +56,7 @@ export function useLearning() {
       unlisten.then((f) => f());
     };
   }, []);
-  return { rows, failed, rules, stats, refresh };
+  return { rows, failed, rules, rulesFailed, stats, refresh };
 }
 
 type Learning = ReturnType<typeof useLearning>;
@@ -83,37 +91,46 @@ const CATEGORIES: Content[] = [
 const groupOf = (c: Content): Content => (c === "code" ? "ai" : c);
 
 /** Style preferences drawn from corrections, one list per category. */
-export const StyleRules: React.FC<Learning> = ({ rules, refresh }) => {
+export const StyleRules: React.FC<Learning> = ({
+  rules,
+  rulesFailed,
+  refresh,
+}) => {
   const { t } = useTranslation();
   const k = (key: string) => `settings.postProcessing.learning.rules.${key}`;
   const groups = CATEGORIES.map((c) => ({
     category: c,
     rules: rules.filter((r) => groupOf(r.category) === c),
   })).filter((g) => g.rules.length > 0);
-  // Where the focus goes once a removed rule has left the list.
-  const [focusNext, setFocusNext] = useState<number | "clear" | null>(null);
-  const clearRef = useRef<HTMLButtonElement>(null);
+  // Where the focus goes once the list is read again: a rule's Remove, or
+  // the block itself when that rule (or every rule) is gone.
+  const [focusNext, setFocusNext] = useState<number | "block" | null>(null);
+  const blockRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (focusNext === null) return;
     const next =
-      focusNext === "clear"
-        ? clearRef.current
-        : document.querySelector<HTMLButtonElement>(
-            `[data-remove-rule="${focusNext}"]`,
-          );
+      (focusNext !== "block" &&
+        document.querySelector<HTMLButtonElement>(
+          `[data-remove-rule="${focusNext}"]`,
+        )) ||
+      blockRef.current;
     next?.focus();
     setFocusNext(null);
   }, [rules]);
   const act = async (
-    call: Promise<{ status: "ok" | "error" }>,
-    after?: () => void,
+    call: () => Promise<{ status: "ok" | "error" }>,
+    focus: number | "block",
   ) => {
-    if ((await call).status === "error") {
+    // A Rust error comes back as a status, anything else as an exception.
+    const status = await call()
+      .then((r) => r.status)
+      .catch(() => "error");
+    if (status === "error") {
       notify({ title: t(k("actionError")) });
       return;
     }
-    after?.();
-    refresh();
+    setFocusNext(focus);
+    await refresh();
   };
   const shown = groups.flatMap((g) => g.rules);
   return (
@@ -124,84 +141,99 @@ export const StyleRules: React.FC<Learning> = ({ rules, refresh }) => {
         layout="stacked"
         grouped={true}
       >
-        {rules.length === 0 ? (
-          <p className="text-sm text-mid-gray">{t(k("empty"))}</p>
-        ) : (
-          <div className="w-full space-y-4">
-            <p className="text-xs text-mid-gray">{t(k("help"))}</p>
-            {groups.map((g) => (
-              <div key={g.category} className="space-y-1.5">
-                <h4
-                  id={`style-rules-${g.category}`}
-                  className="text-xs font-medium text-mid-gray"
-                >
-                  {t(k(`categories.${g.category}`))}
-                </h4>
-                <ul
-                  aria-labelledby={`style-rules-${g.category}`}
-                  className="w-full space-y-2"
-                >
-                  {g.rules.map((r) => {
-                    const i = shown.indexOf(r);
-                    const after = shown[i + 1] ?? shown[i - 1];
-                    return (
-                      <li
-                        key={r.id}
-                        className="flex items-start justify-between gap-3 text-sm"
-                      >
-                        <div className="min-w-0">
-                          <p className="break-words">{r.rule}</p>
-                          <p className="text-xs text-mid-gray">
-                            {t(k(`state.${r.state}`))}
-                            {/* A rule the user kept may have no dictation. */}
-                            {r.supports > 0 &&
-                              ` · ${t(k("supports"), { count: r.supports })}`}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 gap-1.5">
-                          {r.state !== "kept" && (
+        <div
+          ref={blockRef}
+          tabIndex={-1}
+          className="w-full space-y-4 outline-none"
+        >
+          {rulesFailed && (
+            <p role="alert" className="text-sm text-error">
+              {t(k("readError"))}
+            </p>
+          )}
+          {rules.length === 0 ? (
+            !rulesFailed && (
+              <p className="text-sm text-mid-gray">{t(k("empty"))}</p>
+            )
+          ) : (
+            <>
+              <p className="text-xs text-mid-gray">{t(k("help"))}</p>
+              {groups.map((g) => (
+                <div key={g.category} className="space-y-1.5">
+                  <h4
+                    id={`style-rules-${g.category}`}
+                    className="text-xs font-medium text-mid-gray"
+                  >
+                    {t(k(`categories.${g.category}`))}
+                  </h4>
+                  <ul
+                    aria-labelledby={`style-rules-${g.category}`}
+                    className="w-full space-y-2"
+                  >
+                    {g.rules.map((r) => {
+                      const i = shown.indexOf(r);
+                      const after = shown[i + 1] ?? shown[i - 1];
+                      return (
+                        <li
+                          key={r.id}
+                          className="flex items-start justify-between gap-3 text-sm"
+                        >
+                          <div className="min-w-0">
+                            <p className="break-words">{r.rule}</p>
+                            <p className="text-xs text-mid-gray">
+                              {t(k(`state.${r.state}`))}
+                              {/* A rule the user kept may have no dictation. */}
+                              {(r.supports > 0 || r.state !== "kept") &&
+                                ` · ${t(k("supports"), { count: r.supports })}`}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 gap-1.5">
+                            {r.state !== "kept" && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                aria-label={t(k("keepRule"), { rule: r.rule })}
+                                onClick={() =>
+                                  act(() => commands.keepStyleRule(r.id), r.id)
+                                }
+                              >
+                                {t(k("keep"))}
+                              </Button>
+                            )}
                             <Button
                               variant="secondary"
                               size="sm"
-                              aria-label={t(k("keepRule"), { rule: r.rule })}
-                              onClick={() => act(commands.keepStyleRule(r.id))}
+                              data-remove-rule={r.id}
+                              aria-label={t(k("removeRule"), { rule: r.rule })}
+                              onClick={() =>
+                                act(
+                                  () => commands.deleteStyleRule(r.id),
+                                  after ? after.id : "block",
+                                )
+                              }
                             >
-                              {t(k("keep"))}
+                              {t(k("remove"))}
                             </Button>
-                          )}
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            data-remove-rule={r.id}
-                            aria-label={t(k("removeRule"), { rule: r.rule })}
-                            onClick={() =>
-                              act(commands.deleteStyleRule(r.id), () =>
-                                setFocusNext(after ? after.id : "clear"),
-                              )
-                            }
-                          >
-                            {t(k("remove"))}
-                          </Button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            ))}
-            <Button
-              ref={clearRef}
-              variant="secondary"
-              size="sm"
-              onClick={async () => {
-                if (await ask(t(k("confirmClear"))))
-                  commands.clearStyleRules().then(refresh);
-              }}
-            >
-              {t(k("clear"))}
-            </Button>
-          </div>
-        )}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ))}
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={async () => {
+                  if (await ask(t(k("confirmClear"))))
+                    act(() => commands.clearStyleRules(), "block");
+                }}
+              >
+                {t(k("clear"))}
+              </Button>
+            </>
+          )}
+        </div>
       </SettingContainer>
     </>
   );

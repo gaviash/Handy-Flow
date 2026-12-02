@@ -311,6 +311,12 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
         crate::learning::drop_lesson(&app, &lesson);
         return;
     };
+    // A first letter or a final mark the app set: nothing to ask.
+    if crate::learning::edges_only(&lesson.inserted, &lesson.kept) {
+        crate::learning::drop_lesson(&app, &lesson);
+        crate::learning::mark_end(&app, Some(history_id), "nothing", Some("pending"));
+        return;
+    }
     let category = crate::learning::rule_category(&lesson.app);
     let (mut pasted, mut kept) = crate::learning::changed_sentences(&lesson.inserted, &lesson.kept);
     if pasted.is_empty() && kept.is_empty() {
@@ -371,7 +377,8 @@ pub async fn run(app: AppHandle, lesson: crate::learning::Lesson) {
     if !still() {
         return;
     }
-    let dictated = format!("{pasted}\n{kept}");
+    // What the judge read, frames removed: what a quote is checked against.
+    let dictated = format!("{}\n{}", unframe(&pasted), unframe(&kept));
     let Some(news) =
         crate::learning::record_verdicts(&app, &lesson, &verdicts, category, &sent, &dictated)
     else {
