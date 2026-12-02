@@ -61,6 +61,22 @@ fn words_of(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The texts differ only by the case of their first letter and their final
+/// punctuation, which the app sets at the junction: no style to learn.
+pub(crate) fn edges_only(pasted: &str, kept: &str) -> bool {
+    let core = |s: &str| {
+        let s = s
+            .trim()
+            .trim_end_matches(|c: char| ".!?…,;:".contains(c) || c.is_whitespace());
+        let mut chars = s.chars();
+        chars
+            .next()
+            .map(|first| first.to_lowercase().chain(chars).collect::<String>())
+            .unwrap_or_default()
+    };
+    core(pasted) == core(kept)
+}
+
 /// A rule's comparison key: case, accents and punctuation ignored.
 pub(crate) fn normalized(rule: &str) -> String {
     words_of(rule).join(" ")
@@ -238,7 +254,9 @@ pub(crate) fn apply(
             .retain(|r| r.id != *id || r.ever_active || r.by_user);
     }
     // New rules last: a full category makes room only after the rules this
-    // reply supports or retires (Codex review of task 1).
+    // reply supports or retires, a `create` that repeats one included
+    // (Codex reviews of tasks 1 and 2).
+    let mut fresh: Vec<&str> = Vec::new();
     for text in &v.create {
         let text = text.trim();
         let key = normalized(text);
@@ -253,7 +271,19 @@ pub(crate) fn apply(
             .rules
             .iter_mut()
             .find(|r| r.category == category && normalized(&r.rule) == key);
-        if let Some(r) = same {
+        match same {
+            Some(r) => news.extend(support(r, l, history_id, now)),
+            None => fresh.push(text),
+        }
+    }
+    for text in fresh {
+        // Two new rules alike in one reply: the second supports the first.
+        let key = normalized(text);
+        if let Some(r) = m
+            .rules
+            .iter_mut()
+            .find(|r| r.category == category && normalized(&r.rule) == key)
+        {
             news.extend(support(r, l, history_id, now));
             continue;
         }
@@ -292,10 +322,14 @@ pub(crate) fn refuse(m: &mut Memory, id: u64) {
 
 /// Dictation `history_id` was deleted by the user: it supports nothing any
 /// more (the retention's deletions keep their supports, plan 5 C3).
-pub(crate) fn drop_supports_of(m: &mut Memory, history_id: i64) {
+pub(crate) fn drop_supports_of(m: &mut Memory, history_id: i64) -> bool {
+    let mut dropped = false;
     for r in &mut m.rules {
+        let before = r.supports.len();
         r.supports.retain(|s| s.history_id != history_id);
+        dropped |= r.supports.len() < before;
     }
+    dropped
 }
 
 /// How Settings shows a rule.
@@ -928,6 +962,54 @@ mod tests {
         let ids: Vec<u64> = m.rules.iter().map(|r| r.id).collect();
         assert!(ids.contains(&0) && !ids.contains(&1), "{ids:?}");
         assert!(m.rules.iter().any(|r| r.rule == PUIS));
+        // Codex review of task 2: the same through a `create` that repeats
+        // rule 0, listed after a new rule.
+        let mut m = Memory::default();
+        for i in 0..RULES_PER_CATEGORY as u64 {
+            let mut r = rule(i, &format!("Règle {i}."), Content::Ai);
+            r.last_seen = i as i64;
+            r.by_user = i > 1;
+            m.rules.push(r);
+        }
+        m.rules[0].supports = vec![
+            Support {
+                history_id: 1,
+                at: 0,
+            },
+            Support {
+                history_id: 2,
+                at: D,
+            },
+        ];
+        m.next_rule_id = RULES_PER_CATEGORY as u64;
+        let v = verdicts(&[PUIS, "règle 0"], &[], &[]);
+        let news = apply(&mut m, &v, &lesson(3, D), Content::Ai, &[0], "", D);
+        assert_eq!(news.len(), 1, "rule 0 got its third dictation");
+        assert!(m.rules.iter().any(|r| r.id == 0));
+    }
+
+    /// Lab of task 3: the judge learned "no capital letter" from a case-only
+    /// change, which the app's junction makes. Such a change is never sent.
+    #[test]
+    fn a_change_of_first_letter_or_final_mark_is_not_a_lesson() {
+        assert!(edges_only(
+            "Lance les tests unitaires.",
+            "lance les tests unitaires"
+        ));
+        assert!(edges_only(
+            "Super, c'est en prod !",
+            "super, c'est en prod."
+        ));
+        assert!(edges_only("  Fini.\n", "fini"));
+        assert!(!edges_only(
+            "Lance les tests et ensuite.",
+            "Lance les tests puis."
+        ));
+        assert!(!edges_only(
+            "Super, c'est en prod !",
+            "Super ! C'est en prod"
+        ));
+        assert!(!edges_only("Bonjour Marc", "bonjour marc"));
     }
 
     #[test]
@@ -976,12 +1058,12 @@ mod tests {
             rules: vec![active, mine],
             ..Default::default()
         };
-        drop_supports_of(&mut m, 3);
+        assert!(drop_supports_of(&mut m, 3));
         assert!(!m.rules[0].active(), "under 3 dictations: pending again");
         assert_eq!(m.rules[0].supports.len(), 2);
         assert!(m.rules[1].active() && m.rules[1].supports.is_empty());
         let before = m.clone().rules;
-        drop_supports_of(&mut m, 3);
+        assert!(!drop_supports_of(&mut m, 3));
         assert_eq!(m.rules, before);
     }
 

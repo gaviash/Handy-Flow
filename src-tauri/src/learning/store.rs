@@ -221,10 +221,10 @@ pub fn forget_lessons_of(app: &AppHandle, id: i64) {
 /// [`forget_lessons_of`] only: its rules keep their supports).
 pub fn forget_dictation(app: &AppHandle, id: i64) {
     with_memory(app, |m| {
-        let before = (m.lessons.len(), m.rules.clone());
+        let lessons = m.lessons.len();
         drop_lessons_of(m, id);
-        super::style::drop_supports_of(m, id);
-        if (m.lessons.len(), &m.rules) != (before.0, &before.1) {
+        let supports = super::style::drop_supports_of(m, id);
+        if supports || m.lessons.len() < lessons {
             let _ = save(app, m);
         }
     });
