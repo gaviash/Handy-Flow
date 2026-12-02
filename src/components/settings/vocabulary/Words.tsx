@@ -45,7 +45,8 @@ export const Words: React.FC<{
   /** The last read failed. */
   failed: boolean;
   stats: LearningStats | null;
-  refresh: () => Promise<unknown>;
+  /** `true` after an action: no read asked before it undoes it. */
+  refresh: (action?: boolean) => Promise<unknown>;
 }> = ({ rows: read, failed, stats, refresh }) => {
   const { t, i18n } = useTranslation();
   const { refreshSettings } = useSettings();
@@ -73,7 +74,7 @@ export const Words: React.FC<{
   const learned =
     rows.length - rows.filter((r) => r.word.source === "manual").length;
 
-  const reload = () => Promise.all([refresh(), refreshSettings()]);
+  const reload = () => Promise.all([refresh(true), refreshSettings()]);
 
   const add = async () => {
     if (!canAdd || busy) return;
@@ -149,7 +150,7 @@ export const Words: React.FC<{
 
   const forgetLearned = async () => {
     if (await ask(t(w_("confirmClear"))))
-      await commands.clearLearnedWords().then(refresh);
+      await commands.clearLearnedWords().then(() => refresh(true));
   };
 
   const remove = (term: string) =>
@@ -297,7 +298,9 @@ export const Words: React.FC<{
                       variant="secondary"
                       size="sm"
                       onClick={() =>
-                        void commands.confirmWord(w.term).then(refresh)
+                        void commands
+                          .confirmWord(w.term)
+                          .then(() => refresh(true))
                       }
                     >
                       {t(w_("confirm"))}
