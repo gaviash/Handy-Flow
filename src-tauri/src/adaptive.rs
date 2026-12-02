@@ -769,6 +769,66 @@ mod tests {
         }
     }
 
+    /// Plan 5, task 0: the messages sent today, pinned. Without a style rule
+    /// they must stay byte for byte the same; a rule changes its section only.
+    #[test]
+    fn rewrite_messages_are_unchanged_without_rules() {
+        let ctx = crate::context::LlmContext {
+            content: crate::context::Content::Ai,
+            style: crate::context::Style::Other,
+            tone: crate::context::Tone::Default,
+            terminal: true,
+            before: "cargo test".into(),
+            after: "fin".into(),
+            selection: "ancien".into(),
+            names: vec!["Gavriel".into()],
+            terms: vec!["Qwen".into(), "learned.bin".into()],
+            app: "windowsterminal.exe".into(),
+            window: "Claude Code".into(),
+            site: None,
+            past: vec![
+                "lance les tests".into(),
+                "regarde le log".into(),
+                "fais la review".into(),
+            ],
+            rules: Vec::new(),
+        };
+        let block = "<context>\ncategory: ai\ntone: default\nterminal: yes\napp: windowsterminal.exe\nwindow: «Claude Code»\ntext before cursor: «cargo test»\ntext after cursor: «fin»\n";
+        let lists = "names: Gavriel\nterms: Qwen, learned.bin\npast dictations:\n- «lance les tests»\n- «regarde le log»\n- «fais la review»\n</context>\n";
+        // The rewrite (dictation), with the selection it replaces.
+        assert_eq!(
+            house_user_message("relance les tests", Some(&ctx)),
+            format!("{block}selected text (the dictation replaces it): «ancien»\n{lists}<dictation>\nrelance les tests\n</dictation>")
+        );
+        // Polish and a saved transformation: the selection is the text.
+        assert_eq!(
+            transform_user_message("Make it shorter.", "le texte choisi", Some(&ctx)),
+            format!("{block}{lists}<instruction>\nMake it shorter.\n</instruction>\n<text>\nle texte choisi\n</text>")
+        );
+        // Past dictations and style rules switched off.
+        let mut bare = ctx.clone();
+        crate::context::keep_parts(
+            &mut bare,
+            &crate::context::LlmContextParts {
+                screen: true,
+                learned_words: true,
+                style_rules: false,
+                past_dictations: false,
+            },
+        );
+        assert!(!house_user_message("x", Some(&bare)).contains("past dictations"));
+        // A rule adds its own section, nothing else moves.
+        let mut ruled = ctx.clone();
+        ruled.rules = vec!["Écrire « puis » plutôt que « et ensuite ».".into()];
+        assert_eq!(
+            house_user_message("relance les tests", Some(&ruled)),
+            house_user_message("relance les tests", Some(&ctx)).replace(
+                "</context>\n",
+                "style rules:\n- Écrire « puis » plutôt que « et ensuite ».\n</context>\n"
+            )
+        );
+    }
+
     #[test]
     fn user_message_frames_transcript() {
         assert_eq!(
