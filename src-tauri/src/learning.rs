@@ -10,6 +10,7 @@ use tauri::AppHandle;
 
 pub(crate) mod commands;
 mod store;
+mod style;
 #[cfg(test)]
 mod test_support;
 mod text;
@@ -17,11 +18,12 @@ mod verdicts;
 mod watch;
 mod words;
 
-pub(crate) use store::lesson_kept;
+pub(crate) use store::{drop_lesson, lesson_kept};
 pub use store::{forget_lessons_of, resume_lessons, Learned, Lesson, Source, WordKind};
 use store::{note, save, store_lesson, with_memory, Outcome};
 #[cfg(test)]
 pub(crate) use store::{prune, Memory};
+pub(crate) use style::changed_sentences;
 pub use text::distance;
 use text::worth_judging;
 pub(crate) use text::{key, unify};
@@ -57,21 +59,30 @@ pub fn plain_terms(app: &AppHandle) -> Vec<String> {
     with_memory(app, |m| crate::recall::asr_terms(&m.words))
 }
 
-/// Every style rule, pending ones too, in stored order (the judge's `same_as`
-/// numbers refer to this order).
-pub fn all_rules(app: &AppHandle) -> Vec<String> {
-    with_memory(app, |m| m.rules.iter().map(|r| r.rule.clone()).collect())
+/// Plan 5: the style category of a History label ("process · host").
+pub(crate) fn rule_category(label: &str) -> crate::context::Content {
+    let (process, host) = match label.split_once(" · ") {
+        Some((p, h)) => (p, Some(h)),
+        None => (label, None),
+    };
+    let (content, terminal) = crate::context::classify(&crate::context::process_key(process), host);
+    style::style_category(content, terminal)
 }
 
-/// Active style rules that hold in `app_name` (or everywhere).
+/// What the judge is shown of `category`: its rules with their ids, and the
+/// latest rules the user refused there.
+pub(crate) fn judge_view(
+    app: &AppHandle,
+    category: crate::context::Content,
+) -> (Vec<(u64, String)>, Vec<String>) {
+    with_memory(app, |m| style::judge_view(m, category))
+}
+
+/// The style rules the rewrite gets in `app_name`: the active ones of its
+/// category.
 pub fn active_rules(app: &AppHandle, app_name: &str) -> Vec<String> {
-    with_memory(app, |m| {
-        m.rules
-            .iter()
-            .filter(|r| r.active && (r.apps.is_empty() || r.apps.iter().any(|a| a == app_name)))
-            .map(|r| r.rule.clone())
-            .collect()
-    })
+    let category = rule_category(app_name);
+    with_memory(app, |m| style::rules_for(m, category))
 }
 
 /// The custom words list changed: the user's words in memory follow it.
@@ -135,20 +146,6 @@ pub(crate) fn allowed_past(
     past.into_iter()
         .filter(|p| !p.app.as_deref().is_some_and(|a| destination_excluded(a, s)))
         .collect()
-}
-
-/// The apps the judge's examples may come from: every past dictation it
-/// chose among (an example as sent may be masked or cut, never matched).
-pub(crate) fn example_apps(past: &[crate::managers::history::PastDictation]) -> Vec<String> {
-    let mut apps: Vec<String> = past.iter().filter_map(|p| p.app.clone()).collect();
-    apps.sort();
-    apps.dedup();
-    apps
-}
-
-/// None of those apps excluded since: the examples may go again.
-pub(crate) fn examples_allowed(apps: &[String], s: &crate::settings::AppSettings) -> bool {
-    !apps.iter().any(|a| destination_excluded(a, s))
 }
 
 /// The destination a dictation went to (its History label, "process ·

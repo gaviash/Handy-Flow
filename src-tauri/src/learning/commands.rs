@@ -236,7 +236,18 @@ pub fn get_style_rules(app: AppHandle) -> Vec<StyleRule> {
 #[specta::specta]
 pub fn delete_style_rule(app: AppHandle, rule: String) -> Result<(), String> {
     with_memory(&app, |m| {
-        change_saved(m, |m| m.rules.retain(|r| r.rule != rule), |m| save(&app, m))
+        // Removed by the user: refused, never created again (plan 5).
+        let ids: Vec<u64> = m
+            .rules
+            .iter()
+            .filter(|r| r.rule == rule)
+            .map(|r| r.id)
+            .collect();
+        change_saved(
+            m,
+            |m| ids.iter().for_each(|id| super::style::refuse(m, *id)),
+            |m| save(&app, m),
+        )
     })
 }
 

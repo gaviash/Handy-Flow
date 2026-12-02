@@ -5,115 +5,51 @@ use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 
 use super::store::{
-    answered, note, save, with_memory, Lesson, Memory, Outcome, StyleRule, WordKind,
+    answered, change_saved, note, save, with_memory, Lesson, Memory, Outcome, WordKind,
 };
 use super::words::{
     both_common, is_grammar_change, needs_validator, record_word, record_word_as, same_term,
     Candidate, LearnedNews,
 };
 
-/// Applies the judge's style verdicts; returns the rules that became usable.
-pub(crate) fn apply_verdicts(
+/// The judge's answer to `l`, kept only once saved: its verdicts applied and
+/// the lesson gone, together. `None` when the lesson was answered or cleared
+/// since it was asked (its verdicts would bring cleared rules back), or when
+/// the save failed (the lesson stays for the next start).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn answer_lesson(
     m: &mut Memory,
-    verdicts: &[crate::judge::Verdict],
+    l: &Lesson,
+    v: &crate::judge::Verdicts,
+    category: crate::context::Content,
+    sent: &[u64],
+    dictated: &str,
     now: i64,
-) -> Vec<LearnedNews> {
-    // A rule repeated within one reply is still one sighting.
-    let mut counted_rules: Vec<usize> = Vec::new();
-    use crate::judge::VerdictKind;
-    let mut news = Vec::new();
-    for v in verdicts {
-        match v.kind {
-            VerdictKind::StyleRule | VerdictKind::Filler => {
-                // The judge's number, else the same text: a rule repeated
-                // without `same_as` still counts as a second sighting.
-                let same_text = v.rule.as_deref().map(str::trim).and_then(|t| {
-                    m.rules
-                        .iter()
-                        .position(|r| r.rule.trim().eq_ignore_ascii_case(t))
-                });
-                let index = v.same_as.or(same_text);
-                if index.is_some_and(|i| counted_rules.contains(&i)) {
-                    continue;
-                }
-                match index.and_then(|i| m.rules.get_mut(i)) {
-                    Some(r) => {
-                        counted_rules.extend(index);
-                        r.count += 1;
-                        r.last_seen = now;
-                        // Two sightings, whatever the judge says about history.
-                        if !r.active && r.count >= 2 {
-                            r.active = true;
-                            news.push(LearnedNews::Rule {
-                                rule: r.rule.clone(),
-                            });
-                        }
-                    }
-                    None => {
-                        let Some(rule) = v.rule.as_deref().map(str::trim).filter(|r| !r.is_empty())
-                        else {
-                            continue;
-                        };
-                        m.rules.push(StyleRule {
-                            rule: rule.into(),
-                            count: 1,
-                            active: false,
-                            last_seen: now,
-                            apps: Vec::new(),
-                        });
-                        counted_rules.push(m.rules.len() - 1);
-                    }
-                }
-            }
-            VerdictKind::ContentChange | VerdictKind::Unclear => {}
-        }
-    }
-    news
+    save: impl FnOnce(&mut Memory) -> Result<(), String>,
+) -> Option<Vec<LearnedNews>> {
+    change_saved(
+        m,
+        |m| answered(m, l).then(|| super::style::apply(m, v, l, category, sent, dictated, now)),
+        save,
+    )
+    .ok()
+    .flatten()
 }
 
-/// `same_as` from an index in `rules_sent` to the same rule's index now. A
-/// verdict about a rule deleted during the call is dropped, so it can't come
-/// back; an index the judge made up is a new rule.
-fn remap_same_as(
-    verdicts: &[crate::judge::Verdict],
-    rules_sent: &[String],
-    rules_now: &[StyleRule],
-) -> Vec<crate::judge::Verdict> {
-    verdicts
-        .iter()
-        .filter_map(|v| {
-            let same_as = match v.same_as.and_then(|i| rules_sent.get(i)) {
-                Some(t) => Some(rules_now.iter().position(|r| &r.rule == t)?),
-                None => None,
-            };
-            Some(crate::judge::Verdict {
-                same_as,
-                ..v.clone()
-            })
-        })
-        .collect()
-}
-
-/// Stores the judge's verdicts and announces what became usable.
-/// `rules_sent` is the numbered list the judge saw: rules may have been
-/// deleted or pruned during the call, so `same_as` is matched by text.
-/// The judge's answer to `lesson`: its verdicts and the lesson's leaving,
-/// saved together. `None` when the lesson was cleared since it was asked:
-/// its verdicts would bring cleared rules back.
+/// [`answer_lesson`], then the announcement of what became usable.
 pub fn record_verdicts(
     app: &AppHandle,
     lesson: &Lesson,
-    verdicts: &[crate::judge::Verdict],
-    rules_sent: &[String],
+    verdicts: &crate::judge::Verdicts,
+    category: crate::context::Content,
+    sent: &[u64],
+    dictated: &str,
 ) -> Option<Vec<LearnedNews>> {
     let now = chrono::Utc::now().timestamp();
     let news = with_memory(app, |m| {
-        if !answered(m, lesson) {
-            return None;
-        }
-        let verdicts = remap_same_as(verdicts, rules_sent, &m.rules);
-        let news = apply_verdicts(m, &verdicts, now);
-        save(app, m).ok().map(|_| news)
+        answer_lesson(m, lesson, verdicts, category, sent, dictated, now, |m| {
+            save(app, m)
+        })
     })?;
     if !news.is_empty() {
         log::info!("Learning: the judge made {} rule(s) usable", news.len());
@@ -766,24 +702,6 @@ mod tests {
     }
 
     #[test]
-    fn a_lesson_stops_when_one_of_its_examples_is_excluded_meanwhile() {
-        use crate::managers::history::PastDictation;
-        let mut s = crate::settings::AppSettings::default();
-        let p = |text: &str, app: &str| PastDictation {
-            text: text.into(),
-            app: Some(app.into()),
-            timestamp: 1,
-        };
-        // An example as sent may be masked or cut: every app it could come
-        // from is checked, never a text match.
-        let past = vec![p("salut  à toi", "Slack.exe"), p("cargo test", "Code.exe")];
-        let apps = crate::learning::example_apps(&past);
-        assert!(crate::learning::examples_allowed(&apps, &s));
-        s.context_excluded_apps = vec!["slack.exe".into()];
-        assert!(!crate::learning::examples_allowed(&apps, &s));
-    }
-
-    #[test]
     fn a_dictation_counts_once_across_field_and_history() {
         assert!(crate::learning::first_correction(9_001, "Mods"));
         assert!(!crate::learning::first_correction(9_001, "mods"));
@@ -1024,140 +942,68 @@ mod tests {
         assert_eq!(m.revalidated_at, 5);
     }
 
-    #[test]
-    fn a_style_rule_needs_two_sightings() {
-        use crate::judge::{Verdict, VerdictKind};
-        let rule = "Toujours vouvoyer.";
-        let v = |same_as| Verdict {
-            kind: VerdictKind::StyleRule,
-            rule: Some(rule.into()),
-            same_as,
-            consistent_with_history: true,
-        };
-        let mut m = Memory::default();
-        assert!(apply_verdicts(&mut m, &[v(None)], 0).is_empty());
-        assert!(!m.rules[0].active);
-        let news = apply_verdicts(&mut m, &[v(Some(0))], 1);
-        assert!(m.rules[0].active);
-        assert_eq!(news, vec![LearnedNews::Rule { rule: rule.into() }]);
+    fn lesson(history_id: Option<i64>) -> Lesson {
+        Lesson {
+            inserted: "et ensuite".into(),
+            kept: "puis".into(),
+            app: "code".into(),
+            at: 0,
+            tries: 0,
+            history_id,
+        }
+    }
+
+    fn create(rule: &str) -> crate::judge::Verdicts {
+        crate::judge::Verdicts {
+            create: vec![rule.into()],
+            reinforce: Vec::new(),
+            retire: Vec::new(),
+        }
     }
 
     #[test]
-    fn a_repeated_rule_counts_even_without_same_as() {
-        use crate::judge::{Verdict, VerdictKind};
-        let v = Verdict {
-            kind: VerdictKind::StyleRule,
-            rule: Some("Toujours vouvoyer.".into()),
-            same_as: None,
-            consistent_with_history: false,
-        };
+    fn a_late_answer_after_clear_writes_nothing() {
         let mut m = Memory::default();
-        apply_verdicts(&mut m, &[v.clone()], 0);
-        apply_verdicts(&mut m, &[v], 1);
-        assert_eq!(m.rules.len(), 1);
-        assert!(m.rules[0].active);
+        let l = lesson(Some(1));
+        let ai = crate::context::Content::Ai;
+        // Never kept, or cleared since: nothing is written.
+        assert!(
+            answer_lesson(&mut m, &l, &create("Tutoyer."), ai, &[], "", 0, |_| Ok(())).is_none()
+        );
+        assert!(m.rules.is_empty());
+        m.lessons.push(l.clone());
+        let news = answer_lesson(&mut m, &l, &create("Tutoyer."), ai, &[], "", 0, |_| Ok(()));
+        assert_eq!(news, Some(Vec::new()));
+        assert!(m.lessons.is_empty() && m.rules.len() == 1);
     }
 
     #[test]
-    fn one_reply_counts_a_rule_once() {
-        use crate::judge::{Verdict, VerdictKind};
-        let v = Verdict {
-            kind: VerdictKind::StyleRule,
-            rule: Some("Toujours vouvoyer.".into()),
-            same_as: None,
-            consistent_with_history: false,
-        };
-        let mut m = Memory::default();
-        apply_verdicts(&mut m, &[v.clone(), v], 0);
-        assert_eq!((m.rules.len(), m.rules[0].count), (1, 1));
-        assert!(!m.rules[0].active);
-    }
-
-    #[test]
-    fn same_as_follows_the_rule_text_not_its_old_position() {
-        use crate::judge::{Verdict, VerdictKind};
-        let rule = |r: &str| StyleRule {
-            rule: r.into(),
-            count: 1,
-            active: false,
-            last_seen: 0,
-            apps: Vec::new(),
-        };
-        let v = |same_as, text: Option<&str>| Verdict {
-            kind: VerdictKind::StyleRule,
-            rule: text.map(Into::into),
-            same_as,
-            consistent_with_history: true,
-        };
-        let sent = vec!["A".to_string(), "B".to_string()];
-        // "A" was deleted during the call: the judge's 1 ("B") is now 0, its 0
-        // is dropped, and an index it made up stays a new rule.
+    fn a_failed_save_keeps_the_lesson() {
+        let l = lesson(Some(1));
         let mut m = Memory {
-            rules: vec![rule("B")],
+            lessons: vec![l.clone()],
             ..Default::default()
         };
-        let verdicts = [
-            v(Some(1), None),
-            v(Some(0), Some("A")),
-            v(Some(9), Some("C")),
-        ];
-        let out = remap_same_as(&verdicts, &sent, &m.rules);
-        let got: Vec<_> = out.iter().map(|v| v.same_as).collect();
-        assert_eq!(got, vec![Some(0), None]);
-        apply_verdicts(&mut m, &out, 1);
-        let rules: Vec<_> = m.rules.iter().map(|r| r.rule.as_str()).collect();
-        assert_eq!(rules, vec!["B", "C"], "the deleted rule never comes back");
-        assert_eq!(m.rules[0].count, 2);
+        let ai = crate::context::Content::Ai;
+        let out = answer_lesson(&mut m, &l, &create("Tutoyer."), ai, &[], "", 0, |_| {
+            Err("disk full".into())
+        });
+        assert!(out.is_none());
+        assert_eq!(m.lessons, vec![l]);
+        assert!(m.rules.is_empty());
     }
 
     #[test]
-    fn verdicts_respect_the_guards() {
-        use crate::judge::{Verdict, VerdictKind};
-        let v = |kind, rule: Option<&str>, same_as, ok| Verdict {
-            kind,
-            rule: rule.map(Into::into),
-            same_as,
-            consistent_with_history: ok,
+    fn a_lesson_without_a_dictation_is_dropped() {
+        let l = lesson(None);
+        let mut m = Memory {
+            lessons: vec![l.clone()],
+            ..Default::default()
         };
-        let mut m = Memory::default();
-        // A meaning change learns nothing.
-        apply_verdicts(
-            &mut m,
-            &[v(VerdictKind::ContentChange, None, None, true)],
-            0,
-        );
-        assert!(m.words.is_empty() && m.rules.is_empty());
-        // A lone rule not backed by history waits for a second sighting.
-        let rule = "Préférer « de manière claire et concise ».";
-        apply_verdicts(
-            &mut m,
-            &[v(VerdictKind::StyleRule, Some(rule), None, false)],
-            0,
-        );
-        assert!(!m.rules[0].active);
-        let on = apply_verdicts(
-            &mut m,
-            &[v(VerdictKind::StyleRule, Some("…"), Some(0), false)],
-            1,
-        );
-        assert!(m.rules[0].active && m.rules[0].count == 2);
-        assert_eq!(on, vec![LearnedNews::Rule { rule: rule.into() }]);
-        // Even "consistent with history", a new rule waits for a second sighting.
-        let filler = v(
-            VerdictKind::Filler,
-            Some("Supprimer « donc voilà »."),
-            None,
-            true,
-        );
-        apply_verdicts(&mut m, &[filler], 2);
-        assert!(!m.rules[1].active);
-        // A `same_as` out of range is a new rule, not a crash.
-        apply_verdicts(
-            &mut m,
-            &[v(VerdictKind::StyleRule, Some("Autre."), Some(99), false)],
-            3,
-        );
-        assert_eq!(m.rules.len(), 3);
+        let ai = crate::context::Content::Ai;
+        let out = answer_lesson(&mut m, &l, &create("Tutoyer."), ai, &[], "", 0, |_| Ok(()));
+        assert_eq!(out, Some(Vec::new()));
+        assert!(m.lessons.is_empty() && m.rules.is_empty());
     }
 
     #[test]

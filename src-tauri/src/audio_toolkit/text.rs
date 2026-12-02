@@ -59,7 +59,7 @@ fn accent_only_change(words: &[&str], replacement: &str) -> bool {
 /// out of the ASCII matcher (Bérénice, Élo).
 // shortcut: Latin-1 vowels, ç, ñ and ÿ only; upgrade to a Unicode
 // decomposition if custom words in other Latin scripts need it.
-fn fold_accent(c: char) -> char {
+pub(crate) fn fold_accent(c: char) -> char {
     match c {
         'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
         'ç' => 'c',
