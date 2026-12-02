@@ -20,7 +20,7 @@ test("undo removes only what was announced", async ({ page }) => {
   await page.goto("/");
   await mock.emit("learned-words", [
     { kind: "form", term: "Qwen", heard: "Quinn" },
-    { kind: "rule", rule: "Pas de point final." },
+    { kind: "rule", id: 3, rule: "Pas de point final." },
   ]);
   await expect(
     page.getByText(/Learned: Qwen, Pas de point final\./).first(),
@@ -37,6 +37,10 @@ test("undo removes only what was announced", async ({ page }) => {
   expect(calls.find((c) => c.cmd === "remove_learned_news")?.args).toEqual({
     news: [{ kind: "form", term: "Qwen", heard: "Quinn" }],
   });
+  // Undoing a rule refuses it, by its id.
+  expect(calls.find((c) => c.cmd === "delete_style_rule")?.args).toEqual({
+    id: 3,
+  });
 });
 
 test("style rules have their own Clear All", async ({ page }) => {
@@ -44,11 +48,11 @@ test("style rules have their own Clear All", async ({ page }) => {
     results: {
       get_style_rules: [
         {
+          id: 0,
           rule: "Pas de point final.",
-          count: 2,
-          active: true,
-          last_seen: 0,
-          apps: [],
+          category: "ai",
+          state: "active",
+          supports: 3,
         },
       ],
     },
@@ -70,6 +74,88 @@ test("style rules have their own Clear All", async ({ page }) => {
   expect((await mock.calls()).map((c) => c.cmd)).not.toContain(
     "clear_learned_words",
   );
+});
+
+const STYLE_RULES = [
+  {
+    id: 0,
+    rule: "Vouvoyer.",
+    category: "email",
+    state: "active",
+    supports: 3,
+  },
+  {
+    id: 1,
+    rule: "Écrire « puis » plutôt que « et ensuite ».",
+    category: "ai",
+    state: "pending",
+    supports: 1,
+  },
+  { id: 2, rule: "Tutoyer.", category: "ai", state: "kept", supports: 0 },
+];
+
+test("style rules are listed by category, with their state", async ({
+  page,
+}) => {
+  await mockTauri(page, { results: { get_style_rules: STYLE_RULES } });
+  await openLearning(page, "Style rules");
+  const email = page.getByRole("list", { name: "Email" });
+  const ai = page.getByRole("list", { name: "AI and code" });
+  await expect(email.getByRole("listitem")).toHaveCount(1);
+  await expect(ai.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByRole("list", { name: "Document" })).toHaveCount(0);
+  const vouvoyer = email.getByRole("listitem");
+  await expect(vouvoyer).toContainText("Active");
+  await expect(vouvoyer).toContainText("Supported by 3 dictations");
+  const puis = ai.getByRole("listitem").first();
+  await expect(puis).toContainText("Pending");
+  await expect(puis).toContainText("Supported by 1 dictation");
+  await expect(ai.getByRole("listitem").nth(1)).toContainText("Kept by you");
+  await expect(ai.getByRole("listitem").nth(1)).not.toContainText("Supported");
+  // A kept rule has nothing more to keep.
+  await expect(page.getByRole("button", { name: "Keep Tutoyer." })).toHaveCount(
+    0,
+  );
+});
+
+test("Keep and Remove act on one rule, by its id", async ({ page }) => {
+  const mock = await mockTauri(page, {
+    results: { get_style_rules: STYLE_RULES },
+  });
+  await openLearning(page, "Style rules");
+  await page.getByRole("button", { name: "Keep Vouvoyer." }).click();
+  await page.getByRole("button", { name: "Remove Vouvoyer." }).click();
+  await expect
+    .poll(async () =>
+      (await mock.calls())
+        .filter((c) => c.cmd.endsWith("_style_rule"))
+        .map((c) => [c.cmd, c.args]),
+    )
+    .toEqual([
+      ["keep_style_rule", { id: 0 }],
+      ["delete_style_rule", { id: 0 }],
+    ]);
+  // The focus goes on to the next rule, never lost on the page.
+  await expect(
+    page.getByRole("button", {
+      name: "Remove Écrire « puis » plutôt que « et ensuite ».",
+    }),
+  ).toBeFocused();
+});
+
+test("a rule that can't be removed says so and stays", async ({ page }) => {
+  await mockTauri(page, {
+    results: { get_style_rules: STYLE_RULES },
+    errors: { delete_style_rule: "disk full" },
+  });
+  await openLearning(page, "Style rules");
+  await page.getByRole("button", { name: "Remove Vouvoyer." }).click();
+  await expect(
+    page.getByText(/Couldn.t save the change to this rule/).first(),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Remove Vouvoyer." }),
+  ).toBeVisible();
 });
 
 test("a failed export says so", async ({ page }) => {
@@ -447,7 +533,7 @@ test("a retried Undo only redoes what failed", async ({ page }) => {
     const invoke = ipc.invoke;
     let failed = false;
     ipc.invoke = (cmd: string, args: any) => {
-      if (cmd === "delete_style_rule" && args.rule === "B" && !failed) {
+      if (cmd === "delete_style_rule" && args.id === 2 && !failed) {
         failed = true;
         return Promise.reject("disk full");
       }
@@ -456,16 +542,16 @@ test("a retried Undo only redoes what failed", async ({ page }) => {
   });
   await page.goto("/");
   await mock.emit("learned-words", [
-    { kind: "rule", rule: "A" },
-    { kind: "rule", rule: "B" },
+    { kind: "rule", id: 1, rule: "A" },
+    { kind: "rule", id: 2, rule: "B" },
   ]);
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByRole("button", { name: "Undo" }).first().click();
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
   const deleted = (await mock.calls())
     .filter((c) => c.cmd === "delete_style_rule")
-    .map((c) => (c.args as { rule: string }).rule);
-  expect(deleted).toEqual(["A", "B"]);
+    .map((c) => (c.args as { id: number }).id);
+  expect(deleted).toEqual([1, 2]);
 });
 
 test("the Words page says when memory could not be read", async ({ page }) => {

@@ -493,12 +493,23 @@ async correctFromHistory(id: number, heard: string, term: string, original: bool
     else return { status: "error", error: e  as any };
 }
 },
-async getStyleRules() : Promise<StyleRule[]> {
+async getStyleRules() : Promise<StyleRuleView[]> {
     return await TAURI_INVOKE("get_style_rules");
 },
-async deleteStyleRule(rule: string) : Promise<Result<null, string>> {
+async deleteStyleRule(id: number) : Promise<Result<null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_style_rule", { rule }) };
+    return { status: "ok", data: await TAURI_INVOKE("delete_style_rule", { id }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The user keeps a rule: active, never retired by the judge.
+ */
+async keepStyleRule(id: number) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("keep_style_rule", { id }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2014,7 +2025,7 @@ kept_count?: number }
  * the notification's Undo: a new word, a new heard form of a known word, or
  * a style rule.
  */
-export type LearnedNews = { kind: "word"; term: string; heard: string } | { kind: "form"; term: string; heard: string } | { kind: "rule"; rule: string }
+export type LearnedNews = { kind: "word"; term: string; heard: string } | { kind: "form"; term: string; heard: string } | { kind: "rule"; id: number; rule: string }
 /**
  * The counters shown in Settings → Learning.
  */
@@ -2199,6 +2210,10 @@ export type ReportKind = "dictation" | "instruction" | "polish" | "transform"
  */
 export type RetiredModel = { id: string; name: string; size_mb: number; replacement_repo: string }
 /**
+ * How Settings shows a rule.
+ */
+export type RuleState = "active" | "pending" | "kept"
+/**
  * Why a secours answered instead of the main model (plan 4, task 8 bis).
  */
 export type SecoursReason = "Quota" | "Timeout" | "Network" | "Server" | "Refused" | "Empty" | "NoAnswer"
@@ -2311,17 +2326,13 @@ export type StreamTextEvent = { committed: string; tentative: string }
  */
 export type StreamWorkKind = "transcribing" | "polishing"
 /**
- * A phrasing preference drawn from the user's corrections by the judge.
+ * A style rule as Settings lists it.
  */
-export type StyleRule = { rule: string; count: number; active: boolean; 
+export type StyleRuleView = { id: number; rule: string; category: Content; state: RuleState; 
 /**
- * Unix seconds.
+ * Dictations that showed it (the latest [`SUPPORTS_KEPT`]).
  */
-last_seen: number; 
-/**
- * Apps the rule holds in; empty = everywhere.
- */
-apps?: string[] }
+supports: number }
 /**
  * Tone per style category. Defaults (Q8): email formal, chats casual, the rest default.
  */

@@ -1039,7 +1039,28 @@
           "description": "Formulierungsvorlieben, die Handy Flow aus Ihren Korrekturen ableitet und bei den nächsten Diktaten anwendet.",
           "empty": "Noch keine Regel.",
           "clear": "Clear All",
-          "confirmClear": "Clear all style rules?"
+          "confirmClear": "Clear all style rules?",
+          "categories": {
+            "email": "Email",
+            "work_chat": "Work",
+            "personal_chat": "Personal",
+            "ai": "AI and code",
+            "document": "Document",
+            "other": "Other"
+          },
+          "state": {
+            "active": "Active",
+            "pending": "Pending",
+            "kept": "Kept by you"
+          },
+          "supports_one": "Supported by {{count}} dictation",
+          "supports_other": "Supported by {{count}} dictations",
+          "keepRule": "Keep {{rule}}",
+          "removeRule": "Remove {{rule}}",
+          "keep": "Keep",
+          "remove": "Remove",
+          "help": "Remove: this wording will be blocked. Clear All: rules and waiting lessons go; blocked wordings stay blocked.",
+          "actionError": "Couldn't save the change to this rule"
         },
         "asr": {
           "label": "Transkriptionskontext",

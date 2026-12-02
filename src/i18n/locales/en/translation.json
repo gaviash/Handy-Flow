@@ -1036,10 +1036,31 @@
         "stats": "Last 30 days: {{observed}} corrections observed · {{learned}} words learned · {{pending}} pending · {{rejected}} rejected",
         "rules": {
           "label": "Style Rules",
-          "description": "Phrasing preferences Handy Flow drew from your corrections and applies to your next dictations.",
+          "description": "General writing preferences Handy Flow draws from your corrections, for each kind of app. A rule applies once 3 dictations on 2 different days show it.",
           "empty": "No rule yet.",
           "clear": "Clear All",
-          "confirmClear": "Clear all style rules?"
+          "confirmClear": "Clear all style rules?",
+          "categories": {
+            "email": "Email",
+            "work_chat": "Work",
+            "personal_chat": "Personal",
+            "ai": "AI and code",
+            "document": "Document",
+            "other": "Other"
+          },
+          "state": {
+            "active": "Active",
+            "pending": "Pending",
+            "kept": "Kept by you"
+          },
+          "supports_one": "Supported by {{count}} dictation",
+          "supports_other": "Supported by {{count}} dictations",
+          "keepRule": "Keep {{rule}}",
+          "removeRule": "Remove {{rule}}",
+          "keep": "Keep",
+          "remove": "Remove",
+          "help": "Remove: this wording will be blocked. Clear All: rules and waiting lessons go; blocked wordings stay blocked.",
+          "actionError": "Couldn't save the change to this rule"
         },
         "asr": {
           "label": "Transcription Context",

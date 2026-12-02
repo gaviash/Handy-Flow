@@ -805,6 +805,13 @@ mod tests {
             transform_user_message("Make it shorter.", "le texte choisi", Some(&ctx)),
             format!("{block}{lists}<instruction>\nMake it shorter.\n</instruction>\n<text>\nle texte choisi\n</text>")
         );
+        assert_eq!(
+            transform_user_message(POLISH_INSTRUCTION, "le texte choisi", Some(&ctx)),
+            format!(
+                "{block}{lists}<instruction>\n{}\n</instruction>\n<text>\nle texte choisi\n</text>",
+                POLISH_INSTRUCTION.trim()
+            )
+        );
         // Past dictations and style rules switched off.
         let mut bare = ctx.clone();
         crate::context::keep_parts(
@@ -816,7 +823,18 @@ mod tests {
                 past_dictations: false,
             },
         );
-        assert!(!house_user_message("x", Some(&bare)).contains("past dictations"));
+        let bare_lists = "names: Gavriel\nterms: Qwen, learned.bin\n</context>\n";
+        assert_eq!(
+            house_user_message("x", Some(&bare)),
+            format!("{block}selected text (the dictation replaces it): «ancien»\n{bare_lists}<dictation>\nx\n</dictation>")
+        );
+        assert_eq!(
+            transform_user_message(POLISH_INSTRUCTION, "y", Some(&bare)),
+            format!(
+                "{block}{bare_lists}<instruction>\n{}\n</instruction>\n<text>\ny\n</text>",
+                POLISH_INSTRUCTION.trim()
+            )
+        );
         // A rule adds its own section, nothing else moves.
         let mut ruled = ctx.clone();
         ruled.rules = vec!["Écrire « puis » plutôt que « et ensuite ».".into()];

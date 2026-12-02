@@ -176,7 +176,7 @@ function App() {
       let left: (() => Promise<{ status: string }>)[] = [
         ...(words.length > 0 ? [() => commands.removeLearnedNews(words)] : []),
         ...payload.flatMap((n) =>
-          n.kind === "rule" ? [() => commands.deleteStyleRule(n.rule)] : [],
+          n.kind === "rule" ? [() => commands.deleteStyleRule(n.id)] : [],
         ),
       ];
       let undoing = false;
