@@ -1060,7 +1060,8 @@
           "keep": "Garder",
           "remove": "Retirer",
           "help": "Retirer : cette formulation sera bloquée. Tout effacer : les règles et les leçons en attente partent, les formulations bloquées le restent.",
-          "actionError": "La modification de cette règle n'a pas pu être enregistrée"
+          "actionError": "La modification de cette règle n'a pas pu être enregistrée",
+          "readError": "Les règles de style n'ont pas pu être lues"
         },
         "asr": {
           "label": "Contexte de transcription",
