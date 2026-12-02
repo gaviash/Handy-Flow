@@ -75,25 +75,49 @@ pub enum WordKind {
     Spoken,
 }
 
-/// A phrasing preference drawn from the user's corrections by the judge.
+/// One dictation whose correction showed a style rule (plan 5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+pub struct Support {
+    pub history_id: i64,
+    /// Unix seconds of the dictation's watch (`Lesson::at`), not of the answer.
+    pub at: i64,
+}
+
+/// A general writing preference drawn from the user's corrections by the
+/// judge (plan 5), for one category of apps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
 pub struct StyleRule {
+    /// Stable, never reused (`Memory::next_rule_id`).
+    pub id: u64,
     pub rule: String,
-    pub count: u32,
-    pub active: bool,
+    pub category: crate::context::Content,
+    /// The dictations that showed it, one per dictation, the latest kept.
+    pub supports: Vec<Support>,
+    /// Kept by the user: active, never retired by the judge.
+    #[serde(default)]
+    pub by_user: bool,
     /// Unix seconds.
     pub last_seen: i64,
-    /// Apps the rule holds in; empty = everywhere.
+    /// Was active once: the judge neither supports nor retires it any more,
+    /// so a rule the rewrite applied never backs itself up (plan 5, C1).
     #[serde(default)]
-    pub apps: Vec<String>,
+    pub ever_active: bool,
 }
 
 /// Everything learned, as stored (encrypted) in `learned.bin`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Memory {
     pub words: Vec<Learned>,
-    #[serde(default)]
+    /// Plan 5: stored as "style"; the rules of before (stored as "rules",
+    /// too specific) are not read, so they leave once.
+    #[serde(default, rename = "style")]
     pub rules: Vec<StyleRule>,
+    /// Rules the user undid or removed, `(category, normalized text)`: never
+    /// created again.
+    #[serde(default)]
+    pub refused_rules: Vec<(crate::context::Content, String)>,
+    #[serde(default)]
+    pub next_rule_id: u64,
     /// Unix seconds of the one re-validation of pending words (EX-5); 0 = not yet.
     #[serde(default)]
     pub revalidated_at: i64,
@@ -192,17 +216,27 @@ pub fn forget_lessons_of(app: &AppHandle, id: i64) {
     });
 }
 
+/// `l` can't be judged (no dictation to stand for): it leaves, saved.
+pub(crate) fn drop_lesson(app: &AppHandle, l: &Lesson) {
+    with_memory(app, |m| {
+        if answered(m, l) {
+            let _ = save(app, m);
+        }
+    });
+}
+
 /// `l` is still waiting for the judge (not answered, cleared nor deleted).
 pub(crate) fn lesson_kept(app: &AppHandle, l: &Lesson) -> bool {
     with_memory(app, |m| m.lessons.iter().any(|x| x.is(l)))
 }
 
-/// The style rules go, and with them the lessons that would bring them back.
 /// "Forget all": the learned words go, the user's own words stay.
 pub(super) fn clear_words(m: &mut Memory) {
     m.words.retain(|w| w.source == Source::Manual);
 }
 
+/// The style rules go, and with them the lessons that would bring them back.
+/// The refused rules stay refused.
 pub(super) fn clear_rules(m: &mut Memory) {
     m.rules.clear();
     m.lessons.clear();
@@ -317,7 +351,6 @@ pub(crate) fn stats(m: &Memory, now: i64) -> LearningStats {
 }
 
 pub const WORDS_MAX: usize = 2000;
-pub const RULES_MAX: usize = 100;
 pub(super) const PENDING_DAYS: i64 = 30;
 
 /// Reads the memory, including the older format: a bare array of words.
@@ -347,7 +380,7 @@ pub(crate) fn prune(m: &mut Memory, now: i64) {
         (w.active || w.last_seen >= expired)
             && (!w.heard.is_empty() || w.source != Source::UserEdits)
     });
-    m.rules.retain(|r| r.active || r.last_seen >= expired);
+    m.rules.retain(|r| r.active() || r.last_seen >= expired);
     prune_lessons(m, now);
     // The cap counts learned words only: the user's own words never go.
     let mine = m
@@ -364,11 +397,6 @@ pub(crate) fn prune(m: &mut Memory, now: i64) {
                 .then(b.last_seen.cmp(&a.last_seen))
         });
         m.words.truncate(mine + WORDS_MAX);
-    }
-    if m.rules.len() > RULES_MAX {
-        m.rules
-            .sort_by(|a, b| b.count.cmp(&a.count).then(b.last_seen.cmp(&a.last_seen)));
-        m.rules.truncate(RULES_MAX);
     }
 }
 

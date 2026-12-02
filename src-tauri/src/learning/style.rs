@@ -1,0 +1,864 @@
+//! Plan 5: general style rules, one category of apps each, learned from the
+//! user's corrections only (the judge, `judge.rs`). Pure functions on
+//! `&mut Memory`; `learning.rs` and `verdicts.rs` do the I/O.
+
+use super::store::{Lesson, Memory, StyleRule, Support};
+use super::words::LearnedNews;
+use crate::context::Content;
+
+/// Distinct dictations, over at least two days, that make a rule active.
+pub(crate) const ACTIVE_AT: usize = 3;
+pub(crate) const RULE_CHARS: usize = 160;
+pub(crate) const RULES_PER_CATEGORY: usize = 12;
+pub(crate) const SUPPORTS_KEPT: usize = 10;
+/// What the rewrite gets of a category's rules, at most.
+pub(crate) const SENT_CHARS: usize = 600;
+/// Refused rules shown to the judge, the latest of the category.
+pub(crate) const REFUSED_SENT: usize = 20;
+/// A rule holding this many words in a row of the dictation quotes it.
+const QUOTED_WORDS: usize = 6;
+const DAY: i64 = 86_400;
+
+impl StyleRule {
+    /// Kept by the user, or shown by 3 dictations over 2 days.
+    pub fn active(&self) -> bool {
+        if self.by_user {
+            return true;
+        }
+        let mut ids: Vec<i64> = self.supports.iter().map(|s| s.history_id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let mut days: Vec<i64> = self.supports.iter().map(|s| s.at.div_euclid(DAY)).collect();
+        days.sort_unstable();
+        days.dedup();
+        ids.len() >= ACTIVE_AT && days.len() >= 2
+    }
+}
+
+/// The style category of an app: code and terminals write to an AI or a
+/// shell alike, so they share their rules.
+pub(crate) fn style_category(content: Content, terminal: bool) -> Content {
+    if terminal || content == Content::Code {
+        Content::Ai
+    } else {
+        content
+    }
+}
+
+/// Words lowercased, without accents or punctuation.
+fn words_of(text: &str) -> Vec<String> {
+    let folded: String = text
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(crate::audio_toolkit::text::fold_accent)
+        .collect();
+    folded
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A rule's comparison key: case, accents and punctuation ignored.
+pub(crate) fn normalized(rule: &str) -> String {
+    words_of(rule).join(" ")
+}
+
+/// `rule` holds [`QUOTED_WORDS`] words in a row of `dictated`.
+fn quotes(rule: &str, dictated: &str) -> bool {
+    let (rule, text) = (words_of(rule), words_of(dictated));
+    rule.windows(QUOTED_WORDS)
+        .any(|run| text.windows(QUOTED_WORDS).any(|t| t == run))
+}
+
+/// The category's active rules for the rewrite: the user's first, whole
+/// rules only, up to [`SENT_CHARS`].
+pub(crate) fn rules_for(m: &Memory, category: Content) -> Vec<String> {
+    let mut active: Vec<&StyleRule> = m
+        .rules
+        .iter()
+        .filter(|r| r.category == category && r.active())
+        .collect();
+    // Stable: within each group, the stored order.
+    active.sort_by_key(|r| !r.by_user);
+    let mut used = 0;
+    active
+        .into_iter()
+        .map(|r| r.rule.clone())
+        .take_while(|r| {
+            used += r.chars().count();
+            used <= SENT_CHARS
+        })
+        .collect()
+}
+
+/// What the judge is shown of a category: its rules with their ids, and the
+/// latest rules the user refused there.
+pub(crate) fn judge_view(m: &Memory, category: Content) -> (Vec<(u64, String)>, Vec<String>) {
+    let rules = m
+        .rules
+        .iter()
+        .filter(|r| r.category == category)
+        .map(|r| (r.id, r.rule.clone()))
+        .collect();
+    let refused: Vec<String> = m
+        .refused_rules
+        .iter()
+        .filter(|(c, _)| *c == category)
+        .map(|(_, r)| r.clone())
+        .collect();
+    let skip = refused.len().saturating_sub(REFUSED_SENT);
+    (rules, refused.into_iter().skip(skip).collect())
+}
+
+/// Sentence spans of `text`: a sentence ends at a line break, or at `.`,
+/// `!`, `?` or `…` followed by a blank (so "0.3.5" and URLs stay whole).
+fn sentences(text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut spans = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let next_blank = chars.peek().is_none_or(|(_, n)| n.is_whitespace());
+        let end = c == '\n' || (matches!(c, '.' | '!' | '?' | '…') && next_blank);
+        if end {
+            let stop = i + c.len_utf8();
+            if !text[start..stop].trim().is_empty() {
+                spans.push(start..stop);
+            }
+            start = stop;
+        }
+    }
+    if !text[start..].trim().is_empty() {
+        spans.push(start..text.len());
+    }
+    spans
+}
+
+/// The sentences that differ, with one sentence around them; the whole pair
+/// when nothing tells them apart.
+pub(crate) fn changed_sentences(pasted: &str, kept: &str) -> (String, String) {
+    let (a, b) = (sentences(pasted), sentences(kept));
+    let same = |x: &std::ops::Range<usize>, y: &std::ops::Range<usize>| {
+        pasted[x.clone()].trim() == kept[y.clone()].trim()
+    };
+    let head = a.iter().zip(&b).take_while(|(x, y)| same(x, y)).count();
+    if head == a.len() && head == b.len() {
+        return (String::new(), String::new());
+    }
+    let tail = a[head..]
+        .iter()
+        .rev()
+        .zip(b[head..].iter().rev())
+        .take_while(|(x, y)| same(x, y))
+        .count();
+    let slice = |text: &str, spans: &[std::ops::Range<usize>]| {
+        let from = head.saturating_sub(1);
+        let to = (spans.len() - tail + 1).min(spans.len());
+        match (
+            spans.get(from),
+            to.checked_sub(1).and_then(|t| spans.get(t)),
+        ) {
+            (Some(f), Some(t)) if f.start <= t.end => text[f.start..t.end].trim().to_string(),
+            _ => text.trim().to_string(),
+        }
+    };
+    (slice(pasted, &a), slice(kept, &b))
+}
+
+/// Supports `r` with dictation `l`, once; the news when it becomes active.
+/// A rule active once is left alone: the rewrite may have applied it.
+fn support(r: &mut StyleRule, l: &Lesson, history_id: i64, now: i64) -> Option<LearnedNews> {
+    r.last_seen = now;
+    if r.ever_active || r.by_user {
+        return None;
+    }
+    if !r.supports.iter().any(|s| s.history_id == history_id) {
+        r.supports.push(Support {
+            history_id,
+            at: l.at,
+        });
+        let over = r.supports.len().saturating_sub(SUPPORTS_KEPT);
+        r.supports.drain(..over);
+    }
+    r.active().then(|| {
+        r.ever_active = true;
+        LearnedNews::Rule {
+            rule: r.rule.clone(),
+        }
+    })
+}
+
+/// Room for one more rule in `category`: the oldest pending rule of the
+/// judge's leaves when it is full; `false` when only active rules are left.
+fn make_room(m: &mut Memory, category: Content) -> bool {
+    let of_category = m.rules.iter().filter(|r| r.category == category).count();
+    if of_category < RULES_PER_CATEGORY {
+        return true;
+    }
+    let oldest = m
+        .rules
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.category == category && !r.active())
+        .min_by_key(|(_, r)| r.last_seen)
+        .map(|(i, _)| i);
+    oldest.map(|i| m.rules.remove(i)).is_some()
+}
+
+/// The judge's answer to `l`, applied: rules created, supported or retired.
+/// `sent` are the ids the judge was shown, `dictated` the texts it read.
+pub(crate) fn apply(
+    m: &mut Memory,
+    v: &crate::judge::Verdicts,
+    l: &Lesson,
+    category: Content,
+    sent: &[u64],
+    dictated: &str,
+    now: i64,
+) -> Vec<LearnedNews> {
+    // No dictation to stand for: nothing can count as a support.
+    let Some(history_id) = l.history_id else {
+        return Vec::new();
+    };
+    let mut news = Vec::new();
+    for text in &v.create {
+        let text = text.trim();
+        let key = normalized(text);
+        if key.is_empty()
+            || text.chars().count() > RULE_CHARS
+            || m.refused_rules.contains(&(category, key.clone()))
+            || quotes(text, dictated)
+        {
+            continue;
+        }
+        let same = m
+            .rules
+            .iter_mut()
+            .find(|r| r.category == category && normalized(&r.rule) == key);
+        if let Some(r) = same {
+            news.extend(support(r, l, history_id, now));
+            continue;
+        }
+        if !make_room(m, category) {
+            continue;
+        }
+        let id = m.next_rule_id;
+        m.next_rule_id += 1;
+        m.rules.push(StyleRule {
+            id,
+            rule: text.to_string(),
+            category,
+            supports: vec![Support {
+                history_id,
+                at: l.at,
+            }],
+            by_user: false,
+            last_seen: now,
+            ever_active: false,
+        });
+    }
+    // Only rules the judge was shown, still there: one deleted or refused
+    // during the call never comes back.
+    for id in v.reinforce.iter().filter(|id| sent.contains(id)) {
+        if let Some(r) = m.rules.iter_mut().find(|r| r.id == *id) {
+            news.extend(support(r, l, history_id, now));
+        }
+    }
+    for id in v.retire.iter().filter(|id| sent.contains(id)) {
+        m.rules
+            .retain(|r| r.id != *id || r.ever_active || r.by_user);
+    }
+    news
+}
+
+/// The user undid or removed the rule: it goes, and never comes back.
+pub(crate) fn refuse(m: &mut Memory, id: u64) {
+    let Some(i) = m.rules.iter().position(|r| r.id == id) else {
+        return;
+    };
+    let r = m.rules.remove(i);
+    let refused = (r.category, normalized(&r.rule));
+    if !m.refused_rules.contains(&refused) {
+        m.refused_rules.push(refused);
+    }
+}
+
+/// The user keeps the rule: active, the judge never retires it.
+pub(crate) fn keep(m: &mut Memory, id: u64) {
+    if let Some(r) = m.rules.iter_mut().find(|r| r.id == id) {
+        r.by_user = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::judge::Verdicts;
+
+    const D: i64 = DAY;
+
+    fn rule(id: u64, text: &str, category: Content) -> StyleRule {
+        StyleRule {
+            id,
+            rule: text.into(),
+            category,
+            supports: Vec::new(),
+            by_user: false,
+            last_seen: 0,
+            ever_active: false,
+        }
+    }
+
+    fn lesson(id: i64, at: i64) -> Lesson {
+        Lesson {
+            inserted: "a".into(),
+            kept: "b".into(),
+            app: "code".into(),
+            at,
+            tries: 0,
+            history_id: Some(id),
+        }
+    }
+
+    fn verdicts(create: &[&str], reinforce: &[u64], retire: &[u64]) -> Verdicts {
+        Verdicts {
+            create: create.iter().map(|s| s.to_string()).collect(),
+            reinforce: reinforce.to_vec(),
+            retire: retire.to_vec(),
+        }
+    }
+
+    const PUIS: &str = "Écrire « puis » plutôt que « et ensuite ».";
+
+    #[test]
+    fn old_rules_are_dropped_and_words_kept() {
+        let json = br#"{"words":[{"term":"Qwen","heard":["Quen"],"count":2,"last_seen":1}],
+            "rules":[{"rule":"Toujours vouvoyer.","count":2,"active":true,"last_seen":1,"apps":[]}]}"#;
+        let m: Memory = serde_json::from_slice(json).unwrap();
+        assert!(m.rules.is_empty());
+        assert_eq!(m.words[0].term, "Qwen");
+        let out = serde_json::to_string(&m).unwrap();
+        assert!(
+            out.contains("\"style\"") && !out.contains("\"rules\""),
+            "{out}"
+        );
+    }
+
+    /// The Memory of flow-v0.3.5, its words and rules only: a rollback reads
+    /// the new file and writes it back without losing a word.
+    #[test]
+    fn old_memory_is_still_read_by_0_3_5() {
+        #[derive(serde::Deserialize, serde::Serialize)]
+        struct OldRule {
+            rule: String,
+            count: u32,
+            active: bool,
+            last_seen: i64,
+            #[serde(default)]
+            apps: Vec<String>,
+        }
+        #[derive(serde::Deserialize, serde::Serialize)]
+        struct OldMemory {
+            words: Vec<super::super::store::Learned>,
+            #[serde(default)]
+            rules: Vec<OldRule>,
+        }
+        let mut m: Memory = serde_json::from_slice(
+            br#"{"words":[{"term":"Qwen","heard":["Quen"],"count":2,"last_seen":1}]}"#,
+        )
+        .unwrap();
+        m.rules.push(rule(0, PUIS, Content::Ai));
+        let old: OldMemory = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert!(old.rules.is_empty());
+        let back: Memory = serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+        assert_eq!(back.words, m.words);
+    }
+
+    #[test]
+    fn three_dictations_on_two_days_activate() {
+        let mut r = rule(0, PUIS, Content::Ai);
+        let s = |history_id, at| Support { history_id, at };
+        r.supports = vec![s(1, 10), s(2, 20), s(3, 30)];
+        assert!(!r.active(), "three on one day");
+        r.supports[2].at = D + 30;
+        assert!(r.active());
+        r.supports = vec![s(1, 10), s(1, D + 10)];
+        assert!(!r.active(), "one dictation is one support");
+        let mut mine = rule(1, PUIS, Content::Ai);
+        mine.by_user = true;
+        assert!(mine.active());
+    }
+
+    #[test]
+    fn style_category_groups_code_and_terminals_with_ai() {
+        assert_eq!(style_category(Content::Code, false), Content::Ai);
+        assert_eq!(style_category(Content::Other, true), Content::Ai);
+        assert_eq!(style_category(Content::Ai, false), Content::Ai);
+        assert_eq!(style_category(Content::Email, false), Content::Email);
+        assert_eq!(style_category(Content::Other, false), Content::Other);
+    }
+
+    #[test]
+    fn category_of_a_history_label() {
+        let of = super::super::rule_category;
+        assert_eq!(of("chrome · mail.google.com"), Content::Email);
+        assert_eq!(of("code"), Content::Ai);
+        assert_eq!(of("windowsterminal"), Content::Ai);
+        assert_eq!(of("chrome · chatgpt.com"), Content::Ai);
+        assert_eq!(of(""), Content::Other);
+    }
+
+    #[test]
+    fn normalized_ignores_case_accents_and_punctuation() {
+        assert_eq!(
+            normalized("Éviter « donc », en début."),
+            normalized("eviter donc en DEBUT")
+        );
+        assert_eq!(normalized("l'été"), "l ete");
+    }
+
+    #[test]
+    fn only_the_category_rules_are_sent() {
+        let active = |id, text: &str, c| {
+            let mut r = rule(id, text, c);
+            r.supports = vec![
+                Support {
+                    history_id: 1,
+                    at: 0,
+                },
+                Support {
+                    history_id: 2,
+                    at: 0,
+                },
+                Support {
+                    history_id: 3,
+                    at: D,
+                },
+            ];
+            r
+        };
+        let mut mine = rule(3, "Tutoyer.", Content::Ai);
+        mine.by_user = true;
+        let m = Memory {
+            rules: vec![
+                active(0, "Vouvoyer.", Content::Email),
+                active(1, PUIS, Content::Ai),
+                rule(2, "En attente.", Content::Ai),
+                mine,
+                active(4, &"x".repeat(590), Content::Ai),
+            ],
+            ..Default::default()
+        };
+        // Whole rules only: the long one doesn't fit after the first two.
+        assert_eq!(
+            rules_for(&m, Content::Ai),
+            vec!["Tutoyer.".to_string(), PUIS.into()]
+        );
+        assert_eq!(rules_for(&m, Content::Email), vec!["Vouvoyer.".to_string()]);
+        assert!(rules_for(&m, Content::Document).is_empty());
+    }
+
+    #[test]
+    fn the_judge_sees_the_category_and_its_latest_refusals() {
+        let mut m = Memory {
+            rules: vec![
+                rule(0, "Vouvoyer.", Content::Email),
+                rule(1, PUIS, Content::Ai),
+            ],
+            ..Default::default()
+        };
+        for i in 0..25 {
+            m.refused_rules.push((Content::Ai, format!("r{i}")));
+        }
+        m.refused_rules.push((Content::Email, "autre".into()));
+        let (rules, refused) = judge_view(&m, Content::Ai);
+        assert_eq!(rules, vec![(1, PUIS.to_string())]);
+        assert_eq!(refused.len(), REFUSED_SENT);
+        assert_eq!(refused.last().map(String::as_str), Some("r24"));
+    }
+
+    #[test]
+    fn only_changed_sentences_are_sent() {
+        let pasted = "Un. Deux. Trois et ensuite. Quatre. Cinq.";
+        let kept = "Un. Deux. Trois puis. Quatre. Cinq.";
+        assert_eq!(
+            changed_sentences(pasted, kept),
+            (
+                "Deux. Trois et ensuite. Quatre.".into(),
+                "Deux. Trois puis. Quatre.".into()
+            )
+        );
+        // An added and a removed sentence, at a line break.
+        assert_eq!(
+            changed_sentences("Un.\nDeux.\nTrois.", "Un.\nDeux.\nAjout.\nTrois."),
+            ("Deux.\nTrois.".into(), "Deux.\nAjout.\nTrois.".into())
+        );
+        assert_eq!(
+            changed_sentences("Un. Deux. Trois.", "Un. Trois."),
+            ("Un. Deux. Trois.".into(), "Un. Trois.".into())
+        );
+        // A version and a URL are not sentence ends.
+        assert_eq!(
+            changed_sentences(
+                "Voir 0.3.5 sur https://a.b/c. Fin.",
+                "Voir 0.3.6 sur https://a.b/c. Fin."
+            ),
+            (
+                "Voir 0.3.5 sur https://a.b/c. Fin.".into(),
+                "Voir 0.3.6 sur https://a.b/c. Fin.".into()
+            )
+        );
+        // One sentence: the whole pair.
+        assert_eq!(
+            changed_sentences("et ensuite", "puis"),
+            ("et ensuite".into(), "puis".into())
+        );
+        assert_eq!(
+            changed_sentences("Même.", "Même."),
+            (String::new(), String::new())
+        );
+    }
+
+    #[test]
+    fn three_corrections_on_two_days_activate_a_rule() {
+        let mut m = Memory::default();
+        let v = verdicts(&[PUIS], &[], &[]);
+        assert!(apply(&mut m, &v, &lesson(1, 0), Content::Ai, &[], "a b", 0).is_empty());
+        assert_eq!((m.rules.len(), m.rules[0].id, m.next_rule_id), (1, 0, 1));
+        let again = verdicts(&[], &[0], &[]);
+        assert!(apply(&mut m, &again, &lesson(2, 10), Content::Ai, &[0], "a b", 10).is_empty());
+        let news = apply(&mut m, &again, &lesson(3, D), Content::Ai, &[0], "a b", D);
+        assert_eq!(news, vec![LearnedNews::Rule { rule: PUIS.into() }]);
+        assert!(m.rules[0].active() && m.rules[0].ever_active);
+        // The same text created again counts as support, in its category only.
+        let mut m = Memory::default();
+        apply(&mut m, &v, &lesson(1, 0), Content::Ai, &[], "", 0);
+        apply(
+            &mut m,
+            &verdicts(&["ecrire puis plutot que et ensuite"], &[], &[]),
+            &lesson(2, 0),
+            Content::Ai,
+            &[],
+            "",
+            0,
+        );
+        assert_eq!((m.rules.len(), m.rules[0].supports.len()), (1, 2));
+        apply(&mut m, &v, &lesson(3, 0), Content::Email, &[], "", 0);
+        assert_eq!(m.rules.len(), 2);
+    }
+
+    #[test]
+    fn answers_on_one_day_count_the_dictation_days() {
+        let mut m = Memory::default();
+        let now = 10 * D;
+        apply(
+            &mut m,
+            &verdicts(&[PUIS], &[], &[]),
+            &lesson(1, 7 * D),
+            Content::Ai,
+            &[],
+            "",
+            now,
+        );
+        apply(
+            &mut m,
+            &verdicts(&[], &[0], &[]),
+            &lesson(2, 7 * D),
+            Content::Ai,
+            &[0],
+            "",
+            now,
+        );
+        let news = apply(
+            &mut m,
+            &verdicts(&[], &[0], &[]),
+            &lesson(3, 8 * D),
+            Content::Ai,
+            &[0],
+            "",
+            now,
+        );
+        assert_eq!(news.len(), 1);
+    }
+
+    #[test]
+    fn an_active_rule_gains_no_support_and_is_not_retired() {
+        let mut m = Memory {
+            rules: vec![rule(0, PUIS, Content::Ai)],
+            next_rule_id: 1,
+            ..Default::default()
+        };
+        m.rules[0].ever_active = true;
+        m.rules[0].supports = vec![Support {
+            history_id: 1,
+            at: 0,
+        }];
+        let v = verdicts(&[], &[0], &[0]);
+        assert!(apply(&mut m, &v, &lesson(2, D), Content::Ai, &[0], "", 5).is_empty());
+        assert_eq!(m.rules.len(), 1);
+        assert_eq!((m.rules[0].supports.len(), m.rules[0].last_seen), (1, 5));
+        let v = verdicts(&[], &[], &[0]);
+        apply(&mut m, &v, &lesson(3, D), Content::Ai, &[0], "", 5);
+        assert_eq!(m.rules.len(), 1, "an active rule leaves by the user only");
+    }
+
+    #[test]
+    fn a_pending_rule_is_retired_by_the_judge() {
+        let mut m = Memory {
+            rules: vec![rule(0, PUIS, Content::Ai), rule(1, "Tutoyer.", Content::Ai)],
+            next_rule_id: 2,
+            ..Default::default()
+        };
+        m.rules[1].by_user = true;
+        apply(
+            &mut m,
+            &verdicts(&[], &[], &[0, 1]),
+            &lesson(2, 0),
+            Content::Ai,
+            &[0, 1],
+            "",
+            0,
+        );
+        let ids: Vec<u64> = m.rules.iter().map(|r| r.id).collect();
+        assert_eq!(ids, vec![1], "by_user rules are never retired");
+        assert!(m.refused_rules.is_empty(), "retired, not refused");
+    }
+
+    #[test]
+    fn a_rule_quoting_the_text_is_refused() {
+        let dictated = "on se voit jeudi à quatorze heures au bureau";
+        let mut m = Memory::default();
+        let quote = "Écrire « on se voit jeudi à quatorze heures ».";
+        apply(
+            &mut m,
+            &verdicts(&[quote], &[], &[]),
+            &lesson(1, 0),
+            Content::Ai,
+            &[],
+            dictated,
+            0,
+        );
+        assert!(m.rules.is_empty());
+        let five = "Préférer « se voit jeudi à quatorze » au futur.";
+        apply(
+            &mut m,
+            &verdicts(&[five], &[], &[]),
+            &lesson(1, 0),
+            Content::Ai,
+            &[],
+            dictated,
+            0,
+        );
+        assert_eq!(m.rules.len(), 1);
+    }
+
+    #[test]
+    fn a_long_or_empty_rule_is_refused() {
+        let mut m = Memory::default();
+        let long = "a ".repeat(RULE_CHARS);
+        apply(
+            &mut m,
+            &verdicts(&[&long, " ", "« »"], &[], &[]),
+            &lesson(1, 0),
+            Content::Ai,
+            &[],
+            "",
+            0,
+        );
+        assert!(m.rules.is_empty());
+    }
+
+    #[test]
+    fn a_refused_rule_never_returns() {
+        let mut m = Memory::default();
+        apply(
+            &mut m,
+            &verdicts(&[PUIS], &[], &[]),
+            &lesson(1, 0),
+            Content::Ai,
+            &[],
+            "",
+            0,
+        );
+        refuse(&mut m, 0);
+        assert!(m.rules.is_empty());
+        assert_eq!(m.refused_rules, vec![(Content::Ai, normalized(PUIS))]);
+        let paraphrase = "ecrire PUIS plutot que et ensuite";
+        apply(
+            &mut m,
+            &verdicts(&[paraphrase], &[], &[]),
+            &lesson(2, 0),
+            Content::Ai,
+            &[],
+            "",
+            0,
+        );
+        assert!(m.rules.is_empty());
+        apply(
+            &mut m,
+            &verdicts(&[paraphrase], &[], &[]),
+            &lesson(2, 0),
+            Content::Email,
+            &[],
+            "",
+            0,
+        );
+        assert_eq!(m.rules.len(), 1, "refused in its category only");
+    }
+
+    #[test]
+    fn a_rule_refused_during_the_call_stays_refused() {
+        let mut m = Memory::default();
+        for _ in 0..8 {
+            m.next_rule_id += 1;
+        }
+        apply(
+            &mut m,
+            &verdicts(&[PUIS], &[], &[]),
+            &lesson(1, 0),
+            Content::Ai,
+            &[],
+            "",
+            0,
+        );
+        assert_eq!(m.rules[0].id, 8);
+        refuse(&mut m, 8);
+        let late = verdicts(&[PUIS], &[8], &[]);
+        apply(&mut m, &late, &lesson(2, 0), Content::Ai, &[8], "", 0);
+        assert!(m.rules.is_empty());
+        apply(
+            &mut m,
+            &verdicts(&["Tutoyer."], &[], &[]),
+            &lesson(3, 0),
+            Content::Ai,
+            &[],
+            "",
+            0,
+        );
+        assert_eq!(m.rules[0].id, 9, "an id is never reused");
+    }
+
+    #[test]
+    fn an_unknown_id_is_ignored() {
+        let mut m = Memory {
+            rules: vec![rule(0, PUIS, Content::Ai)],
+            next_rule_id: 1,
+            ..Default::default()
+        };
+        // Not shown to the judge: neither supported nor retired.
+        apply(
+            &mut m,
+            &verdicts(&[], &[0, 99], &[0, 42]),
+            &lesson(1, 0),
+            Content::Ai,
+            &[],
+            "",
+            0,
+        );
+        assert_eq!(m.rules.len(), 1);
+        assert!(m.rules[0].supports.is_empty());
+    }
+
+    #[test]
+    fn a_full_category_creates_only_by_dropping_a_pending_rule() {
+        let mut m = Memory::default();
+        for i in 0..RULES_PER_CATEGORY as u64 {
+            let mut r = rule(i, &format!("Règle {i}."), Content::Ai);
+            r.last_seen = i as i64;
+            r.by_user = i > 0;
+            m.rules.push(r);
+        }
+        m.next_rule_id = RULES_PER_CATEGORY as u64;
+        apply(
+            &mut m,
+            &verdicts(&[PUIS], &[], &[]),
+            &lesson(1, 0),
+            Content::Ai,
+            &[],
+            "",
+            0,
+        );
+        assert!(
+            m.rules.iter().all(|r| r.id != 0),
+            "the pending rule made room"
+        );
+        assert_eq!(m.rules.len(), RULES_PER_CATEGORY);
+        // Only kept rules left: nothing is created.
+        keep(&mut m, RULES_PER_CATEGORY as u64);
+        apply(
+            &mut m,
+            &verdicts(&["Tutoyer."], &[], &[]),
+            &lesson(2, 0),
+            Content::Ai,
+            &[],
+            "",
+            0,
+        );
+        assert!(m.rules.iter().all(|r| r.rule != "Tutoyer."));
+    }
+
+    #[test]
+    fn supports_are_capped() {
+        let mut m = Memory::default();
+        apply(
+            &mut m,
+            &verdicts(&[PUIS], &[], &[]),
+            &lesson(0, 0),
+            Content::Ai,
+            &[],
+            "",
+            0,
+        );
+        for i in 1..=SUPPORTS_KEPT as i64 {
+            apply(
+                &mut m,
+                &verdicts(&[], &[0], &[]),
+                &lesson(i, 0),
+                Content::Ai,
+                &[0],
+                "",
+                0,
+            );
+        }
+        assert_eq!(m.rules[0].supports.len(), SUPPORTS_KEPT);
+        assert_eq!(m.rules[0].supports[0].history_id, 1, "the oldest leaves");
+    }
+
+    #[test]
+    fn a_lesson_without_a_dictation_teaches_nothing() {
+        let mut m = Memory::default();
+        let mut l = lesson(1, 0);
+        l.history_id = None;
+        assert!(apply(
+            &mut m,
+            &verdicts(&[PUIS], &[], &[]),
+            &l,
+            Content::Ai,
+            &[],
+            "",
+            0
+        )
+        .is_empty());
+        assert!(m.rules.is_empty());
+    }
+
+    #[test]
+    fn keeping_a_rule_activates_it() {
+        let mut m = Memory {
+            rules: vec![rule(0, PUIS, Content::Ai)],
+            ..Default::default()
+        };
+        keep(&mut m, 0);
+        assert!(m.rules[0].by_user && m.rules[0].active());
+        apply(
+            &mut m,
+            &verdicts(&[], &[], &[0]),
+            &lesson(1, 0),
+            Content::Ai,
+            &[0],
+            "",
+            0,
+        );
+        assert_eq!(m.rules.len(), 1);
+    }
+}
