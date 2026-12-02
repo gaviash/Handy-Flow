@@ -11,6 +11,8 @@ pub(crate) const ACTIVE_AT: usize = 3;
 pub(crate) const RULE_CHARS: usize = 160;
 pub(crate) const RULES_PER_CATEGORY: usize = 12;
 pub(crate) const SUPPORTS_KEPT: usize = 10;
+/// New rules one reply may create: a runaway reply can't empty a category.
+pub(crate) const MAX_NEW_PER_REPLY: usize = 3;
 /// What the rewrite gets of a category's rules, at most.
 pub(crate) const SENT_CHARS: usize = 600;
 /// Refused rules shown to the judge, the latest of the category.
@@ -276,7 +278,7 @@ pub(crate) fn apply(
             None => fresh.push(text),
         }
     }
-    for text in fresh {
+    for text in fresh.into_iter().take(MAX_NEW_PER_REPLY) {
         // Two new rules alike in one reply: the second supports the first.
         let key = normalized(text);
         if let Some(r) = m
@@ -887,6 +889,38 @@ mod tests {
             0,
         );
         assert!(m.rules.iter().all(|r| r.rule != "Tutoyer."));
+    }
+
+    /// Final review: a runaway reply can't empty a full category at once.
+    #[test]
+    fn one_reply_creates_three_rules_at_most() {
+        let mut m = Memory::default();
+        for i in 0..RULES_PER_CATEGORY as u64 {
+            let mut r = rule(i, &format!("Règle {i}."), Content::Ai);
+            r.last_seen = i as i64;
+            m.rules.push(r);
+        }
+        m.next_rule_id = RULES_PER_CATEGORY as u64;
+        let many: Vec<String> = (0..12)
+            .map(|i| format!("Nouvelle règle numéro {i}."))
+            .collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        apply(
+            &mut m,
+            &verdicts(&many, &[], &[]),
+            &lesson(1, 0),
+            Content::Ai,
+            &[],
+            "",
+            // Later than every old rule: the new ones are never the oldest.
+            100,
+        );
+        let old = m
+            .rules
+            .iter()
+            .filter(|r| r.id < RULES_PER_CATEGORY as u64)
+            .count();
+        assert_eq!(old, RULES_PER_CATEGORY - MAX_NEW_PER_REPLY);
     }
 
     #[test]

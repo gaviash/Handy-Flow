@@ -24,6 +24,9 @@ export function useLearning() {
   const [rules, setRules] = useState<StyleRuleView[]>([]);
   // The last read of the style rules failed: the list shown may be stale.
   const [rulesFailed, setRulesFailed] = useState(false);
+  // Counts the reads of the rules, failed ones too: what a pending focus
+  // waits for.
+  const [rulesRead, setRulesRead] = useState(0);
   const [stats, setStats] = useState<LearningStats | null>(null);
   const refresh = () =>
     Promise.all([
@@ -44,7 +47,8 @@ export function useLearning() {
           setRules(r);
           setRulesFailed(false);
         })
-        .catch(() => setRulesFailed(true)),
+        .catch(() => setRulesFailed(true))
+        .finally(() => setRulesRead((n) => n + 1)),
       commands.getLearningStats().then(setStats),
     ]);
   useEffect(() => {
@@ -56,7 +60,7 @@ export function useLearning() {
       unlisten.then((f) => f());
     };
   }, []);
-  return { rows, failed, rules, rulesFailed, stats, refresh };
+  return { rows, failed, rules, rulesFailed, rulesRead, stats, refresh };
 }
 
 type Learning = ReturnType<typeof useLearning>;
@@ -94,6 +98,7 @@ const groupOf = (c: Content): Content => (c === "code" ? "ai" : c);
 export const StyleRules: React.FC<Learning> = ({
   rules,
   rulesFailed,
+  rulesRead,
   refresh,
 }) => {
   const { t } = useTranslation();
@@ -108,6 +113,11 @@ export const StyleRules: React.FC<Learning> = ({
   const blockRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (focusNext === null) return;
+    // Read again but failed: the list didn't change, nothing to move to.
+    if (rulesFailed) {
+      setFocusNext(null);
+      return;
+    }
     const next =
       (focusNext !== "block" &&
         document.querySelector<HTMLButtonElement>(
@@ -116,7 +126,7 @@ export const StyleRules: React.FC<Learning> = ({
       blockRef.current;
     next?.focus();
     setFocusNext(null);
-  }, [rules]);
+  }, [rulesRead]);
   const act = async (
     call: () => Promise<{ status: "ok" | "error" }>,
     focus: number | "block",
