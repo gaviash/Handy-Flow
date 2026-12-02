@@ -790,6 +790,7 @@ pub fn run(cli_args: CliArgs) {
             learning::commands::correct_from_history,
             learning::commands::get_style_rules,
             learning::commands::delete_style_rule,
+            learning::commands::keep_style_rule,
             commands::transcription::change_asr_context_setting,
             commands::transcription::get_asr_support,
             cloud_asr::change_cloud_asr_setting,

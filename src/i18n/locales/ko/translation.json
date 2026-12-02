@@ -1039,7 +1039,28 @@
           "description": "Handy Flow가 수정 내용에서 배운 표현 선호로, 다음 받아쓰기에 적용됩니다.",
           "empty": "아직 규칙이 없습니다.",
           "clear": "Clear All",
-          "confirmClear": "Clear all style rules?"
+          "confirmClear": "Clear all style rules?",
+          "categories": {
+            "email": "Email",
+            "work_chat": "Work",
+            "personal_chat": "Personal",
+            "ai": "AI and code",
+            "document": "Document",
+            "other": "Other"
+          },
+          "state": {
+            "active": "Active",
+            "pending": "Pending",
+            "kept": "Kept by you"
+          },
+          "supports_one": "Supported by {{count}} dictation",
+          "supports_other": "Supported by {{count}} dictations",
+          "keepRule": "Keep {{rule}}",
+          "removeRule": "Remove {{rule}}",
+          "keep": "Keep",
+          "remove": "Remove",
+          "help": "Remove: this wording will be blocked. Clear All: rules and waiting lessons go; blocked wordings stay blocked.",
+          "actionError": "Couldn't save the change to this rule"
         },
         "asr": {
           "label": "받아쓰기 컨텍스트",
