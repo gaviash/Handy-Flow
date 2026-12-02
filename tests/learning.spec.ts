@@ -272,6 +272,69 @@ test("a read failing late doesn't take the focus a removal waits for", async ({
   ).toBeFocused();
 });
 
+test("a removal shows even when a later read never answers", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, {
+    results: { get_style_rules: STYLE_RULES },
+  });
+  await holdStyleReads(page);
+  await openLearning(page, "Style rules");
+  const vouvoyer = page.getByRole("button", { name: "Remove Vouvoyer." });
+  await expect(vouvoyer).toBeVisible();
+  await page.evaluate(() => ((window as any).__hold = true));
+  await vouvoyer.click();
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(0);
+  const mine = await heldReads(page);
+  // A read asked after the removal's, which never answers.
+  await mock.emit("learning-changed", null);
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(mine);
+  await page.evaluate(
+    (mine) =>
+      (window as any).__held
+        .slice(0, mine)
+        .forEach((h: { ok: () => void }) => h.ok()),
+    mine,
+  );
+  await expect(vouvoyer).toHaveCount(0);
+  await expect(
+    page.getByRole("button", {
+      name: "Remove Écrire « puis » plutôt que « et ensuite ».",
+    }),
+  ).toBeFocused();
+});
+
+test("an older read answered last doesn't undo a newer one", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, {
+    results: { get_style_rules: STYLE_RULES },
+  });
+  await holdStyleReads(page);
+  await openLearning(page, "Style rules");
+  const vouvoyer = page.getByRole("button", { name: "Remove Vouvoyer." });
+  await expect(vouvoyer).toBeVisible();
+  await page.evaluate(() => ((window as any).__hold = true));
+  await mock.emit("learning-changed", null);
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(0);
+  await page.waitForTimeout(200);
+  const older = await heldReads(page);
+  // A change made elsewhere (the judge, Undo), then its own read.
+  await page.evaluate(() =>
+    (window as any).__TAURI_INTERNALS__.invoke("delete_style_rule", { id: 0 }),
+  );
+  await mock.emit("learning-changed", null);
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(older);
+  await page.evaluate(async (older) => {
+    const held = (window as any).__held;
+    held.slice(older).forEach((h: { ok: () => void }) => h.ok());
+    await new Promise((r) => setTimeout(r, 200));
+    held.slice(0, older).forEach((h: { ok: () => void }) => h.ok());
+    await new Promise((r) => setTimeout(r, 200));
+  }, older);
+  await expect(vouvoyer).toHaveCount(0);
+});
+
 test("style rules not read yet are not shown as none", async ({ page }) => {
   await mockTauri(page, { results: { get_style_rules: [] } });
   await holdStyleReads(page, true);
