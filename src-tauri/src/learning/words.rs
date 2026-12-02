@@ -743,7 +743,7 @@ pub(super) fn same_term(a: &str, b: &str) -> bool {
 pub enum LearnedNews {
     Word { term: String, heard: String },
     Form { term: String, heard: String },
-    Rule { rule: String },
+    Rule { id: u64, rule: String },
 }
 
 impl LearnedNews {
@@ -751,7 +751,7 @@ impl LearnedNews {
     pub fn label(&self) -> &str {
         match self {
             Self::Word { term, .. } | Self::Form { term, .. } => term,
-            Self::Rule { rule } => rule,
+            Self::Rule { rule, .. } => rule,
         }
     }
 }

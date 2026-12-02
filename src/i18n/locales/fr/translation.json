@@ -1036,10 +1036,31 @@
         "stats": "30 derniers jours : {{observed}} corrections observées · {{learned}} mots appris · {{pending}} en attente · {{rejected}} refusés",
         "rules": {
           "label": "Règles de style",
-          "description": "Préférences de formulation tirées de vos corrections, appliquées à vos prochaines dictées.",
+          "description": "Préférences d'écriture générales tirées de vos corrections, pour chaque type d'application. Une règle s'applique dès que 3 dictées sur 2 jours différents la montrent.",
           "empty": "Aucune règle pour l'instant.",
           "clear": "Tout effacer",
-          "confirmClear": "Effacer toutes les règles de style ?"
+          "confirmClear": "Effacer toutes les règles de style ?",
+          "categories": {
+            "email": "Mail",
+            "work_chat": "Travail",
+            "personal_chat": "Perso",
+            "ai": "IA et code",
+            "document": "Document",
+            "other": "Autre"
+          },
+          "state": {
+            "active": "Active",
+            "pending": "En attente",
+            "kept": "Gardée par vous"
+          },
+          "supports_one": "Appuyée par {{count}} dictée",
+          "supports_other": "Appuyée par {{count}} dictées",
+          "keepRule": "Garder {{rule}}",
+          "removeRule": "Retirer {{rule}}",
+          "keep": "Garder",
+          "remove": "Retirer",
+          "help": "Retirer : cette formulation sera bloquée. Tout effacer : les règles et les leçons en attente partent, les formulations bloquées le restent.",
+          "actionError": "La modification de cette règle n'a pas pu être enregistrée"
         },
         "asr": {
           "label": "Contexte de transcription",

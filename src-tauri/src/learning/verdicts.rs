@@ -13,9 +13,10 @@ use super::words::{
 };
 
 /// The judge's answer to `l`, kept only once saved: its verdicts applied and
-/// the lesson gone, together. `None` when the lesson was answered or cleared
-/// since it was asked (its verdicts would bring cleared rules back), or when
-/// the save failed (the lesson stays for the next start).
+/// the lesson gone, together. `None`, with nothing written, when the lesson
+/// was answered or cleared since it was asked (its verdicts would bring
+/// cleared rules back) or `allowed` no longer holds (checked under the lock);
+/// `None` too when the save failed (the lesson stays for the next start).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn answer_lesson(
     m: &mut Memory,
@@ -25,15 +26,21 @@ pub(crate) fn answer_lesson(
     sent: &[u64],
     dictated: &str,
     now: i64,
+    allowed: impl FnOnce() -> bool,
     save: impl FnOnce(&mut Memory) -> Result<(), String>,
 ) -> Option<Vec<LearnedNews>> {
+    if !m.lessons.iter().any(|x| x.is(l)) || !allowed() {
+        return None;
+    }
     change_saved(
         m,
-        |m| answered(m, l).then(|| super::style::apply(m, v, l, category, sent, dictated, now)),
+        |m| {
+            answered(m, l);
+            super::style::apply(m, v, l, category, sent, dictated, now)
+        },
         save,
     )
     .ok()
-    .flatten()
 }
 
 /// [`answer_lesson`], then the announcement of what became usable.
@@ -46,10 +53,23 @@ pub fn record_verdicts(
     dictated: &str,
 ) -> Option<Vec<LearnedNews>> {
     let now = chrono::Utc::now().timestamp();
+    // Settings and History only: never the memory lock, held here.
+    let allowed = || {
+        crate::judge::judge_allowed(&crate::settings::get_settings(app))
+            && super::lesson_open(app, lesson)
+    };
     let news = with_memory(app, |m| {
-        answer_lesson(m, lesson, verdicts, category, sent, dictated, now, |m| {
-            save(app, m)
-        })
+        answer_lesson(
+            m,
+            lesson,
+            verdicts,
+            category,
+            sent,
+            dictated,
+            now,
+            allowed,
+            |m| save(app, m),
+        )
     })?;
     if !news.is_empty() {
         log::info!("Learning: the judge made {} rule(s) usable", news.len());
@@ -966,13 +986,49 @@ mod tests {
         let mut m = Memory::default();
         let l = lesson(Some(1));
         let ai = crate::context::Content::Ai;
-        // Never kept, or cleared since: nothing is written.
-        assert!(
-            answer_lesson(&mut m, &l, &create("Tutoyer."), ai, &[], "", 0, |_| Ok(())).is_none()
-        );
+        let no_save = |_: &mut Memory| -> Result<(), String> { panic!("nothing to save") };
+        // Never kept, or cleared since: nothing is written, nor saved.
+        assert!(answer_lesson(
+            &mut m,
+            &l,
+            &create("Tutoyer."),
+            ai,
+            &[],
+            "",
+            0,
+            || true,
+            no_save
+        )
+        .is_none());
         assert!(m.rules.is_empty());
+        // Learning switched off, or the app excluded, while the answer came.
         m.lessons.push(l.clone());
-        let news = answer_lesson(&mut m, &l, &create("Tutoyer."), ai, &[], "", 0, |_| Ok(()));
+        assert!(answer_lesson(
+            &mut m,
+            &l,
+            &create("Tutoyer."),
+            ai,
+            &[],
+            "",
+            0,
+            || false,
+            no_save
+        )
+        .is_none());
+        assert!(m.rules.is_empty() && m.lessons.len() == 1);
+        m.lessons.clear();
+        m.lessons.push(l.clone());
+        let news = answer_lesson(
+            &mut m,
+            &l,
+            &create("Tutoyer."),
+            ai,
+            &[],
+            "",
+            0,
+            || true,
+            |_| Ok(()),
+        );
         assert_eq!(news, Some(Vec::new()));
         assert!(m.lessons.is_empty() && m.rules.len() == 1);
     }
@@ -985,9 +1041,17 @@ mod tests {
             ..Default::default()
         };
         let ai = crate::context::Content::Ai;
-        let out = answer_lesson(&mut m, &l, &create("Tutoyer."), ai, &[], "", 0, |_| {
-            Err("disk full".into())
-        });
+        let out = answer_lesson(
+            &mut m,
+            &l,
+            &create("Tutoyer."),
+            ai,
+            &[],
+            "",
+            0,
+            || true,
+            |_| Err("disk full".into()),
+        );
         assert!(out.is_none());
         assert_eq!(m.lessons, vec![l]);
         assert!(m.rules.is_empty());
@@ -1001,7 +1065,17 @@ mod tests {
             ..Default::default()
         };
         let ai = crate::context::Content::Ai;
-        let out = answer_lesson(&mut m, &l, &create("Tutoyer."), ai, &[], "", 0, |_| Ok(()));
+        let out = answer_lesson(
+            &mut m,
+            &l,
+            &create("Tutoyer."),
+            ai,
+            &[],
+            "",
+            0,
+            || true,
+            |_| Ok(()),
+        );
         assert_eq!(out, Some(Vec::new()));
         assert!(m.lessons.is_empty() && m.rules.is_empty());
     }

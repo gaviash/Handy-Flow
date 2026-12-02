@@ -47,8 +47,10 @@ pub(crate) fn style_category(content: Content, terminal: bool) -> Content {
 
 /// Words lowercased, without accents or punctuation.
 fn words_of(text: &str) -> Vec<String> {
+    // A decomposed accent (e + U+0301) is dropped like a composed one.
     let folded: String = text
         .chars()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
         .flat_map(char::to_lowercase)
         .map(crate::audio_toolkit::text::fold_accent)
         .collect();
@@ -101,14 +103,16 @@ pub(crate) fn judge_view(m: &Memory, category: Content) -> (Vec<(u64, String)>, 
         .filter(|r| r.category == category)
         .map(|r| (r.id, r.rule.clone()))
         .collect();
-    let refused: Vec<String> = m
+    let mut refused: Vec<String> = m
         .refused_rules
         .iter()
+        .rev()
         .filter(|(c, _)| *c == category)
+        .take(REFUSED_SENT)
         .map(|(_, r)| r.clone())
         .collect();
-    let skip = refused.len().saturating_sub(REFUSED_SENT);
-    (rules, refused.into_iter().skip(skip).collect())
+    refused.reverse();
+    (rules, refused)
 }
 
 /// Sentence spans of `text`: a sentence ends at a line break, or at `.`,
@@ -183,6 +187,7 @@ fn support(r: &mut StyleRule, l: &Lesson, history_id: i64, now: i64) -> Option<L
     r.active().then(|| {
         r.ever_active = true;
         LearnedNews::Rule {
+            id: r.id,
             rule: r.rule.clone(),
         }
     })
@@ -221,6 +226,19 @@ pub(crate) fn apply(
         return Vec::new();
     };
     let mut news = Vec::new();
+    // Only rules the judge was shown, still there: one deleted or refused
+    // during the call never comes back.
+    for id in v.reinforce.iter().filter(|id| sent.contains(id)) {
+        if let Some(r) = m.rules.iter_mut().find(|r| r.id == *id) {
+            news.extend(support(r, l, history_id, now));
+        }
+    }
+    for id in v.retire.iter().filter(|id| sent.contains(id)) {
+        m.rules
+            .retain(|r| r.id != *id || r.ever_active || r.by_user);
+    }
+    // New rules last: a full category makes room only after the rules this
+    // reply supports or retires (Codex review of task 1).
     for text in &v.create {
         let text = text.trim();
         let key = normalized(text);
@@ -257,17 +275,6 @@ pub(crate) fn apply(
             ever_active: false,
         });
     }
-    // Only rules the judge was shown, still there: one deleted or refused
-    // during the call never comes back.
-    for id in v.reinforce.iter().filter(|id| sent.contains(id)) {
-        if let Some(r) = m.rules.iter_mut().find(|r| r.id == *id) {
-            news.extend(support(r, l, history_id, now));
-        }
-    }
-    for id in v.retire.iter().filter(|id| sent.contains(id)) {
-        m.rules
-            .retain(|r| r.id != *id || r.ever_active || r.by_user);
-    }
     news
 }
 
@@ -280,6 +287,51 @@ pub(crate) fn refuse(m: &mut Memory, id: u64) {
     let refused = (r.category, normalized(&r.rule));
     if !m.refused_rules.contains(&refused) {
         m.refused_rules.push(refused);
+    }
+}
+
+/// Dictation `history_id` was deleted by the user: it supports nothing any
+/// more (the retention's deletions keep their supports, plan 5 C3).
+pub(crate) fn drop_supports_of(m: &mut Memory, history_id: i64) {
+    for r in &mut m.rules {
+        r.supports.retain(|s| s.history_id != history_id);
+    }
+}
+
+/// How Settings shows a rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleState {
+    Active,
+    Pending,
+    // Kept by the user.
+    Kept,
+}
+
+/// A style rule as Settings lists it.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, specta::Type)]
+pub struct StyleRuleView {
+    pub id: u64,
+    pub rule: String,
+    pub category: Content,
+    pub state: RuleState,
+    /// Dictations that showed it (the latest [`SUPPORTS_KEPT`]).
+    pub supports: u32,
+}
+
+pub(crate) fn view(r: &StyleRule) -> StyleRuleView {
+    StyleRuleView {
+        id: r.id,
+        rule: r.rule.clone(),
+        category: r.category,
+        state: if r.by_user {
+            RuleState::Kept
+        } else if r.active() {
+            RuleState::Active
+        } else {
+            RuleState::Pending
+        },
+        supports: r.supports.len() as u32,
     }
 }
 
@@ -528,7 +580,13 @@ mod tests {
         let again = verdicts(&[], &[0], &[]);
         assert!(apply(&mut m, &again, &lesson(2, 10), Content::Ai, &[0], "a b", 10).is_empty());
         let news = apply(&mut m, &again, &lesson(3, D), Content::Ai, &[0], "a b", D);
-        assert_eq!(news, vec![LearnedNews::Rule { rule: PUIS.into() }]);
+        assert_eq!(
+            news,
+            vec![LearnedNews::Rule {
+                id: 0,
+                rule: PUIS.into()
+            }]
+        );
         assert!(m.rules[0].active() && m.rules[0].ever_active);
         // The same text created again counts as support, in its category only.
         let mut m = Memory::default();
@@ -840,6 +898,116 @@ mod tests {
         )
         .is_empty());
         assert!(m.rules.is_empty());
+    }
+
+    /// Codex review of task 1: a full category makes room only after the
+    /// reply's supports, so the rule it completes is never the one evicted.
+    #[test]
+    fn a_full_category_supports_before_making_room() {
+        let mut m = Memory::default();
+        for i in 0..RULES_PER_CATEGORY as u64 {
+            let mut r = rule(i, &format!("Règle {i}."), Content::Ai);
+            r.last_seen = i as i64;
+            r.by_user = i > 1;
+            m.rules.push(r);
+        }
+        m.rules[0].supports = vec![
+            Support {
+                history_id: 1,
+                at: 0,
+            },
+            Support {
+                history_id: 2,
+                at: D,
+            },
+        ];
+        m.next_rule_id = RULES_PER_CATEGORY as u64;
+        let v = verdicts(&[PUIS], &[0], &[]);
+        let news = apply(&mut m, &v, &lesson(3, D), Content::Ai, &[0], "", D);
+        assert_eq!(news.len(), 1, "rule 0 got its third dictation");
+        let ids: Vec<u64> = m.rules.iter().map(|r| r.id).collect();
+        assert!(ids.contains(&0) && !ids.contains(&1), "{ids:?}");
+        assert!(m.rules.iter().any(|r| r.rule == PUIS));
+    }
+
+    #[test]
+    fn a_decomposed_accent_is_the_same_word() {
+        let composed = "Départ mardi avant midi au bureau";
+        let decomposed = "De\u{301}part mardi avant midi au bureau";
+        assert_eq!(normalized(composed), normalized(decomposed));
+        let mut m = Memory::default();
+        let quote = format!("Écrire « {decomposed} ».");
+        apply(
+            &mut m,
+            &verdicts(&[&quote], &[], &[]),
+            &lesson(1, 0),
+            Content::Ai,
+            &[],
+            composed,
+            0,
+        );
+        assert!(m.rules.is_empty());
+    }
+
+    #[test]
+    fn the_rule_budget_counts_every_rule() {
+        let active = |id: u64| {
+            let mut r = rule(id, &format!("{id}{}", "r".repeat(159)), Content::Ai);
+            r.by_user = true;
+            r
+        };
+        let m = Memory {
+            rules: (0..4).map(active).collect(),
+            ..Default::default()
+        };
+        assert_eq!(rules_for(&m, Content::Ai).len(), 3, "4 × 160 > 600");
+    }
+
+    #[test]
+    fn deleting_a_dictation_removes_its_support() {
+        let s = |history_id, at| Support { history_id, at };
+        let mut active = rule(0, PUIS, Content::Ai);
+        active.supports = vec![s(1, 0), s(2, 0), s(3, D)];
+        active.ever_active = true;
+        let mut mine = rule(1, "Tutoyer.", Content::Ai);
+        mine.by_user = true;
+        mine.supports = vec![s(3, D)];
+        let mut m = Memory {
+            rules: vec![active, mine],
+            ..Default::default()
+        };
+        drop_supports_of(&mut m, 3);
+        assert!(!m.rules[0].active(), "under 3 dictations: pending again");
+        assert_eq!(m.rules[0].supports.len(), 2);
+        assert!(m.rules[1].active() && m.rules[1].supports.is_empty());
+        let before = m.clone().rules;
+        drop_supports_of(&mut m, 3);
+        assert_eq!(m.rules, before);
+    }
+
+    #[test]
+    fn a_rule_view_says_its_state() {
+        let mut r = rule(4, PUIS, Content::Email);
+        r.supports = vec![Support {
+            history_id: 1,
+            at: 0,
+        }];
+        let v = view(&r);
+        assert_eq!(
+            (v.id, v.state, v.supports, v.category),
+            (4, RuleState::Pending, 1, Content::Email)
+        );
+        r.supports.push(Support {
+            history_id: 2,
+            at: 0,
+        });
+        r.supports.push(Support {
+            history_id: 3,
+            at: D,
+        });
+        assert_eq!(view(&r).state, RuleState::Active);
+        r.by_user = true;
+        assert_eq!(view(&r).state, RuleState::Kept);
     }
 
     #[test]

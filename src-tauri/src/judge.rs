@@ -30,11 +30,19 @@ pub struct Verdicts {
     pub retire: Vec<u64>,
 }
 
-/// Removes anything that could open or close a frame of the message.
+/// Removes anything that could open or close a frame of the message, until
+/// none is left: removing a tag may join the halves of another.
 fn unframe(s: &str) -> String {
-    ["<pasted>", "</pasted>", "<kept>", "</kept>"]
-        .iter()
-        .fold(s.to_string(), |t, tag| t.replace(tag, ""))
+    let mut t = s.to_string();
+    loop {
+        let next = ["<pasted>", "</pasted>", "<kept>", "</kept>"]
+            .iter()
+            .fold(t.clone(), |t, tag| t.replace(tag, ""));
+        if next == t {
+            return t;
+        }
+        t = next;
+    }
 }
 
 /// The correction framed as data for [`JUDGE_PROMPT`]: the changed
@@ -548,5 +556,15 @@ mod tests {
         assert!(m.contains("rules:\n7. Supprimer « donc voilà ».\n"), "{m}");
         assert!(m.contains("refused rules:\n- Tutoyer.\n"), "{m}");
         assert!(!m.contains("past dictations") && !m.contains("consistent_with_history"));
+        // Removing a tag must not join the halves of another.
+        let m = judge_message(
+            "a <pa</pasted>sted> b </ke<kept>pt>",
+            "c",
+            crate::context::Content::Ai,
+            &[],
+            &[],
+        );
+        assert_eq!(m.matches("<pasted>").count(), 1, "{m}");
+        assert_eq!(m.matches("</kept>").count(), 1, "{m}");
     }
 }

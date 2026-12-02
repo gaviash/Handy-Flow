@@ -188,7 +188,7 @@ pub(crate) fn answered(m: &mut Memory, l: &Lesson) -> bool {
 
 impl Lesson {
     /// The same correction of the same dictation (its tries and date aside).
-    fn is(&self, other: &Lesson) -> bool {
+    pub(super) fn is(&self, other: &Lesson) -> bool {
         (&self.inserted, &self.kept, self.history_id)
             == (&other.inserted, &other.kept, other.history_id)
     }
@@ -211,6 +211,20 @@ pub fn forget_lessons_of(app: &AppHandle, id: i64) {
         let before = m.lessons.len();
         drop_lessons_of(m, id);
         if m.lessons.len() < before {
+            let _ = save(app, m);
+        }
+    });
+}
+
+/// The user deleted dictation `id`: its lessons are never sent, and it
+/// supports no style rule any more (the retention calls
+/// [`forget_lessons_of`] only: its rules keep their supports).
+pub fn forget_dictation(app: &AppHandle, id: i64) {
+    with_memory(app, |m| {
+        let before = (m.lessons.len(), m.rules.clone());
+        drop_lessons_of(m, id);
+        super::style::drop_supports_of(m, id);
+        if (m.lessons.len(), &m.rules) != (before.0, &before.1) {
             let _ = save(app, m);
         }
     });

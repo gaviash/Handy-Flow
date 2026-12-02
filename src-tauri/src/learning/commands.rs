@@ -7,7 +7,7 @@ use tauri::AppHandle;
 
 use super::store::{
     change_saved, clear_rules, forget_all, forget_one, save, stats, with_memory, Learned,
-    LearningStats, StyleRule, WordKind,
+    LearningStats, WordKind,
 };
 use super::words::{
     add_manual, add_saved, common_forms, drop_forms, expires_at, format_word_list, has_separator,
@@ -228,26 +228,25 @@ pub fn delete_learned_word(app: AppHandle, term: String) -> Result<(), String> {
 
 #[tauri::command]
 #[specta::specta]
-pub fn get_style_rules(app: AppHandle) -> Vec<StyleRule> {
-    with_memory(&app, |m| m.rules.clone())
+pub fn get_style_rules(app: AppHandle) -> Vec<super::StyleRuleView> {
+    with_memory(&app, |m| m.rules.iter().map(super::style::view).collect())
 }
 
 #[tauri::command]
 #[specta::specta]
-pub fn delete_style_rule(app: AppHandle, rule: String) -> Result<(), String> {
+pub fn delete_style_rule(app: AppHandle, id: u64) -> Result<(), String> {
+    // Removed or undone by the user: refused, never created again (plan 5).
     with_memory(&app, |m| {
-        // Removed by the user: refused, never created again (plan 5).
-        let ids: Vec<u64> = m
-            .rules
-            .iter()
-            .filter(|r| r.rule == rule)
-            .map(|r| r.id)
-            .collect();
-        change_saved(
-            m,
-            |m| ids.iter().for_each(|id| super::style::refuse(m, *id)),
-            |m| save(&app, m),
-        )
+        change_saved(m, |m| super::style::refuse(m, id), |m| save(&app, m))
+    })
+}
+
+/// The user keeps a rule: active, never retired by the judge.
+#[tauri::command]
+#[specta::specta]
+pub fn keep_style_rule(app: AppHandle, id: u64) -> Result<(), String> {
+    with_memory(&app, |m| {
+        change_saved(m, |m| super::style::keep(m, id), |m| save(&app, m))
     })
 }
 
