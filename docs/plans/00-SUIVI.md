@@ -22,10 +22,39 @@
 | **16 — Architecture modulaire, lot 1** | **Exécuté, fusionné dans `main` et publié en 0.3.3 le 29/11.** `learning.rs` (4 638 lignes) devient une façade de 328 lignes et 7 sous-modules : `watch`, `text`, `store`, `words`, `verdicts`, `commands`, `test_support`. Les commandes ASR passent dans `commands::transcription`. Déplacements purs, vérifiés ligne à ligne ; 654 tests Rust identiques, Playwright `learning` 11/11, clippy sans nouvel avertissement. Carte et règle « cœur pur » dans `AGENTS.md`. Commits `e3b102f1..f169a3f8`, relus par Codex (aucune régression ; corrections des plans 4 et 5, de `AGENTS.md` et d'une doc de `Watch` faites ensuite). Point ouvert : `bindings.ts` n'a pas été régénéré (il faut lancer l'app en debug) ; les noms de commandes viennent des noms de fonctions, donc rien ne devrait changer : à confirmer au prochain lancement en debug. |
 | **16 — Architecture modulaire, lot 2** | **Exécuté le 29/11, essayé par toi (« ça a l'air de fonctionner »), fusionné dans `main` et publié en 0.3.3 le 29/11.** `stop()` passe de 902 à 755 lignes : `transcribe_take` (API ou modèle local, attente de l'écran, Échap, repli), `merge_asr_report`, `watch_plan` (décision du suivi, pure) et `follow_paste`. 6 nouveaux tests écrits avant le code ; 660 tests Rust, clippy sans nouvel avertissement. Relu par Codex (aucune régression ; 4 petites corrections faites, dont le temps de collage du journal). Fusion : les 3 corrections claude.ai de `main` (`4ea47c3e`, `b84372a6`, `32397d07`) ont été reportées dans `learning/text.rs` et `learning/watch.rs` ; 666 tests Rust réussis après la fusion. Branche `refactor/plan16-architecture` et son worktree supprimés après la fusion. |
 | **4 — Mots et dictionnaire** | **Code fait (tâches 0 à 6 + page unique « Mots »), fusionné dans `main` et poussé le 01/12 (`d118c4e`). Pas encore publié ni installé.** 764 tests Rust ; Playwright 112 réussis + 26 captures d'écran sans référence Linux (références Windows seulement). Chaque tâche relue par Codex Sol (raisonnement élevé), revue finale de la branche, puis vérifications jusqu'à ne plus rien trouver d'important. **Banc `clef-omni` fait le 01/12. Release 0.3.4 publiée et installée le 01/12 (tâche 7). Tâches 8 et 8 bis codées le 01/12, relues par Codex Sol, fusionnées dans `main` et poussées le 01/12 (`4644c0be` + suivi). Consignes `clef-omni` alignées sur le banc, 6 textes faux effacés, release 0.3.5 publiée et installée le 01/12.** **Essais des plans 3 et 4 validés par toi le 02/12 : plans 3 et 4 terminés.** Labo N6 non lancé (ta décision du 01/12 : pas de Gemma pour l'instant). Voir « Plan 4 : ce qui a été fait ». |
-| **5 — Style appris** | **Plan réécrit le 02/12** (relu par Codex Sol) : apprend seulement des corrections, juge sans raisonnement, règles par catégorie, actives à 3 dictées sur 2 jours. Pourquoi : le juge échoue 11 fois sur 13 (Gemma « High », 45 s), 14 corrections réelles sur 76 textes gardés. Pas encore codé. |
+| **5 — Style appris** | **Fait le 02/12.** Plan réécrit (deux revues Codex Sol), codé en natif sur `feat/style-appris`, chaque tâche relue par Codex Sol ; revue finale par un relecteur Claude Opus neuf, car Codex n'avait plus de crédits. Fusionné dans `main`, release **0.3.6**. 824 tests Rust, Playwright `learning` 30 réussis. Voir « Plan 5 : ce qui a été fait ». |
 | 6 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
 
-Prochain : **plan 5** (`05-STYLE-APPRIS.md`, réécrit le 02/12). Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas.
+Prochain : **plan 6** (`06-PREFERENCES.md`). Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas.
+
+## Plan 5 : ce qui a été fait (02/12)
+
+**Ce qui marche maintenant**
+1. **Le juge répond** : il demande toujours au modèle de ne pas réfléchir (lui et son secours), délai 15 s. Au labo : environ 1 s par réponse, contre 11 délais dépassés sur 13 avant.
+2. **Il n'apprend que de tes corrections**, et ne lit que les phrases modifiées (plus de dictées passées dans sa requête). Une correction qui ne touche que la majuscule du début ou le point final n'est jamais envoyée : c'est l'application qui les décide.
+3. **Règles générales par catégorie** (mail, travail, perso, IA et code, document, autre ; le code et les terminaux comptent comme IA et code). Une règle devient **active à 3 dictées corrigées sur au moins 2 jours**, ou quand tu la gardes. Une règle active une fois ne gagne plus de soutien du juge (la reformulation a pu l'appliquer) et seul toi peux la retirer.
+4. **Garde-fous** : 160 caractères au plus, jamais 6 mots de suite de ton texte, 12 règles par catégorie, 3 créations au plus par réponse, une consigne glissée dans le texte n'est jamais suivie.
+5. **Réglages → Vocabulaire → Règles de style** : les règles par catégorie, leur état (active, en attente, gardée par vous), le nombre de dictées qui les appuient, « Garder » et « Retirer ». « Retirer » et « Annuler » sur l'annonce bloquent cette formulation pour toujours.
+6. **Supprimer une dictée** dans l'historique retire son soutien ; la rétention de 30 jours ne retire rien.
+7. **Reformulation, Polish, transformations** : seules les règles actives de la catégorie partent, 600 caractères au plus ; sans règle active, le message envoyé est identique à la 0.3.5 (test de référence).
+8. Les 7 anciennes règles (trop précises) sont effacées une fois ; tes mots appris ne changent pas.
+
+**Mesure (tâche 3, banc hors dépôt `handy_remastered\bench-style\`)**
+- Labo du juge : 15 cas écrits pour le banc, 15 bons après le garde-fou de la majuscule ; sur tes 16 vraies corrections, 15 « rien à apprendre » et 1 règle prudente.
+- **Méthode A, rejeu** (10 dictées IA et code, ta reformulation Cloudflare Gemma, environ 1 000 neurons) : avec une règle large (« préférer l'impératif »), l'écart avec ce que tu gardes passe de 0,116 à 0,264 ; avec deux règles étroites (« puis », « donc voilà »), de 0,116 à 0,101. Un seul passage, bruité.
+- **Méthode B, observation** (sans quota) : aujourd'hui 16 % de tes dictées sont retouchées (11 sur 67), presque toutes en IA et code.
+- **Méthode retenue : B** pour suivre l'effet dans le temps (gratuite, mesure ce qui compte) ; A seulement pour vérifier une règle précise devenue active. À relancer dans 2 semaines : `python -I observe.py --split <date de la 1re règle active>`.
+
+**Décisions prises en codant**
+- Le rejeu utilise ta vraie reformulation (Cloudflare Gemma) plutôt que Groq.
+- Un fournisseur qui refuserait le champ « sans réflexion » ferait réfléchir le juge jusqu'à son délai de 15 s, puis passer au secours : jamais vu dans ton journal (24 appels), corriger toucherait le client partagé. Laissé.
+- Laissé (niche) : une dictée rendue privée dans les millisecondes avant l'écriture ; un guillemet fermant après « ! » commence la phrase de contexte suivante ; deux retouches éloignées envoient les phrases entre elles (4 000 caractères au plus).
+
+**Écarté du plan (valeur/coût)** : étude initiale de l'historique (paires peu fiables), étude par lots des textes non retouchés (circulaire), « Signaler », « Apprendre de ça » pour le style, extraits de preuve affichés, statistiques de ponctuation, changement des exemples de la reformulation.
+
+**Codex** : à la revue finale, « Your workspace is out of credits ». Il faudra recharger le compte pour les prochains plans.
+
+**Release 0.3.6 et installation (02/12, 14 h 15)** : build `release`, ZIP fait à partir de celui de la 0.3.5 avec seulement l'exe remplacé (54 fichiers), signé, tag `flow-v0.3.6`. Installée dans `Desktop\Handy Flow` ; au démarrage, les 6 leçons en attente (qui expiraient toutes avant) ont reçu leur réponse en 1 à 2 s chacune, 2 règles créées en attente. Les erreurs « Failed to register handy-keys shortcut transform_N » existaient déjà avant (raccourcis de transformation vides). Sauvegarde avant : `backups/handy-flow-20261202-141536/` (exe 0.3.5, `learned.bin`, `history.db`, réglages, clés). **Retour à la 0.3.5** : fermer Handy Flow, recopier l'exe **et** `learned.bin` depuis cette sauvegarde (le style appris depuis est perdu, et les mots appris depuis aussi).
 
 ## À faire sur le PC Windows (plan 4, après le 01/12)
 
