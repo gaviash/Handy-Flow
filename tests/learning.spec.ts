@@ -159,16 +159,7 @@ test("removing the last rule leaves the focus in the block", async ({
     results: { get_style_rules: [STYLE_RULES[0]] },
   });
   // Once removed, the rule is gone from the next read.
-  await page.addInitScript(() => {
-    const ipc = (window as any).__TAURI_INTERNALS__;
-    const invoke = ipc.invoke;
-    let removed = false;
-    ipc.invoke = (cmd: string, args: unknown) => {
-      if (cmd === "delete_style_rule") removed = true;
-      if (cmd === "get_style_rules" && removed) return Promise.resolve([]);
-      return invoke(cmd, args);
-    };
-  });
+  await holdStyleReads(page);
   await openLearning(page, "Style rules");
   await page.getByRole("button", { name: "Remove Vouvoyer." }).click();
   await expect(page.getByText("No rule yet.")).toBeVisible();
@@ -345,6 +336,74 @@ test("a later read failing first doesn't hide a removal", async ({ page }) => {
       name: "Remove Écrire « puis » plutôt que « et ensuite ».",
     }),
   ).toBeFocused();
+});
+
+/** Removes Vouvoyer with its read held, then has a later read asked: both
+ * are held, the removal's first. */
+const removeWithALaterRead = async (
+  page: import("@playwright/test").Page,
+  mock: Awaited<ReturnType<typeof mockTauri>>,
+) => {
+  const vouvoyer = page.getByRole("button", { name: "Remove Vouvoyer." });
+  await expect(vouvoyer).toBeVisible();
+  await page.evaluate(() => ((window as any).__hold = true));
+  await vouvoyer.click();
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(0);
+  const mine = await heldReads(page);
+  await mock.emit("learning-changed", null);
+  await expect.poll(() => heldReads(page)).toBeGreaterThan(mine);
+  return mine;
+};
+
+test("a removal moves the focus even when a later read fails with it", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, {
+    results: { get_style_rules: STYLE_RULES },
+  });
+  await holdStyleReads(page);
+  await openLearning(page, "Style rules");
+  const mine = await removeWithALaterRead(page, mock);
+  // Both settle before React draws again.
+  await page.evaluate((mine) => {
+    const held = (window as any).__held;
+    held.slice(0, mine).forEach((h: { ok: () => void }) => h.ok());
+    held.slice(mine).forEach((h: { fail: () => void }) => h.fail());
+  }, mine);
+  await expect(
+    page.getByRole("button", { name: "Remove Vouvoyer." }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", {
+      name: "Remove Écrire « puis » plutôt que « et ensuite ».",
+    }),
+  ).toBeFocused();
+});
+
+test("a removal whose read fails gives up the focus, whatever comes next", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, {
+    results: { get_style_rules: STYLE_RULES },
+  });
+  await holdStyleReads(page);
+  await openLearning(page, "Style rules");
+  const mine = await removeWithALaterRead(page, mock);
+  await page.evaluate((mine) => {
+    const held = (window as any).__held;
+    held.slice(0, mine).forEach((h: { fail: () => void }) => h.fail());
+    held.slice(mine).forEach((h: { ok: () => void }) => h.ok());
+  }, mine);
+  // The later read's list shows; the focus stays where the user left it.
+  await expect(
+    page.getByRole("button", { name: "Remove Vouvoyer." }),
+  ).toHaveCount(0);
+  await page.waitForTimeout(300);
+  await expect(
+    page.getByRole("button", {
+      name: "Remove Écrire « puis » plutôt que « et ensuite ».",
+    }),
+  ).not.toBeFocused();
 });
 
 test("an older read answered last doesn't undo a newer one", async ({

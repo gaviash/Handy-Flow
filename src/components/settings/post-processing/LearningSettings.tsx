@@ -24,9 +24,13 @@ export function useLearning() {
   const [rules, setRules] = useState<StyleRuleView[]>([]);
   // The last read of the style rules failed: the list shown may be stale.
   const [rulesFailed, setRulesFailed] = useState(false);
-  // Counts the reads of the rules, failed ones too: what a pending focus
-  // waits for.
+  // Counts the answers shown: "No rule yet." waits for the first.
   const [rulesRead, setRulesRead] = useState(0);
+  // The last action's own read of the rules, settled: what a pending focus
+  // waits for, and the only read that decides it.
+  const [actionSettled, setActionSettled] = useState<{ ok: boolean } | null>(
+    null,
+  );
   const [stats, setStats] = useState<LearningStats | null>(null);
   // Reads asked, the last action's read, and the newest read shown of each
   // kind (Codex reviews of plan 5).
@@ -36,8 +40,7 @@ export function useLearning() {
   /** `action`: an action's own read, which no read asked before it undoes. */
   const refresh = (action = false) => {
     const n = ++reads.current;
-    // Strict: `.then(refresh)` passes a command's result here.
-    if (action === true) actionRead.current = n;
+    if (action) actionRead.current = n;
     // A read is fresh if asked after the last action and after the read
     // shown: one answered late never undoes an action, one never answered
     // never hides it. Only an answer is shown; a failure carries no list,
@@ -50,11 +53,9 @@ export function useLearning() {
       return true;
     };
     const rulesDone = (r: StyleRuleView[] | null) => {
+      if (action && n === actionRead.current) setActionSettled({ ok: !!r });
       if (r === null) {
-        if (!fresh("rules")) return;
-        setRulesFailed(true);
-        // Only the action's own read gives up the focus it waits for.
-        if (n === actionRead.current) setRulesRead((k) => k + 1);
+        if (fresh("rules")) setRulesFailed(true);
         return;
       }
       if (!latest("rules")) return;
@@ -89,7 +90,16 @@ export function useLearning() {
       unlisten.then((f) => f());
     };
   }, []);
-  return { rows, failed, rules, rulesFailed, rulesRead, stats, refresh };
+  return {
+    rows,
+    failed,
+    rules,
+    rulesFailed,
+    rulesRead,
+    actionSettled,
+    stats,
+    refresh,
+  };
 }
 
 type Learning = ReturnType<typeof useLearning>;
@@ -128,6 +138,7 @@ export const StyleRules: React.FC<Learning> = ({
   rules,
   rulesFailed,
   rulesRead,
+  actionSettled,
   refresh,
 }) => {
   const { t } = useTranslation();
@@ -141,21 +152,20 @@ export const StyleRules: React.FC<Learning> = ({
   const [focusNext, setFocusNext] = useState<number | "block" | null>(null);
   const blockRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (focusNext === null) return;
-    // Read again but failed: the list didn't change, nothing to move to.
-    if (rulesFailed) {
-      setFocusNext(null);
-      return;
+    if (focusNext === null || !actionSettled) return;
+    // The action's own read decides, whatever other reads did meanwhile:
+    // its list moves the focus, its failure gives it up.
+    if (actionSettled.ok) {
+      const next =
+        (focusNext !== "block" &&
+          document.querySelector<HTMLButtonElement>(
+            `[data-remove-rule="${focusNext}"]`,
+          )) ||
+        blockRef.current;
+      next?.focus();
     }
-    const next =
-      (focusNext !== "block" &&
-        document.querySelector<HTMLButtonElement>(
-          `[data-remove-rule="${focusNext}"]`,
-        )) ||
-      blockRef.current;
-    next?.focus();
     setFocusNext(null);
-  }, [rulesRead]);
+  }, [actionSettled]);
   const act = async (
     call: () => Promise<{ status: "ok" | "error" }>,
     focus: number | "block",

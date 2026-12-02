@@ -70,7 +70,8 @@ pub(crate) fn edges_only(pasted: &str, kept: &str) -> bool {
     let core = |s: &str| {
         let s = s
             .trim()
-            .trim_end_matches(|c: char| ".!?…,;:".contains(c) || c.is_whitespace());
+            // The junction only drops these (`junction::strip_end`).
+            .trim_end_matches(|c: char| ".!?".contains(c) || c.is_whitespace());
         // The first letter, after an opening quote or parenthesis only: a
         // Markdown `#`, `- ` or `[` and what follows are the user's.
         let start = s
@@ -1117,6 +1118,8 @@ mod tests {
             "Super ! C'est en prod"
         ));
         assert!(!edges_only("Bonjour Marc", "bonjour marc"));
+        // The junction only drops `.`, `!` and `?`: a colon is the user's.
+        assert!(!edges_only("Verdict :", "Verdict."));
     }
 
     /// Codex final review: the first letter after an opening quote is an
