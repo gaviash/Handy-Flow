@@ -70,13 +70,16 @@ pub(crate) fn edges_only(pasted: &str, kept: &str) -> bool {
     let core = |s: &str| {
         let s = s
             .trim()
-            .trim_end_matches(|c: char| ".!?…,;:。！？".contains(c) || c.is_whitespace());
-        // The first letter, after an opening quote or dash if any.
-        match s.char_indices().find(|(_, c)| c.is_alphanumeric()) {
-            Some((i, c)) => {
-                let rest = &s[i + c.len_utf8()..];
-                format!("{}{}{rest}", &s[..i], c.to_lowercase())
-            }
+            .trim_end_matches(|c: char| ".!?…,;:".contains(c) || c.is_whitespace());
+        // The first letter, after an opening quote, bracket or dash only: a
+        // Markdown `#` and what follows it are the user's.
+        let start = s
+            .find(|c: char| !"«“‘„‹\"'([—–- \u{a0}\u{202f}".contains(c))
+            .unwrap_or(s.len());
+        let (head, rest) = s.split_at(start);
+        let mut chars = rest.chars();
+        match chars.next() {
+            Some(first) => format!("{head}{}{}", first.to_lowercase(), chars.as_str()),
             None => s.to_string(),
         }
     };
@@ -255,14 +258,16 @@ pub(crate) fn apply(
             news.extend(support(r, l, history_id, now));
         }
     }
-    for id in v
-        .retire
-        .iter()
-        .filter(|id| sent.contains(id))
-        .take(MAX_PER_REPLY)
-    {
+    // Only rules that really go count against the cap.
+    let mut retired = 0;
+    for id in v.retire.iter().filter(|id| sent.contains(id)) {
+        if retired == MAX_PER_REPLY {
+            break;
+        }
+        let before = m.rules.len();
         m.rules
             .retain(|r| r.id != *id || r.ever_active || r.by_user);
+        retired += before - m.rules.len();
     }
     // New rules last: a full category makes room only after the rules this
     // reply supports or retires, a `create` that repeats one included
@@ -946,6 +951,30 @@ mod tests {
         assert_eq!(m.rules.len(), 9);
     }
 
+    /// Codex review of the fixes: only rules that really go count, so a
+    /// reply naming protected or repeated ids still retires pending ones.
+    #[test]
+    fn retires_that_change_nothing_leave_the_cap_alone() {
+        let mut m = Memory::default();
+        for i in 1..=6 {
+            m.rules.push(rule(i, &format!("Règle {i}."), Content::Ai));
+        }
+        m.rules[0].ever_active = true;
+        m.rules[1].by_user = true;
+        let all: Vec<u64> = (1..=6).collect();
+        apply(
+            &mut m,
+            &verdicts(&[], &[], &[1, 1, 2, 3, 4, 5, 6]),
+            &lesson(1, 0),
+            Content::Ai,
+            &all,
+            "",
+            100,
+        );
+        let left: Vec<u64> = m.rules.iter().map(|r| r.id).collect();
+        assert_eq!(left, [1, 2, 6]);
+    }
+
     /// Codex final review: three wordings of one new rule take one place,
     /// not the reply's three, so a distinct fourth proposal still gets in.
     #[test]
@@ -1090,14 +1119,20 @@ mod tests {
         assert!(!edges_only("Bonjour Marc", "bonjour marc"));
     }
 
-    /// Codex final review: the first letter after an opening quote, and a
-    /// full-width final mark, are edges too.
+    /// Codex final review: the first letter after an opening quote is an
+    /// edge too, but not after a Markdown mark, and a CJK final mark is the
+    /// user's (the junction only sets `.`, `!` and `?`).
     #[test]
-    fn a_quoted_first_letter_or_a_cjk_final_mark_is_an_edge() {
+    fn a_quoted_first_letter_is_an_edge() {
         assert!(edges_only("« Bonjour. »", "« bonjour. »"));
-        assert!(edges_only("説明します。", "説明します"));
-        assert!(edges_only("本当？", "本当"));
+        assert!(edges_only("(Voir plus bas.)", "(voir plus bas.)"));
         assert!(!edges_only("« Bonjour Marc. »", "« bonjour marc. »"));
+        assert!(!edges_only(
+            "## bilan de la semaine",
+            "## Bilan de la semaine"
+        ));
+        assert!(!edges_only("確認しました。", "確認しました！"));
+        assert!(!edges_only("説明します。", "説明します"));
     }
 
     #[test]

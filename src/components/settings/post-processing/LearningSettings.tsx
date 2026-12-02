@@ -28,14 +28,26 @@ export function useLearning() {
   // waits for.
   const [rulesRead, setRulesRead] = useState(0);
   const [stats, setStats] = useState<LearningStats | null>(null);
+  // Reads asked, the last action's read, and the newest read shown of each
+  // kind (Codex reviews of plan 5).
   const reads = useRef(0);
-  const refresh = () => {
-    // Only the latest read lands: an older one answered late would bring
-    // back what an action just changed (Codex final review of plan 5).
+  const actionRead = useRef(0);
+  const shownRead = useRef({ words: 0, rules: 0, stats: 0 });
+  /** `action`: an action's own read, which no read asked before it undoes. */
+  const refresh = (action = false) => {
     const n = ++reads.current;
-    const latest = () => n === reads.current;
+    // Strict: `.then(refresh)` passes a command's result here.
+    if (action === true) actionRead.current = n;
+    // A read lands if asked after the last action and after the read shown:
+    // one answered late never undoes an action, one never answered never
+    // hides it.
+    const latest = (kind: "words" | "rules" | "stats") => {
+      if (n < actionRead.current || n < shownRead.current[kind]) return false;
+      shownRead.current[kind] = n;
+      return true;
+    };
     const rulesDone = (r: StyleRuleView[] | null) => {
-      if (!latest()) return;
+      if (!latest("rules")) return;
       if (r) setRules(r);
       setRulesFailed(r === null);
       setRulesRead((k) => k + 1);
@@ -48,14 +60,14 @@ export function useLearning() {
         commands.learningMemoryUnreadable(),
       ]).then(
         ([r, unreadable]) => {
-          if (!latest()) return;
+          if (!latest("words")) return;
           setRows(r);
           setFailed(unreadable);
         },
-        () => latest() && setFailed(true),
+        () => latest("words") && setFailed(true),
       ),
       commands.getStyleRules().then(rulesDone, () => rulesDone(null)),
-      commands.getLearningStats().then((s) => latest() && setStats(s)),
+      commands.getLearningStats().then((s) => latest("stats") && setStats(s)),
     ]);
   };
   useEffect(() => {
@@ -147,7 +159,7 @@ export const StyleRules: React.FC<Learning> = ({
       return;
     }
     setFocusNext(focus);
-    await refresh();
+    await refresh(true);
   };
   const shown = groups.flatMap((g) => g.rules);
   return (
