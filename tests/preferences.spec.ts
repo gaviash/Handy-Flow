@@ -250,3 +250,39 @@ test("a refusal gives the focus back to the field", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText("200 characters at most.");
   await expect(field(page)).toBeFocused();
 });
+
+test("a re-read that answers late doesn't bring the old list back", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, { delays: { get_app_settings: 1500 } });
+  await openRules(page);
+  // The backend asks for a re-read (a model loads), then A is added
+  // before that re-read answers with the list it read: empty.
+  await mock.emit("model-state-changed", {});
+  await field(page).fill("Tutoyer.");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await saved(mock)).length).toBe(1);
+  await page.waitForTimeout(2000);
+  await expect(page.getByText("Tutoyer.", { exact: true })).toBeVisible();
+  await field(page).fill("Pas de tiret long.");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await saved(mock)).length).toBe(2);
+  expect((await saved(mock)).at(-1)).toEqual([
+    { text: "Tutoyer.", scope: null },
+    { text: "Pas de tiret long.", scope: null },
+  ]);
+});
+
+test("Cancel waits for the save to answer", async ({ page }) => {
+  await mockTauri(page, {
+    settings: { style_preferences: [{ text: "Tutoyer.", scope: null }] },
+    delays: { change_style_preferences: 500 },
+  });
+  await openRules(page);
+  await page.getByRole("button", { name: "Edit Tutoyer." }).click();
+  await page
+    .getByRole("textbox", { name: "Edit the preference" })
+    .fill("Vouvoyer.");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
+});

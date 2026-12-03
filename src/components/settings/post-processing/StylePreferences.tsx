@@ -11,7 +11,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
 import { useSettings } from "../../../hooks/useSettings";
-import { useSettingsStore } from "@/stores/settingsStore";
+import { keepStylePreferences } from "@/stores/settingsStore";
 import { notify } from "@/stores/noticeStore";
 import { isComposingKeyEvent } from "@/lib/utils/keyboard";
 
@@ -80,14 +80,8 @@ export const StylePreferences: React.FC = () => {
       else focusRow(at, "remove");
       return false;
     }
-    // The list as Rust saved it (trimmed), before the next write can start:
-    // a re-read could answer after it and drop a preference.
-    const settings = useSettingsStore.getState().settings;
-    if (settings)
-      useSettingsStore.getState().setSettings({
-        ...settings,
-        style_preferences: list.map((p) => ({ ...p, text: p.text.trim() })),
-      });
+    // The list as Rust saved it, before the next write can start.
+    keepStylePreferences(result.data);
     setBusy(false);
     setError(null);
     return true;
@@ -255,6 +249,7 @@ export const StylePreferences: React.FC = () => {
                       <Button
                         variant="secondary"
                         size="sm"
+                        disabled={busy}
                         onClick={() => {
                           setEditing(null);
                           setError(null);

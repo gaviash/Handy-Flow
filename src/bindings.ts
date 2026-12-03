@@ -414,9 +414,10 @@ async clearStyleRules() : Promise<Result<null, string>> {
 },
 /**
  * Plan 6: the user's written preferences, the whole list. Kept only once
- * on disk; refused with the first faulty one otherwise.
+ * on disk, and returned as kept (trimmed); refused with the first faulty
+ * one otherwise.
  */
-async changeStylePreferences(preferences: StylePreference[]) : Promise<Result<null, PrefRejected>> {
+async changeStylePreferences(preferences: StylePreference[]) : Promise<Result<StylePreference[], PrefRejected>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_style_preferences", { preferences }) };
 } catch (e) {

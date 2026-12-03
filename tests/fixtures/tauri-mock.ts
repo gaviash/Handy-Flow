@@ -158,9 +158,15 @@ export async function mockTauri(page: Page, opts: MockOptions = {}) {
             return null;
           }
           calls.push({ cmd, args });
+          // Rust reads the settings when called; a late answer is stale.
+          const asked =
+            cmd === "get_app_settings"
+              ? structuredClone(results.get_app_settings)
+              : undefined;
           if (cmd in delays)
             await new Promise((r) => setTimeout(r, delays[cmd]));
           if (cmd in errors) throw errors[cmd];
+          if (asked) return asked;
           const settings = results.get_app_settings as typeof DEFAULT_SETTINGS;
           const featureKeys: Record<string, string> = {
             Rewrite: "rewrite",
@@ -183,7 +189,7 @@ export async function mockTauri(page: Page, opts: MockOptions = {}) {
           if (cmd === "change_style_preferences") {
             settings.style_preferences = args.preferences;
             persist();
-            return null;
+            return args.preferences;
           }
           if (cmd === "clear_style_rules") {
             results.get_style_rules = [];
