@@ -290,7 +290,7 @@ test("Cancel waits for the save to answer", async ({ page }) => {
 test("the list shown is the one Rust kept, trimmed", async ({ page }) => {
   await mockTauri(page);
   await openRules(page);
-  await field(page).fill("  Tutoyer.  ");
+  await field(page).fill("  Tutoyer.\u0085 ");
   await page.keyboard.press("Enter");
   await page.getByRole("button", { name: "Edit Tutoyer." }).click();
   await expect(

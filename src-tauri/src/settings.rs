@@ -1608,6 +1608,12 @@ fn merge_legacy_provider_keys(vault: &mut SecretMap, legacy: &SecretMap) -> bool
     changed
 }
 
+/// A settings parse error for the log: its kind, never the faulty value
+/// (serde quotes it, and it may be a preference or a name).
+fn parse_error(error: &serde_json::Error) -> String {
+    format!("{:?}", error.classify())
+}
+
 pub fn get_settings(app: &AppHandle) -> AppSettings {
     let store = app
         .store(crate::portable::store_path(SETTINGS_STORE_PATH))
@@ -1619,7 +1625,10 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
         Some(value) => match serde_json::from_value::<AppSettings>(value.clone()) {
             Ok(settings) => (settings, false),
             Err(error) => {
-                warn!("Failed to parse stored settings ({error}); salvaging valid fields");
+                warn!(
+                    "Failed to parse stored settings ({}); salvaging valid fields",
+                    parse_error(&error)
+                );
                 (salvage_settings(value), true)
             }
         },
@@ -1730,7 +1739,10 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
     }
 
     serde_json::from_value(merged).unwrap_or_else(|e| {
-        warn!("Failed to reassemble salvaged settings ({e}); falling back to defaults");
+        warn!(
+            "Failed to reassemble salvaged settings ({}); falling back to defaults",
+            parse_error(&e)
+        );
         get_default_settings()
     })
 }
@@ -3036,6 +3048,16 @@ mod tests {
         );
     }
 
+    /// Serde quotes the faulty value: the log keeps only its kind (a
+    /// preference or a name is the user's text).
+    #[test]
+    fn an_unreadable_setting_is_logged_without_its_text() {
+        let value = serde_json::json!({"style_preferences": "SENTINEL-42"});
+        let error = serde_json::from_value::<AppSettings>(value).unwrap_err();
+        assert!(error.to_string().contains("SENTINEL-42"));
+        assert!(!parse_error(&error).contains("SENTINEL-42"));
+    }
+
     /// Plan 6: a writer that read the settings before a preferences save
     /// (the microphone fallback) must not bring the old list back...
     #[test]
@@ -3055,12 +3077,15 @@ mod tests {
     /// ...and a preferences save must not bring an older setting back.
     #[test]
     fn a_preferences_write_changes_nothing_else() {
-        let on_disk = persisted_settings(&get_default_settings());
+        let mut usb = get_default_settings();
+        usb.selected_microphone = Some("USB".into());
+        let on_disk = persisted_settings(&usb);
         let prefs = vec![StylePreference {
             text: "Tutoyer.".into(),
             scope: None,
         }];
         let value = with_style_preferences(Some(on_disk.clone()), &prefs);
+        assert_eq!(value["selected_microphone"], "USB");
         let mut expected = on_disk;
         expected["style_preferences"] = serde_json::json!([{"text": "Tutoyer.", "scope": null}]);
         assert_eq!(value, expected);
