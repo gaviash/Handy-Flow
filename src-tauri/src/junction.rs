@@ -148,7 +148,7 @@ fn drops_period(out: &str, ctx: &JoinContext) -> bool {
 }
 
 /// Drops a final `.`, `!` or `?` run; an ellipsis stays.
-fn strip_end(out: &mut String) {
+pub(crate) fn strip_end(out: &mut String) {
     if !out.ends_with("..") {
         while out.ends_with(ENDS) {
             out.pop();

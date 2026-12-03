@@ -896,7 +896,7 @@
         "title": "Prompt",
         "selectedPrompt": {
           "title": "Consigne utilisée",
-          "description": "Sélectionnez un modèle pour affiner les transcriptions ou créez-en un nouveau. Utilisez ${output} dans le texte du prompt pour référencer la transcription capturée."
+          "description": "Sélectionnez un modèle pour affiner les transcriptions ou créez-en un nouveau."
         },
         "noPrompts": "Aucun prompt disponible",
         "selectPrompt": "Sélectionner un prompt",
@@ -904,8 +904,8 @@
         "promptLabel": "Libellé du prompt",
         "promptLabelPlaceholder": "Entrez le nom du prompt",
         "promptInstructions": "Instructions du prompt",
-        "promptInstructionsPlaceholder": "Écrivez les instructions à exécuter après la transcription. Exemple : Améliorer la grammaire et la clarté du texte suivant : ${output}",
-        "promptTip": "Astuce : Utilisez <code>${output}</code> pour insérer le texte transcrit dans votre prompt.",
+        "promptInstructionsPlaceholder": "Écrivez comment Handy Flow doit reformuler votre dictée. Exemple : Corriger la grammaire et la clarté, en gardant mes mots.",
+        "outputNoContext": "Ce prompt utilise ${output} : il ne reçoit aucun contexte (vos préférences, règles de style, noms et mots). Retirez-le pour qu'il puisse les recevoir, selon vos réglages.",
         "updatePrompt": "Mettre à jour le prompt",
         "deletePrompt": "Supprimer le prompt",
         "createPrompt": "Créer le prompt",
@@ -988,7 +988,7 @@
           },
           "screenDescription": "L'application, le titre de la fenêtre, le site et le texte autour du curseur ou de la sélection (e-mails et numéros masqués).",
           "learnedWordsDescription": "Les mots appris de vos corrections, avec les formes mal entendues.",
-          "styleRulesDescription": "Vos préférences d'écriture apprises de vos corrections.",
+          "styleRulesDescription": "Vos préférences écrites et celles apprises de vos corrections.",
           "pastDictationsDescription": "Jusqu'à 5 de vos dictées reformulées récentes qui ressemblent à celle-ci."
         },
         "vscode": {
@@ -1059,7 +1059,7 @@
           "removeRule": "Retirer {{rule}}",
           "keep": "Garder",
           "remove": "Retirer",
-          "help": "Retirer : cette formulation sera bloquée. Tout effacer : les règles et les leçons en attente partent, les formulations bloquées le restent.",
+          "help": "Retirer : cette formulation sera bloquée. Tout effacer : les règles apprises et les leçons en attente partent ; vos préférences et les formulations bloquées restent.",
           "actionError": "La modification de cette règle n'a pas pu être enregistrée",
           "readError": "Les règles de style n'ont pas pu être lues"
         },
@@ -1079,6 +1079,40 @@
           "label": "Validateur d’apprentissage",
           "description": "Envoie votre correction (avant et après) à une IA pour apprendre des règles de style et des mots techniques.",
           "offNote": "Coupé : rien n'est envoyé, les mots sont décidés sur votre PC."
+        },
+        "prefs": {
+          "label": "Mes préférences",
+          "description": "Comment vous voulez que Handy Flow écrive, avec vos mots, partout ou pour un type d'application. Elles passent avant les règles apprises et l'emportent sur elles.",
+          "empty": "Aucune préférence pour l'instant. Quelques idées :",
+          "ideas": "Idées",
+          "suggestions": {
+            "lead": "Commencer par la demande principale",
+            "short": "Paragraphes de trois phrases au plus",
+            "noFiller": "Pas de formule du type J'espère que tu vas bien",
+            "noDash": "Pas de tiret long",
+            "bullets": "Listes à puces dès trois éléments"
+          },
+          "everywhere": "Partout",
+          "scopeLabel": "Où elle s'applique",
+          "placeholder": "Une préférence, en une ligne",
+          "add": "Ajouter",
+          "edit": "Modifier",
+          "save": "Enregistrer",
+          "cancel": "Annuler",
+          "remove": "Retirer",
+          "editLabel": "Modifier la préférence",
+          "editPref": "Modifier {{pref}}",
+          "removePref": "Retirer {{pref}}",
+          "budget": "Chaque dictée reçoit au plus 600 caractères de préférences et de règles, les vôtres d'abord. Vos préférences ne partent jamais dans un terminal, sauf celui d'un éditeur comme VS Code.",
+          "errors": {
+            "empty": "Écrivez d'abord une préférence.",
+            "too_long": "200 caractères au plus.",
+            "multi_line": "Une seule ligne.",
+            "too_many": "20 préférences au plus ici.",
+            "duplicate": "Cette préférence existe déjà.",
+            "bad_scope": "Choisissez où elle s'applique.",
+            "not_saved": "Vos préférences n'ont pas pu être enregistrées"
+          }
         }
       },
       "styles": {
