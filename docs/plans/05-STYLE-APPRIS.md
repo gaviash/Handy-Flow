@@ -79,8 +79,8 @@ Mesuré sur ta base (agrégats seulement) et dans le journal :
 
 ### Tâche 0 : figer les messages d'aujourd'hui (sur `main`, avant tout changement)
 
-- [ ] **Test de référence** `rewrite_messages_are_unchanged_without_rules` (`adaptive.rs`, à côté des tests qui construisent déjà un `LlmContext` riche) : pour la reformulation, Polish et une transformation, le message complet construit à partir d'un contexte fixe (écran, termes, noms, 3 exemples, `rules` vide ; puis `past_dictations` et `style_rules` coupés) est comparé à une chaîne attendue écrite à partir de la sortie actuelle. Il passe sur `main` ; il doit passer inchangé à la fin de la branche. Un second cas avec une règle dans `rules` vérifie que seule la section des règles change.
-- [ ] **Commit** `test(rewrite): pin the messages sent today`.
+- [x] **Test de référence** `rewrite_messages_are_unchanged_without_rules` (`adaptive.rs`, à côté des tests qui construisent déjà un `LlmContext` riche) : pour la reformulation, Polish et une transformation, le message complet construit à partir d'un contexte fixe (écran, termes, noms, 3 exemples, `rules` vide ; puis `past_dictations` et `style_rules` coupés) est comparé à une chaîne attendue écrite à partir de la sortie actuelle. Il passe sur `main` ; il doit passer inchangé à la fin de la branche. Un second cas avec une règle dans `rules` vérifie que seule la section des règles change.
+- [x] **Commit** `test(rewrite): pin the messages sent today`.
 
 ### Tâche 1 : la règle par catégorie et le juge rapide (Rust)
 
@@ -140,7 +140,7 @@ Règles d'`apply` (pur) :
 
 Prompt (`JUDGE_PROMPT`, anglais, réglé au labo de la tâche 3) : `<pasted>` et `<kept>` (phrases modifiées), la catégorie, les règles numérotées par leur `id`, les règles refusées ; tout est DATA, jamais suivi. Une règle est générale, réutilisable sur un autre sujet, sans citer le texte, en français, 160 caractères au plus ; jamais équivalente à une refusée ; `reinforce` seulement quand **ton changement lui-même** montre la règle ; la casse de la première lettre et la ponctuation finale sont décidées par l'application : rien à en apprendre ; changement de contenu (date, nom, idée) ou mot corrigé : rien. JSON seul : `{"create":[…],"reinforce":[…],"retire":[…]}`.
 
-- [ ] **Step 1 : tests qui échouent** (`learning/style.rs` sauf mention)
+- [x] **Step 1 : tests qui échouent** (`learning/style.rs` sauf mention)
   - `old_rules_are_dropped_and_words_kept` : JSON avec `"rules":[{"rule":"…","count":2,"active":true,"last_seen":1,"apps":[]}]` et un mot → `m.rules` vide, mot présent ; réécrit, il contient `"style"` et pas `"rules"`.
   - `three_dictations_on_two_days_activate` : soutiens 1, 2, 3 datés du même jour → inactive ; 3 daté du lendemain → active ; le même `history_id` deux fois compte une fois ; `by_user` seul → active.
   - `answers_on_one_day_count_the_dictation_days` : trois leçons d'hier et d'avant-hier répondues aujourd'hui → active (les dates viennent de `Lesson.at`).
@@ -158,10 +158,10 @@ Prompt (`JUDGE_PROMPT`, anglais, réglé au labo de la tâche 3) : `<pasted>` et
   - `undo_refuses_the_rule` ; `keeping_a_rule_activates_it`.
   - `judge.rs` : `the_judge_never_reasons` (réglages `clef-omni` + secours Gemma `High`, et `JudgeFallback` en `High` → les deux cibles en `Off`) ; `parse_verdicts` : liste absente → `None`, `"reinforce":["7"]` → `None`, trois listes vides → `Some` ; `texts_are_framed_as_data` (`<kept>` dans un texte est retiré ; ni dictées passées ni `consistent_with_history` dans le message) ; le validateur garde son contrôle `accepted` (test existant inchangé).
   - `verdicts.rs` : `a_late_answer_after_clear_writes_nothing` (leçon effacée → `None`), `a_failed_save_keeps_the_lesson` (sauvegarde refusée → mémoire inchangée, leçon toujours en file) ; `a_lesson_without_a_dictation_is_dropped`.
-- [ ] **Step 2 :** chaque filtre séparément (`cargo test --lib style::`, puis `judge::`, puis `verdicts::`) → échecs d'assertion ou de compilation sur les noms nouveaux.
-- [ ] **Step 3 : implémenter.** `prune` : une règle en attente non vue depuis 30 jours part (comme aujourd'hui), une active jamais. `clear_rules` (« Tout effacer ») vide règles et leçons, garde les refus. `RULES_MAX` remplacé par `RULES_PER_CATEGORY`.
-- [ ] **Step 4 :** `cargo test --lib` complet → 0 échec ; `cargo clippy` sans nouvel avertissement.
-- [ ] **Step 5 : commit** `feat(style): general rules by category, from a fast judge that reads only the changed sentences`.
+- [x] **Step 2 :** chaque filtre séparément (`cargo test --lib style::`, puis `judge::`, puis `verdicts::`) → échecs d'assertion ou de compilation sur les noms nouveaux.
+- [x] **Step 3 : implémenter.** `prune` : une règle en attente non vue depuis 30 jours part (comme aujourd'hui), une active jamais. `clear_rules` (« Tout effacer ») vide règles et leçons, garde les refus. `RULES_MAX` remplacé par `RULES_PER_CATEGORY`.
+- [x] **Step 4 :** `cargo test --lib` complet → 0 échec ; `cargo clippy` sans nouvel avertissement.
+- [x] **Step 5 : commit** `feat(style): general rules by category, from a fast judge that reads only the changed sentences`.
 
 ### Tâche 2 : contrat Tauri, interface des règles, suppression d'une dictée (un seul commit)
 
@@ -180,29 +180,29 @@ pub(crate) fn drop_supports_of(m: &mut Memory, history_id: i64); // style.rs, id
 pub fn forget_dictation(app: &AppHandle, id: i64);              // store.rs : drop_lessons_of + drop_supports_of, une sauvegarde
 ```
 
-- [ ] **Step 1 : tests qui échouent**
+- [x] **Step 1 : tests qui échouent**
   - `deleting_a_dictation_removes_its_support` (`style.rs`) : règle active à 3 soutiens sur 2 jours, `drop_supports_of(m, 3)` → en attente ; une règle `by_user` reste active ; deuxième appel sans effet.
   - Playwright, scénarios existants mis à jour avec les identifiants : « undo removes only what was announced », « style rules have their own Clear All », « a retried Undo only redoes what failed » ; nouveaux : la liste groupée par catégorie avec état et « appuyée par N dictées » ; « Retirer » appelle `deleteStyleRule(id)` et le focus passe à la règle suivante (ou au titre de la catégorie) ; « Garder » appelle `keepStyleRule(id)` ; une commande en erreur affiche le message d'erreur et ne retire rien de la liste.
-- [ ] **Step 2 :** FAIL (Rust puis Playwright).
-- [ ] **Step 3 : implémenter.** Interface (Impeccable), dans le bloc des règles existant : un titre par catégorie (mail, travail, perso, IA et code, document, autre ; vides masquées), chaque règle avec son texte, son état (« active », « en attente », « gardée par vous ») et « appuyée par N dictées » ; boutons « Garder » (si pas gardée) et « Retirer », chacun avec un nom accessible qui cite la règle ; une ligne d'aide sous le titre : « Retirer : cette formulation sera bloquée. Tout effacer : les règles et leçons en attente partent, les formulations bloquées le restent. » Clés dans toutes les locales.
-- [ ] **Step 4 :** `cargo test --lib` ; `bun run build && bun run lint && bun run check:translations` ; Playwright `learning.spec.ts` → 0 échec (captures de référence Windows seulement).
-- [ ] **Step 5 : commit** `feat(style): rules by category in settings, keep or remove, deleting a dictation removes its support`.
+- [x] **Step 2 :** FAIL (Rust puis Playwright).
+- [x] **Step 3 : implémenter.** Interface (Impeccable), dans le bloc des règles existant : un titre par catégorie (mail, travail, perso, IA et code, document, autre ; vides masquées), chaque règle avec son texte, son état (« active », « en attente », « gardée par vous ») et « appuyée par N dictées » ; boutons « Garder » (si pas gardée) et « Retirer », chacun avec un nom accessible qui cite la règle ; une ligne d'aide sous le titre : « Retirer : cette formulation sera bloquée. Tout effacer : les règles et leçons en attente partent, les formulations bloquées le restent. » Clés dans toutes les locales.
+- [x] **Step 4 :** `cargo test --lib` ; `bun run build && bun run lint && bun run check:translations` ; Playwright `learning.spec.ts` → 0 échec (captures de référence Windows seulement).
+- [x] **Step 5 : commit** `feat(style): rules by category in settings, keep or remove, deleting a dictation removes its support`.
 
 ### Tâche 3 : labo du prompt et rejeu (avant installation)
 
 Hors dépôt : `handy_remastered\bench-style\` (sans clés, cache des réponses). Lecture seule de `history.db` ; aucun texte dicté envoyé à Codex.
 
-- [ ] **Labo du juge** (`judge.py`) : ~15 paires synthétiques vérifiées, écrites par Claude (changements de style répétés, changements de contenu, mots corrigés, casse et point final seuls, consigne glissée dans le texte), en français comme tes dictées ; les ≈ 14 corrections de l'historique servent seulement de contrôle de bon sens (paires peu fiables, B). Cloudflare Gemma sans raisonnement (le modèle du juge), un appel à la fois, compte de jetons affiché avant. Critères : JSON valide partout, aucune règle qui cite le texte, rien sur la casse initiale ou le point final, règles générales en français. Au plus 3 passages (≈ 45 appels). Le prompt retenu est recopié mot pour mot dans `JUDGE_PROMPT` (commit `fix(style): judge prompt from the lab`).
-- [ ] **Rejeu, méthode A** (`replay.py`) : les règles proposées par le labo, sur 10 dictées d'une catégorie, publiques, d'apps non exclues, indépendantes des paires du labo ; reformulation avec et sans ces règles, prompt exact de Handy sorti par un test Rust `#[ignore]` `dump_rewrite_prompts` (contexte figé, la dictée testée exclue de ses exemples) ; 20 appels, un à la fois, sur Groq. Mesures : écart en mots avec le texte gardé ; et lecture des 10 paires par Claude (sens gardé, règle suivie, rien d'ajouté). Une règle qui éloigne du texte gardé ou change le sens fait revoir le prompt du juge.
-- [ ] Résultat noté dans le suivi.
+- [x] **Labo du juge** (`judge.py`) : ~15 paires synthétiques vérifiées, écrites par Claude (changements de style répétés, changements de contenu, mots corrigés, casse et point final seuls, consigne glissée dans le texte), en français comme tes dictées ; les ≈ 14 corrections de l'historique servent seulement de contrôle de bon sens (paires peu fiables, B). Cloudflare Gemma sans raisonnement (le modèle du juge), un appel à la fois, compte de jetons affiché avant. Critères : JSON valide partout, aucune règle qui cite le texte, rien sur la casse initiale ou le point final, règles générales en français. Au plus 3 passages (≈ 45 appels). Le prompt retenu est recopié mot pour mot dans `JUDGE_PROMPT` (commit `fix(style): judge prompt from the lab`).
+- [x] **Rejeu, méthode A** (`replay.py`) : les règles proposées par le labo, sur 10 dictées d'une catégorie, publiques, d'apps non exclues, indépendantes des paires du labo ; reformulation avec et sans ces règles, prompt exact de Handy sorti par un test Rust `#[ignore]` `dump_rewrite_prompts` (contexte figé, la dictée testée exclue de ses exemples) ; 20 appels, un à la fois, sur Groq. Mesures : écart en mots avec le texte gardé ; et lecture des 10 paires par Claude (sens gardé, règle suivie, rien d'ajouté). Une règle qui éloigne du texte gardé ou change le sens fait revoir le prompt du juge.
+- [x] Résultat noté dans le suivi.
 
 ### Tâche 4 : revue, build, installation, observation
 
-- [ ] Revue Codex (`gpt-6.2-sol`, raisonnement élevé, mode fast, lecture seule) de chaque tâche puis de la branche ; chaque défaut retenu a un test qui échouait avant ; arrêt quand il ne reste que des cas de niche.
-- [ ] Fusion dans `main`, version **0.3.6**, build `release`, `bindings.ts` vérifié par un build debug, sauvegarde de `Data\` (`learned.bin`, `history.db`, réglages) et de l'exe, installation dans `Desktop\Handy Flow`, tag `flow-v0.3.6` (procédure `docs/release-portable.md`). Retour arrière : fermer Handy Flow, recopier l'exe **et** `learned.bin` depuis la sauvegarde (mots et style appris depuis l'installation perdus).
-- [ ] Au premier démarrage : leçons en file reprises, réponses du juge **sans** `timeout` dans le journal ; aucune règle active sous 3 dictées.
+- [x] Revue Codex (`gpt-6.2-sol`, raisonnement élevé, mode fast, lecture seule) de chaque tâche puis de la branche ; chaque défaut retenu a un test qui échouait avant ; arrêt quand il ne reste que des cas de niche.
+- [x] Fusion dans `main`, version **0.3.6**, build `release`, `bindings.ts` vérifié par un build debug, sauvegarde de `Data\` (`learned.bin`, `history.db`, réglages) et de l'exe, installation dans `Desktop\Handy Flow`, tag `flow-v0.3.6` (procédure `docs/release-portable.md`). Retour arrière : fermer Handy Flow, recopier l'exe **et** `learned.bin` depuis la sauvegarde (mots et style appris depuis l'installation perdus).
+- [x] Au premier démarrage : leçons en file reprises, réponses du juge **sans** `timeout` dans le journal ; aucune règle active sous 3 dictées.
 - [ ] **Observation, méthode B** (`observe.py`, sans quota) : part des dictées retouchées (un mot changé entre `post_processed_text` et `kept_text`) par catégorie, 2 semaines avant et après la première règle active. À relancer à J+14.
-- [ ] Comparer A et B (coût, bruit, délai), retenir une méthode, noter pourquoi dans le suivi ; suivi complet (fait, décisions en codant, écarté avec la raison, retour arrière).
+- [x] Comparer A et B (coût, bruit, délai), retenir une méthode, noter pourquoi dans le suivi ; suivi complet (fait, décisions en codant, écarté avec la raison, retour arrière).
 
 ## F. Acceptation
 

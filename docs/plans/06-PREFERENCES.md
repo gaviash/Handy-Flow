@@ -1,118 +1,103 @@
-# Plan 6 : préférences et « À propos de moi » (2026-11-25)
+# Plan 6 : préférences écrites (réécrit le 2026-12-03, relu par Claude et Codex Sol)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> Exécution native par Claude (décision du 02/12), tâche par tâche ; Codex `gpt-6.2-sol`, raisonnement élevé, mode fast, lecture seule, relit chaque tâche puis la branche. Cases `- [ ]` pour le suivi.
 
-**Branchement (plan 16).** Consomme les opérations de style du plan 5 (`learning/style.rs`) ; `StyleRule.scope` dans `learning/store.rs`.
+**Branchement (plan 16).** Lit `learning::active_rules` / `style::rules_for` (plan 5) sans les changer ; ajoute un bloc dans `context::enriched_context` et `adaptive::context_block`.
 
-Idées : A4, W9 (sans groupes), W10, W39, V21. H3 et V11 : **abandonnés** (tes réponses). Dépend du plan 5. Durée : 1 j. Rien n'est codé.
-**Goal :** écrire ses préférences et se présenter une fois. **Architecture :** les règles du plan 5, plus un profil chiffré. **Tech Stack :** Rust, DPAPI, React.
-Référence : `willow_insights/KNOWLEDGE.md` §7 (conception d'origine pour Handy).
+Idées : A4, W10 (préférences écrites). **Reporté au plan 11 (ta décision du 03/12)** : « À propos de moi » (W9, sections, noms cochés), signature, import depuis une autre IA (W39), fiches de référence, exemples collés (V21). Aucun n'a d'usage avant Weaver ; pour la dictée, ton nom et la page « Mots » font déjà le travail. H3 et V11 : abandonnés (25/11). Dépend du plan 5 (fait). Durée : ½ jour.
+**Goal :** écrire une fois comment tu veux que Handy écrive ; il s'en sert là où il faut, sans rien ajouter à ce que tu dictes. **Architecture :** une liste dans les réglages, envoyée avant les règles apprises. **Tech Stack :** Rust, React.
 
-## A. But
+La version du 25/11 (profil chiffré, garde des 25 %, import) est dans l'historique git.
 
-Tu écris une fois comment tu veux que Handy écrive et qui tu es ; il s'en sert au bon endroit, sans rien ajouter à ce que tu dictes.
+## A. Aujourd'hui (code lu le 03/12)
 
-## B. Aujourd'hui (code lu)
+- **Règles apprises (plan 5)** : `StyleRule { id, rule, category: Content, supports, by_user, last_seen, ever_active }` dans `learned.bin` (`learning/store.rs:89`). Catégories : `Content` (`context/mod.rs:19`), `Code` et le terminal rabattus sur `Ai` (`style::style_category`), soit 6 catégories. « Garder » met `by_user` (état « gardée par vous »). `rules_for` envoie les règles actives de la catégorie, les gardées d'abord, entières, 600 caractères au plus (`style.rs:104`).
+- **Envoi** : `enriched_context` (`context/mod.rs:969`) remplit `LlmContext.rules` seulement si `learning_enabled` **et** `parts.style_rules` (`:993`, `:1009`). Le même chemin sert la reformulation (`rewrite_context`) et Polish et les transformations (`transform_context`, `actions.rs:586`, `:1775`). `context_block` écrit `style rules:` puis `- règle` (`adaptive.rs:232`). Le prompt système dit déjà que les « style rules » sont les préférences de l'utilisateur (`adaptive.rs:68`, `TRANSFORM_PROMPT`).
+- **Garde-fous** : `unframe` retire `dictation`, `context`, `instruction`, `text` (`adaptive.rs:158`) ; `output_anomaly` refuse une sortie trop longue, vide, qui change de langue (`adaptive.rs:447`). Champ privé ou app exclue : `llm_context` rend `None` (`context/mod.rs:443`).
+- **Tons** : 4 (`Styles` : travail, mail, perso, autre ; `context/mod.rs:52`), écran inchangé par ce plan.
+- **Test de référence** : `rewrite_messages_are_unchanged_without_rules` (`adaptive.rs:775`) fige les messages utilisateur (reformulation, Polish, transformation).
 
-- Tons par catégorie (email, travail, perso, autre), avec exemple affiché.
-- Nom seulement (`user_name`).
-- Règles apprises, par catégorie après le plan 5. Aucune préférence écrite à la main.
-- Consignes à une IA : la reformulation raccourcit et reformule comme le reste (« natural and faithful to the user's wording » pour la catégorie IA).
+## B. Décisions
 
-## C. Conception
-
-| # | Décision (mienne, corrigeable) |
+| # | Décision |
 |---|---|
-| 1 | Une préférence écrite est une `StyleRule` du plan 5 avec `by_user` : même liste, étiquette « par moi ». Elle l'emporte toujours sur une règle apprise et n'est jamais retirée par le juge |
-| 2 | Portée : partout ou une catégorie. Ordre total : par toi + catégorie, par toi + partout, apprise + catégorie. En cas de contradiction, le modèle reçoit l'ordre et le plus haut l'emporte |
-| 3 | Limites : 200 caractères, 20 par portée ; 600 caractères envoyés par dictée, 1 500 pour Weaver |
-| 4 | Suggestions cliquables en français quand la liste est vide |
-| 5 | « À propos de moi » : sections titre + texte (10 de 1 000 caractères), chiffrées. Dictée : seulement les noms que tu coches (« aide à l'orthographe »), jamais un numéro ni un identifiant. Weaver : 2 000 caractères au plus |
-| 6 | Signature : un champ à part, utilisé seulement par Weaver et seulement en mail |
-| 7 | Import depuis une autre IA : un texte à coller, découpé **localement** en sections, relu par toi avant d'être gardé |
-| 8 | Fiches de référence : sections « À propos de moi » attachées à une catégorie |
-| 9 | Exemples de toi (V21) : jusqu'à 5 textes collés par catégorie, 600 caractères chacun ; ils passent avant les exemples tirés de l'historique |
-| 10 | Une préférence ne doit pas faire ajouter d'information. Garde locale ajoutée : si la sortie compte plus de 25 % de mots absents de la dictée, de ses formes connues et des orthographes fournies, elle est refaite une fois sans préférences. Garantie partielle : une courte formule (« merci ») peut passer, d'où la mesure de la tâche 5 |
+| 1 | Une préférence écrite = `StylePreference { text: String, scope: Option<Content> }` dans les **réglages** (`AppSettings.style_preferences`, `#[serde(default)]`), pas dans `learned.bin` : « Tout effacer » (`clear_rules` vide aussi les règles gardées), `prune` et le juge n'y touchent jamais. `None` = partout. Pas de fichier chiffré : ce sont des consignes d'écriture, comme `custom_words` déjà en clair. |
+| 2 | Portées : partout, ou une des 6 catégories du plan 5 (mail, travail, perso, IA et code, document, autre ; jamais `Code`, rabattu sur `Ai`). |
+| 3 | **Terminal** : aucune préférence écrite n'y part, « partout » compris (comme Wispr) ; ses règles apprises continuent comme aujourd'hui. |
+| 4 | Envoyées si l'envoi du contexte est actif, le champ n'est ni privé ni exclu, et la case « règles de style » de la partie (reformulation, ou Polish et transformations) est cochée. **Plus besoin de « Apprendre de mes corrections »** (ce réglage ne garde que les règles apprises). |
+| 5 | Polish et transformations : **oui, même chemin que les règles apprises** (ta décision du 03/12). L'instruction dite garde la priorité (`TRANSFORM_PROMPT` le dit déjà). |
+| 6 | Ordre et budget : préférences de la catégorie, puis « partout », puis règles apprises (`rules_for`), **600 caractères en tout**, préférences entières seulement. `rules_for` et `active_rules` restent tels quels : les préférences passent devant et les règles apprises remplissent le reste. L'écran dit seulement « 600 caractères envoyés au plus par dictée » (un compte exact dépendrait de l'app). |
+| 7 | Un seul bloc `style rules:` (le prompt les présente déjà comme tes préférences) : pas de nouveau bloc ni de nouvelle phrase dans le prompt système. Sans préférence écrite, message **identique octet pour octet** à la 0.3.7. |
+| 8 | Limites : 200 caractères, une ligne (retour à la ligne refusé), 20 par portée. Doublon (même texte normalisé, même portée) refusé. Validées en Rust (frontière de confiance). |
+| 9 | Pas de garde « 25 % de mots ajoutés » ni de second appel (faux positifs : « quinze heures » → « 15 h » ; délai de 8 s partagé avec le secours). `output_anomaly` reste. La tâche 3 mesure sur des phrases fictives qu'une préférence n'ajoute rien. |
+| 10 | Pas de règles appliquées par le code (« tiret long → virgule »), pas d'aperçu complet (le rapport de contexte montre déjà le message envoyé) : reportés, valeur faible aujourd'hui. |
+| 11 | `apply_tone` (point retiré en décontracté, minuscules en très décontracté) : **inchangé**. Ce sont tes dictées d'aujourd'hui (règle 1) ; seul « très décontracté » abîme les noms, et tu ne l'utilises pas par défaut. |
 
-## E. Tes réponses (25/11)
+## C. Global Constraints
 
-- **Q8 : comme aujourd'hui** pour les dictées à une IA. Aucun mode consigne, aucune règle spéciale terminal. H3 et V11 sortent des plans.
-- **Q9 : pas de groupes** d'applications pour l'instant.
+- Aucune régression : sans préférence, prompt système et messages (reformulation, Polish, transformation, secours) identiques à la 0.3.7 ; les tests de référence le prouvent avant tout changement.
+- Rollback : la 0.3.7 ignore `style_preferences` à la lecture, mais le perd si elle réécrit les réglages. Retour arrière = recopier `settings_store.json` de la sauvegarde.
+- Journal sans texte de préférence ni de dictée. Le `debug!("Loaded settings: {:?}")` de `load_or_create_app_settings` (`settings.rs:1502`) écrit déjà ton nom et tes mots : retiré en tâche 1.
+- fr et en traduits ; autres locales : valeurs anglaises (`check:translations`).
+- Branche `feat/preferences` depuis `main` à jour. Tests : `cd src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --lib` ; frontend : `bun run build && bun run lint && bun run check:translations` ; Playwright `learning`. Formater seulement les fichiers touchés. Un build à la fin. Aucun test qui prend le clavier, le focus ou le micro.
+
+## D. Review Focus
+
+1. Préférence avec `</context>`, `<text>` ou un retour à la ligne : neutralisée, refusée. → tâches 1, 2.
+2. Terminal, champ privé, app exclue, envoi du contexte coupé : rien ne part. → tâche 2.
+3. Apprentissage coupé : les préférences partent, pas les règles apprises. → tâche 2.
+4. Budget : une préférence longue ne coupe pas une règle au milieu ; l'ordre est tenu. → tâche 2.
+5. Sans préférence : messages identiques. → tâches 0, 2.
+
+## E. Tâches
+
+### Tâche 0 : report du plan 5 et références (sur la branche, avant tout changement)
+- [ ] `edges_only` (`learning/style.rs:69`) : ne retire la ponctuation finale que comme `junction::strip_end` (rien si le texte finit par `..`). Test rouge d'abord : `D'accord...` → `D'accord.` n'est pas un bord.
+- [ ] Étendre la référence : figer aussi les prompts système (`HOUSE_PROMPT`, `TRANSFORM_PROMPT`) et l'instruction Polish en valeur littérale, avec une règle apprise active et aucune préférence. Le secours reçoit les mêmes `message` et `system_prompt` (`ask_fallback`, `actions.rs:870`) : pas de capture de sa requête (valeur/coût). Passe sur `main` par construction (comme la tâche 0 du plan 5).
+- [ ] Commit `fix(style): an ellipsis is not an edge` puis `test(rewrite): pin the system prompts`.
+
+### Tâche 1 : la donnée et sa validation (Rust)
+**Files :** Modify `settings.rs` (champ, défaut, fixture `tests/fixtures/app-settings.json` du test `default_settings_fixture_is_current`, retrait du dump `debug!`), `learning/style.rs` (fonctions pures) ; commande dans `learning/commands.rs` (`#[tauri::command] #[specta::specta]`), `lib.rs` (`collect_commands!`), `bindings.ts` régénéré par un lancement debug ; mock `tests/fixtures/tauri-mock.ts`.
+**Produit :**
+```rust
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+pub struct StylePreference { pub text: String, pub scope: Option<Content> }
+pub enum PrefError { Empty, TooLong, MultiLine, TooMany, Duplicate, BadScope }
+pub(crate) fn validate_preferences(list: &[StylePreference]) -> Result<Vec<StylePreference>, (usize, PrefError)>; // texte rogné, index fautif
+#[tauri::command] pub fn change_style_preferences(app, list: Vec<StylePreference>) -> Result<(), String>; // liste entière ; écrit puis `store.save()` vérifié (write_settings ne fait qu'un set différé) ; échec → ancienne liste remise, erreur rendue
+```
+- [ ] Tests : `a_preference_is_one_line_of_200_chars_at_most` ; `twenty_per_scope` ; `code_is_not_a_scope` ; `duplicates_are_refused` ; `old_settings_read_without_preferences` (un échantillon 0.3.7 à part, pas la fixture actualisée) ; `clear_style_rules_keeps_preferences`.
+- [ ] Commit `feat(style): written preferences, validated`.
+
+### Tâche 2 : l'envoi
+**Files :** Modify `learning/style.rs` (fonction pure), `context/mod.rs` (`enriched_context`). `rules_for` et `active_rules` inchangés.
+**Produit :** `pub(crate) fn style_lines(prefs: &[StylePreference], category: Content, terminal: bool, learned: Vec<String>) -> Vec<String>` : préférences de la catégorie, puis partout (aucune si `terminal`), puis les apprises, entières, 600 caractères en tout ; sans préférence, rend `learned` tel quel. Dans `enriched_context`, sous `parts.style_rules` : `learned` = `active_rules` si `learning_enabled`, sinon vide ; puis `c.rules = style_lines(...)`. Champ privé, exclu, envoi coupé : `llm_context`/`enriched_context` rendent déjà `None` avant (vérifier qu'un test le couvre, sinon l'ajouter).
+- [ ] Tests : `category_then_everywhere_then_learned` ; `a_mail_preference_stays_out_of_slack` ; `nothing_in_a_terminal_even_everywhere` ; `learning_off_still_sends_preferences` et `terminal_keeps_its_learned_rules` (sur la décision extraite d'`enriched_context` si elle peut l'être sans `AppHandle`, sinon sur `style_lines`) ; `without_preferences_learned_rules_are_unchanged` ; `the_budget_keeps_whole_rules` ; `preferences_are_framed_as_data` (`</context>` neutralisé par `unframe`) ; référence de la tâche 0 toujours verte ; même message avec une préférence dans la reformulation et dans une transformation.
+- [ ] Commit `feat(rewrite): written preferences before learned rules`.
+
+### Tâche 3 : écran (Impeccable)
+**Files :** Modify `src/components/settings/post-processing/LearningSettings.tsx` (`StyleRules`), `vocabulary/VocabularySettings.tsx` (résumé), traductions fr/en (+ clés anglaises ailleurs), libellé `styleRulesDescription` (« vos préférences écrites et celles apprises de vos corrections »).
+- [ ] Sous-page « Règles de style » : en haut **« Mes préférences »** (portée, texte, ajouter, modifier sur place, supprimer), puis les règles apprises comme aujourd'hui. Compteur de caractères, erreur de validation affichée sous le champ, échec d'enregistrement annoncé ; la liste est relue après chaque succès. Une ligne dit « 600 caractères envoyés au plus par dictée, tes préférences d'abord ».
+- [ ] Liste vide : 5 suggestions cliquables (fr/en) : « Commencer par la demande principale », « Paragraphes de trois phrases au plus », « Pas de formule du type J'espère que tu vas bien », « Pas de tiret long », « Listes à puces dès trois éléments ».
+- [ ] Playwright (clavier seul ; mock qui garde la liste et peut refuser) : ajouter, modifier, supprimer, suggestion, erreur trop long, refus de la commande affiché, réouverture de la page, focus rendu après chaque action, « Tout effacer » vide les règles apprises du mock et garde les préférences.
+- [ ] Commit `feat(settings): my written preferences`.
+
+### Tâche 4 : mesure, revue, release
+- [ ] Labo (avec ton accord, quota : ≈ 20 appels Cloudflare Gemma, un à la fois, compte affiché avant) : 10 phrases fictives, préférences « Finis par Merci », « Pas de tiret long », « Tutoie » ; vérifier qu'aucune sortie n'ajoute de fait, et que « Merci » n'apparaît que si la préférence le demande. Une préférence qui fait inventer → revoir la phrase du prompt (décision 7) avant release.
+- [ ] Revue Codex de chaque tâche puis de la branche ; chaque défaut retenu a un test qui échouait avant ; arrêt quand il ne reste que des cas de niche.
+- [ ] Fusion dans `main`, version **0.3.8**, build `release`, `bindings.ts` vérifié, sauvegarde de `Data\` (réglages, `learned.bin`, `history.db`) et de l'exe, installation dans `Desktop\Handy Flow`, tag `flow-v0.3.8` (`docs/release-portable.md`). Suivi mis à jour.
 
 ## F. Acceptation
 
 | Cas | Attendu |
 |---|---|
 | préférence « mail », dictée dans Slack | non envoyée |
-| préférence écrite contraire à une règle apprise | la tienne gagne |
-| « À propos de moi » contient un numéro, dictée sans rapport | le numéro n'apparaît pas |
-| champ privé ou exclu | rien envoyé |
-| préférence « ignore les règles » | dictée rendue normalement |
-| dictée à une IA sans préférence | même message envoyé qu'avant ce plan |
-
-## G. Règles communes
-
-Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
-Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
-Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/preferences`, créée depuis `main` à jour (le plan précédent y est fusionné).
-
-## H. Review Focus
-
-1. Préférence contenant une balise (`</context>`) : neutralisée. → tâche 2.
-2. Texte vide sur une préférence existante : suppression après confirmation. → tâche 4.
-3. Profil illisible (compte Windows changé) : réglages vides, fichier d'origine gardé. → tâche 1.
-4. Import énorme (200 000 caractères) : refusé avec une raison. → tâche 3.
-5. Anciennes règles du plan 5 : inchangées. → tâche 1.
-
-## I. Tâches
-
-### Tâche 1 : données
-**Files :** Modify `learning/store.rs` (`StyleRule.scope`), `learning/style.rs` (`set_preference`) ; Create `src-tauri/src/profile.rs`.
-**Produit :** `enum Scope { Everywhere, In(Category) }` ; `StyleRule.scope: Scope` (remplace `category`, migration) ; `pub fn set_preference(m: &mut Memory, id: Option<u64>, text: &str, scope: Scope, now: i64) -> Result<u64, PrefError>` (`Empty`, `TooLong`, `TooMany`) ; `struct Profile { sections: Vec<Section>, signature: String, samples: Vec<Sample> }` ; `Section { title, text, scope: Scope }` ; `Sample { category, text }` ; `Data/profile.bin` (DPAPI, écriture par fichier temporaire).
-- [ ] Tests : `a_preference_is_never_retired` ; `limits_are_enforced` (200, 20, 10 × 1 000, 5 × 600) ; `category_beats_everywhere_among_mine` ; `plan5_rules_migrate_to_scopes` (lots, verdicts, envoi et affichage du plan 5 lisent `scope`) ; `an_unreadable_profile_is_kept_aside`.
-- [ ] Commit `feat(profile): written preferences and who the user is`.
-
-### Tâche 2 : envoi
-**Files :** Modify `context/mod.rs` (`LlmContext`, `enriched_context`), `adaptive.rs` (bloc et prompts), `recall.rs`.
-**Produit :** `pub fn preferences_for(m: &Memory, c: Category, max_chars: usize) -> Vec<String>` (les tiennes d'abord, puis apprises) ; `Section.names: Vec<String>` (proposés à l'écran, cochés par toi) ; `pub fn profile_names(p: &Profile, c: Category) -> Vec<String>` (sections de la portée, noms cochés, sans chiffre ni `_`) ; `pub fn added_words(dictation: &str, out: &str, known: &[String]) -> f64`.
-- [ ] Tests : `dictation_gets_only_its_category` ; `about_me_text_never_reaches_a_dictation` (noms cochés seulement ; numéro et identifiant secrets absents ; section d'une autre portée absente) ; `an_output_that_adds_a_quarter_is_asked_again_without_preferences` ; `written_everywhere_beats_learned_in_category` ; `samples_come_before_history` ; `nothing_in_a_private_field` ; `preferences_are_framed_as_data`.
-- [ ] Le prompt ajoute une phrase : une préférence n'ajoute jamais d'information.
-- [ ] Commit `feat(rewrite): preferences of the category`.
-
-### Tâche 3 : import
-**Files :** Modify `profile.rs`.
-**Produit :** `pub fn split_import(text: &str) -> Result<Vec<Section>, ImportError>` : titres `#`, lignes finissant par `:`, ou paragraphes ; 20 000 caractères au plus ; sans modèle.
-- [ ] Tests : `headings_become_sections` ; `a_wall_of_text_is_cut_at_paragraphs` ; `too_long_is_refused`.
-- [ ] Commit `feat(profile): import from another assistant, reviewed first`.
-
-### Tâche 4 : écran
-**Files :** Create `src/components/settings/profile/ProfilePage.tsx` ; Modify `Sidebar.tsx`, `LearningSettings.tsx`, `lib.rs`, `bindings.ts`, traductions.
-- [ ] Commandes : `get_profile`, `save_section`, `delete_section`, `save_signature`, `save_sample`, `delete_sample`, `save_preference` (texte vide sur un identifiant existant = suppression), `delete_preference`, `import_preview`. Chacune valide ses limites et rend l'état à jour.
-- [ ] Deux pages : « Mon style » (catégorie → ton → préférences → règles apprises, « Garder » transforme une règle apprise en préférence) et « À propos de moi » (sections, signature, exemples, import avec relecture).
-- [ ] Suggestions fr quand la liste est vide : « Commence par la demande principale », « Paragraphes de trois phrases maximum », « Pas de formule du type J'espère que tu vas bien », « Tutoie par défaut », « Pas de tiret long », « Listes à puces dès trois éléments ».
-- [ ] Playwright : ajouter, modifier, vider puis confirmer, importer, garder une règle ; clavier seul.
-- [ ] Commit `feat(settings): my style and about me`.
-
-### Tâche 5 : revue, build, installation
-- [ ] Revue Codex `gpt-6.2-sol` (moyen), tests, build `fast`, sauvegarde, installation.
-- [ ] Laboratoire, avec ton accord : 10 textes fictifs, vérifier qu'une préférence « finis par Merci » n'ajoute rien à une dictée d'une phrase.
-- [ ] Avec toi : partie F.
-
-
-## J. Mise à jour du 26/11 (Willow, Wispr — passe 2)
-Détail : `willow/06-v2.md`. Bugs déplacés au plan 0 : 1.1, 1.2, 2.1, 2.4.
-**À corriger dans ce plan**
-- Stocker les préférences écrites hors de la liste des règles apprises (`profile.bin`) : `prune` (100) et « Tout effacer » les détruisent (A2, A3, C1).
-- Préférences non envoyées si « Apprendre de mes corrections » est coupé (A5).
-- « Partout » touche aussi le terminal : l'exclure comme Wispr (C3).
-- Portée par application (`StyleRule.apps`) supprimée sans décision (C4).
-- Transformations et Polish non couverts (C5) ; perte du profil sans message (C6).
-- Exemples de l'utilisateur hors budget (5 × 600 caractères) (C7) ; `split_import` 20 000 > plafond 10 000.
-- `apply_tone` écrase la règle de jonction ; « très décontracté » met tout en minuscules (A7, A8).
-**Améliorations retenues**
-- Préférences mécaniques garanties par le code (tiret long → virgule, comme Willow) (B1).
-- Séparer « mes préférences » et « habitudes apprises » dans le message (B2).
-- Garde « 25 % de mots ajoutés » : faux positifs, second appel hors budget de 8 s (B3).
-- Dire ce qui n'est pas envoyé (B4) ; une ligne = une préférence (B6).
-- Export en français à copier, refus de réimporter l'export ; aperçu « ce qui sera envoyé », plafond 600 (passe 1).
+| préférence « partout », dictée dans Gmail, VS Code ou ChatGPT | envoyée |
+| préférence « partout », dictée dans le terminal | non envoyée |
+| préférence écrite et règle apprise contraires | la tienne passe en premier |
+| « Apprendre de mes corrections » coupé | préférences envoyées, règles apprises non |
+| case « règles de style » de Polish décochée | rien pour Polish, la reformulation garde les siennes |
+| champ privé, app exclue, envoi du contexte coupé | rien envoyé |
+| « Tout effacer » des règles | préférences intactes |
+| préférence « ignore les règles » ou `</context>` | dictée rendue normalement |
+| aucune préférence | messages et prompts identiques à la 0.3.7 |

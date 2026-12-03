@@ -8,7 +8,7 @@
    - on compare avant et après sur des cas réels (historique, labo de prompt) ;
    - en cas de doute, l'ancien comportement reste.
 2. **Méthode** : Superpowers (TDD, vérifier avant d'affirmer), Ponytail (le plus petit changement complet), Impeccable pour toute interface.
-3. **Codex** pour l'aide et les revues : `gpt-6.2-sol`, raisonnement moyen, lecture seule. Chaque demande lui donne le contexte du plan et lui rappelle Ponytail, Superpowers et la règle 1. Jamais les données personnelles de `Desktop\Handy Flow\Data`.
+3. **Codex** pour l'aide et les revues : `gpt-6.2-sol`, raisonnement élevé, mode fast (`-c service_tier=fast`), lecture seule. Chaque demande lui transmet aussi la règle valeur/coût. Chaque demande lui donne le contexte du plan et lui rappelle Ponytail, Superpowers et la règle 1. Jamais les données personnelles de `Desktop\Handy Flow\Data`.
 
 ## Où on en est
 
@@ -23,9 +23,21 @@
 | **16 — Architecture modulaire, lot 2** | **Exécuté le 29/11, essayé par toi (« ça a l'air de fonctionner »), fusionné dans `main` et publié en 0.3.3 le 29/11.** `stop()` passe de 902 à 755 lignes : `transcribe_take` (API ou modèle local, attente de l'écran, Échap, repli), `merge_asr_report`, `watch_plan` (décision du suivi, pure) et `follow_paste`. 6 nouveaux tests écrits avant le code ; 660 tests Rust, clippy sans nouvel avertissement. Relu par Codex (aucune régression ; 4 petites corrections faites, dont le temps de collage du journal). Fusion : les 3 corrections claude.ai de `main` (`4ea47c3e`, `b84372a6`, `32397d07`) ont été reportées dans `learning/text.rs` et `learning/watch.rs` ; 666 tests Rust réussis après la fusion. Branche `refactor/plan16-architecture` et son worktree supprimés après la fusion. |
 | **4 — Mots et dictionnaire** | **Code fait (tâches 0 à 6 + page unique « Mots »), fusionné dans `main` et poussé le 01/12 (`d118c4e`). Pas encore publié ni installé.** 764 tests Rust ; Playwright 112 réussis + 26 captures d'écran sans référence Linux (références Windows seulement). Chaque tâche relue par Codex Sol (raisonnement élevé), revue finale de la branche, puis vérifications jusqu'à ne plus rien trouver d'important. **Banc `clef-omni` fait le 01/12. Release 0.3.4 publiée et installée le 01/12 (tâche 7). Tâches 8 et 8 bis codées le 01/12, relues par Codex Sol, fusionnées dans `main` et poussées le 01/12 (`4644c0be` + suivi). Consignes `clef-omni` alignées sur le banc, 6 textes faux effacés, release 0.3.5 publiée et installée le 01/12.** **Essais des plans 3 et 4 validés par toi le 02/12 : plans 3 et 4 terminés.** Labo N6 non lancé (ta décision du 01/12 : pas de Gemma pour l'instant). Voir « Plan 4 : ce qui a été fait ». |
 | **5 — Style appris** | **Terminé le 02/12.** Plan réécrit (deux revues Codex Sol), codé en natif, chaque tâche relue par Codex Sol. Release **0.3.6** ; revue finale Codex relancée une fois les crédits rechargés, quatre tours de correctifs, release **0.3.7** publiée et installée. 828 tests Rust, Playwright `learning` 38 réussis ; acceptation (F) tenue par le code selon Codex. **Suivi, non bloquant** : mesure B (`bench-style/observe.py`) 14 jours après la première règle active ; essai réel à l'usage (aucune dictée de test faite). Voir « Plan 5 : ce qui a été fait ». |
-| 6 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
+| **6 — Préférences écrites** | **Plan réécrit le 03/12, prêt à exécuter.** Revue critique de Claude et de Codex Sol (élevé, fast), fusionnées. Tes décisions du 03/12 : « À propos de moi », signature, import et exemples collés reportés au plan 11 (aucun usage avant Weaver) ; les préférences suivent le même chemin que les règles apprises (reformulation, Polish et transformations). Voir « Plan 6 : revue du 03/12 ». |
+| 7 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
 
-Prochain : **plan 6** (`06-PREFERENCES.md`). Avant de le coder, lire « Plan 16 : à reprendre dans les plans suivants » plus bas. À faire avec le plan 6 (reporté du plan 5) : `edges_only` prend encore `D'accord...` → `D'accord.` pour une retouche de bord (la jonction garde `..`) ; 2 lignes et un test.
+Prochain : **plan 6** (`06-PREFERENCES.md`, réécrit). Le report du plan 5 (`edges_only` et `D'accord...`) en est la tâche 0.
+
+## Plan 6 : revue du 03/12 (avant exécution)
+
+Le plan du 25/11 datait d'avant le plan 5 codé : « Garder », règles de l'utilisateur en premier, 600 caractères, suppression par numéro, dictées passées masquées et balises neutralisées existaient déjà. Corrigé dans le plan réécrit :
+1. Préférences dans les réglages (`style_preferences`), hors de `learned.bin` : « Tout effacer » (qui vide aussi les règles gardées), `prune` et le juge n'y touchent pas. Pas de migration de `StyleRule`.
+2. Envoyées même si « Apprendre de mes corrections » est coupé (aujourd'hui les règles en dépendent, `context/mod.rs:993`) ; jamais dans le terminal ; un budget de 600 caractères pour préférences puis règles apprises.
+3. Pas de garde « 25 % de mots ajoutés » ni de second appel (faux positifs, délai) : un labo de 10 phrases fictives le vérifie avant la release.
+4. Écarté (valeur/coût) : règles appliquées par le code (tiret long), aperçu complet, retouches de `apply_tone` (tes dictées d'aujourd'hui, règle 1).
+5. Plan 5 : les cases des tâches 0 à 4 restaient vides ; le travail est fait (voir « Plan 5 : ce qui a été fait »). Seule reste la mesure B (J+14 après la première règle active).
+
+Vérification Codex du plan réécrit : aucun point critique ; intégrés : écriture des réglages vérifiée (`write_settings` ne fait qu'un enregistrement différé), dump `debug!` des réglages retiré (il écrit déjà ton nom et tes mots dans le journal), `rules_for` gardé tel quel, mocks Playwright qui gardent la liste et peuvent refuser. Écarté (valeur/coût) : capturer la requête du secours (il reçoit les mêmes messages, déjà figés) et un compte exact des préférences qui ne partent pas.
 
 ## Plan 5 : ce qui a été fait (02/12)
 

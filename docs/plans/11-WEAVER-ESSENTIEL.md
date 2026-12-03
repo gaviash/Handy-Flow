@@ -8,13 +8,15 @@ Idées : A3, W13 (brouillon, touche de collage, « déjà collé »), W28 à W31
 **Goal :** écrire à la voix un texte complet à partir de la conversation. **Architecture :** un moteur de tours pur, un panneau sans focus, le collage existant. **Tech Stack :** Rust, SSE, React.
 « Weaver » est un nom provisoire. Référence de conception : `willow_insights/SPEC_REDACTION_VOCALE.md`. Ni code, ni texte, ni habillage de Willow.
 
+**Reporté du plan 6 (03/12, à ajouter à ce plan avant de le coder).** Le plan 6 ne fait plus que les préférences écrites (`AppSettings.style_preferences`). Viennent ici, là où ils servent : « À propos de moi » (sections titre + texte, chiffrées, `Data/profile.bin` par DPAPI ; Weaver 2 000 caractères au plus ; rien vers une dictée), signature (mail seulement), import depuis une autre IA (découpe locale, relu avant d'être gardé, plafond égal au stockage), fiches de référence par catégorie, exemples collés par toi (V21, dans le budget). Conception d'origine : version du 25/11 de `06-PREFERENCES.md` (historique git) et `plans/willow/06-v2.md`.
+
 ## A. But
 
 Tu maintiens un raccourci, tu dis « réponds-lui que jeudi me va », et un brouillon apparaît, écrit avec la conversation, ton style et qui tu es. Tu le colles d'une touche.
 
 ## B. Ce qui existe déjà
 
-Raccourci vocal et instruction sur sélection ; transcription Groq et locale ; reformulation et secours ; session et conversation (plans 2 et 9) ; préférences et profil (plan 6) ; collage avec accusé de lecture ; pastille non focalisable.
+Raccourci vocal et instruction sur sélection ; transcription Groq et locale ; reformulation et secours ; session et conversation (plans 2 et 9) ; préférences écrites (plan 6 ; le profil est à faire ici) ; collage avec accusé de lecture ; pastille non focalisable.
 
 ## C. Conception
 
