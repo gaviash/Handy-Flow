@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { commands } from "@/bindings";
 import { notify } from "@/stores/noticeStore";
 import { Dropdown, SettingContainer, Textarea } from "@/components/ui";
@@ -18,6 +18,9 @@ export const PromptEditor: React.FC = () => {
   const [isCreating, setIsCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [draftText, setDraftText] = useState("");
+  // The legacy format: the dictation is pasted into the prompt, with no
+  // context (actions.rs, house_framing).
+  const noContext = draftText.includes("${output}");
 
   const prompts = getSetting("post_process_prompts") || [];
   const selectedPromptId = getSetting("post_process_selected_prompt_id") || "";
@@ -137,12 +140,15 @@ export const PromptEditor: React.FC = () => {
                 onChange={(e) => setDraftText(e.target.value)}
                 readOnly={isHouse}
                 placeholder={t(k("promptInstructionsPlaceholder"))}
+                aria-describedby={noContext ? `${id}-no-context` : undefined}
               />
-              <p className="text-xs text-ink-3">
-                <Trans
-                  i18nKey={k("promptTip")}
-                  components={{ code: <code /> }}
-                />
+              {/* Always there, so a screen reader announces it when typed. */}
+              <p
+                id={`${id}-no-context`}
+                aria-live="polite"
+                className="text-xs text-ink-3 empty:hidden"
+              >
+                {noContext ? t(k("outputNoContext")) : ""}
               </p>
             </div>
             <div className="flex gap-2 pt-2">

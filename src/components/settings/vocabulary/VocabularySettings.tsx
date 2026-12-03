@@ -26,6 +26,7 @@ import {
   ValidatorToggle,
 } from "../post-processing/LearningSettings";
 import { SnippetSettings } from "../post-processing/SnippetSettings";
+import { StylePreferences } from "../post-processing/StylePreferences";
 
 type Topic = "words" | "rules" | "snippets" | "asr";
 
@@ -76,6 +77,7 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
       "rules",
       t(l("rules.label")),
       <SettingsGroup>
+        <StylePreferences />
         <StyleRules {...learning} />
       </SettingsGroup>,
     ) ||
@@ -151,7 +153,11 @@ export const VocabularySettings: React.FC<{ onShowModels?: () => void }> = ({
           ref={sub.cardRef("rules")}
           icon={PenLine}
           title={t(l("rules.label"))}
-          summary={t(v("count"), { count: learning.rules.length })}
+          summary={t(v("count"), {
+            count:
+              learning.rules.length +
+              (getSetting("style_preferences")?.length ?? 0),
+          })}
           onOpen={() => sub.show("rules")}
         />
         <SettingCard

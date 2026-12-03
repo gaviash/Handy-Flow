@@ -513,6 +513,14 @@ impl std::ops::DerefMut for SecretMap {
     }
 }
 
+/// Plan 6: a preference the user wrote, for one style category or, with no
+/// scope, for every app but the terminal.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Type)]
+pub struct StylePreference {
+    pub text: String,
+    pub scope: Option<crate::context::Content>,
+}
+
 /* still handy for composing the initial JSON in the store ------------- */
 /// The container-level `serde(default)` (backed by the `Default` impl below)
 /// guarantees every field — including ones added in the future — falls back to
@@ -658,6 +666,9 @@ pub struct AppSettings {
     pub log_level: LogLevel,
     #[serde(default)]
     pub custom_words: Vec<String>,
+    /// Plan 6: how the user wants Handy to write, in their words.
+    #[serde(default)]
+    pub style_preferences: Vec<StylePreference>,
     #[serde(default)]
     pub model_unload_timeout: ModelUnloadTimeout,
     #[serde(default = "default_word_correction_threshold")]
@@ -1408,6 +1419,7 @@ pub fn get_default_settings() -> AppSettings {
         debug_mode: false,
         log_level: default_log_level(),
         custom_words: Vec::new(),
+        style_preferences: Vec::new(),
         model_unload_timeout: ModelUnloadTimeout::default(),
         word_correction_threshold: default_word_correction_threshold(),
         history_limit: default_history_limit(),
@@ -1495,12 +1507,10 @@ impl AppSettings {
 }
 
 /// Startup entry point. Same load-or-create/salvage/migrate behavior as
-/// `get_settings`; kept as a named alias for call-site clarity, plus a
-/// one-time debug dump of the loaded settings.
+/// `get_settings`; kept as a named alias for call-site clarity. No dump to
+/// the log: the settings hold the user's name, words and preferences.
 pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
-    let settings = get_settings(app);
-    debug!("Loaded settings: {:?}", settings);
-    settings
+    get_settings(app)
 }
 
 fn provider_key_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -1598,6 +1608,12 @@ fn merge_legacy_provider_keys(vault: &mut SecretMap, legacy: &SecretMap) -> bool
     changed
 }
 
+/// A settings parse error for the log: its kind, never the faulty value
+/// (serde quotes it, and it may be a preference or a name).
+fn parse_error(error: &serde_json::Error) -> String {
+    format!("{:?}", error.classify())
+}
+
 pub fn get_settings(app: &AppHandle) -> AppSettings {
     let store = app
         .store(crate::portable::store_path(SETTINGS_STORE_PATH))
@@ -1609,7 +1625,10 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
         Some(value) => match serde_json::from_value::<AppSettings>(value.clone()) {
             Ok(settings) => (settings, false),
             Err(error) => {
-                warn!("Failed to parse stored settings ({error}); salvaging valid fields");
+                warn!(
+                    "Failed to parse stored settings ({}); salvaging valid fields",
+                    parse_error(&error)
+                );
                 (salvage_settings(value), true)
             }
         },
@@ -1720,7 +1739,10 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
     }
 
     serde_json::from_value(merged).unwrap_or_else(|e| {
-        warn!("Failed to reassemble salvaged settings ({e}); falling back to defaults");
+        warn!(
+            "Failed to reassemble salvaged settings ({}); falling back to defaults",
+            parse_error(&e)
+        );
         get_default_settings()
     })
 }
@@ -2073,8 +2095,54 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
         if let Some(legacy_keys) = old.get("post_process_api_keys") {
             value["post_process_api_keys"] = legacy_keys.clone();
         }
+        keep_style_preferences(&mut value, &old);
     }
     store.set("settings", value);
+}
+
+/// Plan 6: only `set_style_preferences` changes the preferences. Any other
+/// write keeps the list on disk: it may carry one read before the last save.
+fn keep_style_preferences(value: &mut serde_json::Value, old: &serde_json::Value) {
+    if let Some(prefs) = old
+        .get("style_preferences")
+        .filter(|p| serde_json::from_value::<Vec<StylePreference>>((*p).clone()).is_ok())
+    {
+        value["style_preferences"] = prefs.clone();
+    }
+}
+
+/// The stored settings with only the preferences changed.
+fn with_style_preferences(
+    old: Option<serde_json::Value>,
+    prefs: &[StylePreference],
+) -> serde_json::Value {
+    let mut value = old.unwrap_or_else(|| persisted_settings(&get_default_settings()));
+    value["style_preferences"] = serde_json::to_value(prefs).expect("preferences serialize");
+    value
+}
+
+/// Plan 6: the preferences alone, under the settings lock, so a write made
+/// at the same time (the microphone fallback) and this one keep each other.
+/// `save` writes to disk now: `Err` when the disk refused.
+pub fn set_style_preferences(
+    app: &AppHandle,
+    prefs: &[StylePreference],
+    save: bool,
+) -> Result<(), String> {
+    let store = app
+        .store(crate::portable::store_path(SETTINGS_STORE_PATH))
+        .map_err(|e| e.to_string())?;
+    {
+        let _lock = PROVIDER_KEYS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        store.set(
+            "settings",
+            with_style_preferences(store.get("settings"), prefs),
+        );
+    }
+    if save {
+        store.save().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {
@@ -2951,6 +3019,76 @@ mod tests {
         assert_eq!(vault["openai"], "keep");
         assert_eq!(vault["custom"], "added");
         assert!(!merge_legacy_provider_keys(&mut vault, &legacy));
+    }
+
+    /// Plan 6: settings written by 0.3.7 have no preferences; the field is
+    /// read back as written, scope `null` meaning everywhere.
+    #[test]
+    fn old_settings_read_without_preferences() {
+        let old: AppSettings =
+            serde_json::from_str(r#"{"custom_words":["Qwen"],"user_name":"Ada"}"#).unwrap();
+        assert!(old.style_preferences.is_empty());
+        assert_eq!(old.custom_words, vec!["Qwen".to_string()]);
+        let new: AppSettings = serde_json::from_str(
+            r#"{"style_preferences":[{"text":"Tutoyer.","scope":null},{"text":"Vouvoyer.","scope":"email"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            new.style_preferences,
+            vec![
+                StylePreference {
+                    text: "Tutoyer.".into(),
+                    scope: None
+                },
+                StylePreference {
+                    text: "Vouvoyer.".into(),
+                    scope: Some(crate::context::Content::Email)
+                },
+            ]
+        );
+    }
+
+    /// Serde quotes the faulty value: the log keeps only its kind (a
+    /// preference or a name is the user's text).
+    #[test]
+    fn an_unreadable_setting_is_logged_without_its_text() {
+        let value = serde_json::json!({"style_preferences": "SENTINEL-42"});
+        let error = serde_json::from_value::<AppSettings>(value).unwrap_err();
+        assert!(error.to_string().contains("SENTINEL-42"));
+        assert!(!parse_error(&error).contains("SENTINEL-42"));
+    }
+
+    /// Plan 6: a writer that read the settings before a preferences save
+    /// (the microphone fallback) must not bring the old list back...
+    #[test]
+    fn an_ordinary_write_keeps_the_saved_preferences() {
+        let on_disk = serde_json::json!({
+            "style_preferences": [{"text": "Tutoyer.", "scope": null}],
+            "selected_microphone": "USB"
+        });
+        let mut stale = get_default_settings();
+        stale.selected_microphone = None;
+        let mut value = persisted_settings(&stale);
+        keep_style_preferences(&mut value, &on_disk);
+        assert_eq!(value["style_preferences"], on_disk["style_preferences"]);
+        assert_eq!(value["selected_microphone"], serde_json::Value::Null);
+    }
+
+    /// ...and a preferences save must not bring an older setting back.
+    #[test]
+    fn a_preferences_write_changes_nothing_else() {
+        let mut usb = get_default_settings();
+        usb.selected_microphone = Some("USB".into());
+        let on_disk = persisted_settings(&usb);
+        let prefs = vec![StylePreference {
+            text: "Tutoyer.".into(),
+            scope: None,
+        }];
+        let value = with_style_preferences(Some(on_disk.clone()), &prefs);
+        assert_eq!(value["selected_microphone"], "USB");
+        let mut expected = on_disk;
+        expected["style_preferences"] = serde_json::json!([{"text": "Tutoyer.", "scope": null}]);
+        assert_eq!(value, expected);
     }
 
     #[test]

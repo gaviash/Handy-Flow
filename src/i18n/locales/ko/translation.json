@@ -896,7 +896,7 @@
         "title": "프롬프트",
         "selectedPrompt": {
           "title": "선택된 프롬프트",
-          "description": "텍스트 변환을 개선하기 위한 템플릿을 선택하거나 새로 만드세요. 프롬프트 텍스트 내에서 ${output}를 사용하여 캡처된 텍스트를 참조하세요."
+          "description": "Select a template for refining transcriptions or create a new one."
         },
         "noPrompts": "사용 가능한 프롬프트 없음",
         "selectPrompt": "프롬프트 선택",
@@ -904,8 +904,8 @@
         "promptLabel": "프롬프트 레이블",
         "promptLabelPlaceholder": "프롬프트 이름 입력",
         "promptInstructions": "프롬프트 지시사항",
-        "promptInstructionsPlaceholder": "텍스트 변환 후 실행할 지시사항을 작성하세요. 예: 다음 텍스트의 문법과 명확성을 개선하세요: ${output}",
-        "promptTip": "팁: 프롬프트에서 변환된 텍스트를 삽입하려면 <code>${output}</code>을 사용하세요.",
+        "promptInstructionsPlaceholder": "Write how Handy Flow should rewrite your dictation. Example: Fix grammar and clarity, and keep my words.",
+        "outputNoContext": "This prompt uses ${output}: it gets no context (your preferences, style rules, names and words). Remove it so it can get them, as your settings allow.",
         "updatePrompt": "프롬프트 업데이트",
         "deletePrompt": "프롬프트 삭제",
         "createPrompt": "프롬프트 만들기",
@@ -988,7 +988,7 @@
           },
           "screenDescription": "The app, window title, site and the text around the cursor or selection (emails and numbers masked).",
           "learnedWordsDescription": "Words learned from your corrections, with the forms they were misheard as.",
-          "styleRulesDescription": "Your writing preferences learned from your corrections.",
+          "styleRulesDescription": "Your written preferences and those learned from your corrections.",
           "pastDictationsDescription": "Up to 5 of your recent rewritten dictations that look like this one."
         },
         "vscode": {
@@ -1079,6 +1079,40 @@
           "label": "Learning Validator",
           "description": "Sends your correction (before and after) to an AI to learn style rules and technical words.",
           "offNote": "Off: nothing is sent, words are decided on your PC."
+        },
+        "prefs": {
+          "label": "My Preferences",
+          "description": "How you want Handy Flow to write, in your words, everywhere or for one kind of app. They come before the learned rules and win over them.",
+          "empty": "No preference yet. Some ideas:",
+          "ideas": "Ideas",
+          "suggestions": {
+            "lead": "Start with the main request",
+            "short": "Paragraphs of three sentences at most",
+            "noFiller": "No opener like I hope you're well",
+            "noDash": "No long dash",
+            "bullets": "Bullet lists from three items"
+          },
+          "everywhere": "Everywhere",
+          "scopeLabel": "Where it applies",
+          "placeholder": "A preference, in one line",
+          "add": "Add",
+          "edit": "Edit",
+          "save": "Save",
+          "cancel": "Cancel",
+          "remove": "Remove",
+          "editLabel": "Edit the preference",
+          "editPref": "Edit {{pref}}",
+          "removePref": "Remove {{pref}}",
+          "budget": "Each dictation gets 600 characters of preferences and rules at most, yours first. Your preferences never go to a terminal, except one inside an editor such as VS Code.",
+          "errors": {
+            "empty": "Write a preference first.",
+            "too_long": "200 characters at most.",
+            "multi_line": "One line only.",
+            "too_many": "20 preferences at most here.",
+            "duplicate": "This preference is already there.",
+            "bad_scope": "Choose where it applies.",
+            "not_saved": "Couldn't save your preferences"
+          }
         }
       },
       "styles": {

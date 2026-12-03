@@ -377,6 +377,7 @@
   "sound_theme": "marimba",
   "spoken_languages": [],
   "start_hidden": false,
+  "style_preferences": [],
   "styles": {
     "email": "formal",
     "other": "default",
