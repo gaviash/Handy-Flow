@@ -988,7 +988,7 @@
           },
           "screenDescription": "The app, window title, site and the text around the cursor or selection (emails and numbers masked).",
           "learnedWordsDescription": "Words learned from your corrections, with the forms they were misheard as.",
-          "styleRulesDescription": "Your writing preferences learned from your corrections.",
+          "styleRulesDescription": "Your written preferences and those learned from your corrections.",
           "pastDictationsDescription": "Up to 5 of your recent rewritten dictations that look like this one."
         },
         "vscode": {
