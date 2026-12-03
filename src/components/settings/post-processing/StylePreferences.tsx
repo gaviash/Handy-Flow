@@ -11,7 +11,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
 import { useSettings } from "../../../hooks/useSettings";
-import { keepStylePreferences } from "@/stores/settingsStore";
+import { keepStylePreferences, useSettingsStore } from "@/stores/settingsStore";
 import { notify } from "@/stores/noticeStore";
 import { isComposingKeyEvent } from "@/lib/utils/keyboard";
 
@@ -35,6 +35,8 @@ const SUGGESTIONS = ["lead", "short", "noFiller", "noDash", "bullets"];
 const PREF_CHARS = 200;
 const ADD_ID = "style-pref-new";
 const EDIT_ID = "style-pref-edit";
+/** Trimmed as Rust trims it (JavaScript keeps U+0085). */
+const trimmed = (s: string) => s.replace(/^[\s\u0085]+|[\s\u0085]+$/g, "");
 
 /** Plan 6: how the user wants Handy Flow to write, in their own words. */
 export const StylePreferences: React.FC = () => {
@@ -53,7 +55,11 @@ export const StylePreferences: React.FC = () => {
     at: number | "new";
     why: PrefError;
   } | null>(null);
-  const [busy, setBusy] = useState(false);
+  // In the store: a save still running when the page is opened again
+  // blocks it too (a second write would drop the first).
+  const busy = useSettingsStore((s) => s.isUpdating.style_preferences ?? false);
+  const setBusy = (b: boolean) =>
+    useSettingsStore.getState().setUpdating("style_preferences", b);
   const listRef = useRef<HTMLUListElement>(null);
   // After React has drawn the new list and re-enabled the fields.
   const later = (f: () => void) => requestAnimationFrame(f);
@@ -97,7 +103,7 @@ export const StylePreferences: React.FC = () => {
     );
 
   const add = async () => {
-    if (!text.trim() || busy) return;
+    if (!trimmed(text) || busy) return;
     const list = [...prefs, { text, scope: fromScope(scope) }];
     if (await save(list, "new")) {
       setText("");
@@ -146,7 +152,7 @@ export const StylePreferences: React.FC = () => {
     error?.at === at ? t(k(`errors.${error.why}`)) : null;
   /** `n / 200`, in the error colour past the limit. */
   const counter = (s: string) => {
-    const n = [...s.trim()].length;
+    const n = [...trimmed(s)].length;
     return (
       <span
         className={`text-xs tabular-nums ${n > PREF_CHARS ? "text-error" : "text-mid-gray"}`}
@@ -322,7 +328,7 @@ export const StylePreferences: React.FC = () => {
             {counter(text)}
             <Button
               onClick={() => void add()}
-              disabled={!text.trim() || busy}
+              disabled={!trimmed(text) || busy}
               variant="primary"
               size="md"
             >

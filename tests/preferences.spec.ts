@@ -297,3 +297,15 @@ test("the list shown is the one Rust kept, trimmed", async ({ page }) => {
     page.getByRole("textbox", { name: "Edit the preference" }),
   ).toHaveValue("Tutoyer.");
 });
+
+test("a save still running blocks the page opened again", async ({ page }) => {
+  await mockTauri(page, { delays: { change_style_preferences: 2000 } });
+  await openRules(page);
+  await field(page).fill("Tutoyer.");
+  await page.keyboard.press("Enter");
+  // Away and back before the answer: a second add would overwrite the first.
+  await page.getByRole("button", { name: "General", exact: true }).click();
+  await page.getByRole("button", { name: "Vocabulary", exact: true }).click();
+  await page.getByRole("button", { name: /^Style rules/i }).click();
+  await expect(field(page)).toBeDisabled();
+});
