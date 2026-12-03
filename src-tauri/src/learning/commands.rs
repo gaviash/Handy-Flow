@@ -313,14 +313,11 @@ pub fn change_style_preferences(
     preferences: Vec<crate::settings::StylePreference>,
 ) -> Result<Vec<crate::settings::StylePreference>, super::style::PrefRejected> {
     let kept = super::style::validate_preferences(&preferences)?;
-    let mut settings = crate::settings::get_settings(&app);
-    let before = std::mem::replace(&mut settings.style_preferences, kept.clone());
-    if let Err(e) = crate::settings::write_settings_saved(&app, settings) {
+    let before = crate::settings::get_settings(&app).style_preferences;
+    if let Err(e) = crate::settings::set_style_preferences(&app, &kept, true) {
         log::warn!("Couldn't save the style preferences: {e}");
-        // Only the preferences go back: a setting changed meanwhile stays.
-        let mut now = crate::settings::get_settings(&app);
-        now.style_preferences = before;
-        crate::settings::write_settings(&app, now);
+        // The old list back in memory, as on disk.
+        let _ = crate::settings::set_style_preferences(&app, &before, false);
         return Err(super::style::PrefRejected {
             index: 0,
             error: super::style::PrefError::NotSaved,

@@ -2083,18 +2083,54 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
         if let Some(legacy_keys) = old.get("post_process_api_keys") {
             value["post_process_api_keys"] = legacy_keys.clone();
         }
+        keep_style_preferences(&mut value, &old);
     }
     store.set("settings", value);
 }
 
-/// `write_settings`, then written to disk now: `Err` when the disk refused,
-/// where `write_settings` alone leaves it to a later autosave.
-pub fn write_settings_saved(app: &AppHandle, settings: AppSettings) -> Result<(), String> {
-    write_settings(app, settings);
-    app.store(crate::portable::store_path(SETTINGS_STORE_PATH))
-        .map_err(|e| e.to_string())?
-        .save()
-        .map_err(|e| e.to_string())
+/// Plan 6: only `set_style_preferences` changes the preferences. Any other
+/// write keeps the list on disk: it may carry one read before the last save.
+fn keep_style_preferences(value: &mut serde_json::Value, old: &serde_json::Value) {
+    if let Some(prefs) = old
+        .get("style_preferences")
+        .filter(|p| serde_json::from_value::<Vec<StylePreference>>((*p).clone()).is_ok())
+    {
+        value["style_preferences"] = prefs.clone();
+    }
+}
+
+/// The stored settings with only the preferences changed.
+fn with_style_preferences(
+    old: Option<serde_json::Value>,
+    prefs: &[StylePreference],
+) -> serde_json::Value {
+    let mut value = old.unwrap_or_else(|| persisted_settings(&get_default_settings()));
+    value["style_preferences"] = serde_json::to_value(prefs).expect("preferences serialize");
+    value
+}
+
+/// Plan 6: the preferences alone, under the settings lock, so a write made
+/// at the same time (the microphone fallback) and this one keep each other.
+/// `save` writes to disk now: `Err` when the disk refused.
+pub fn set_style_preferences(
+    app: &AppHandle,
+    prefs: &[StylePreference],
+    save: bool,
+) -> Result<(), String> {
+    let store = app
+        .store(crate::portable::store_path(SETTINGS_STORE_PATH))
+        .map_err(|e| e.to_string())?;
+    {
+        let _lock = PROVIDER_KEYS_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        store.set(
+            "settings",
+            with_style_preferences(store.get("settings"), prefs),
+        );
+    }
+    if save {
+        store.save().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {
@@ -2998,6 +3034,36 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// Plan 6: a writer that read the settings before a preferences save
+    /// (the microphone fallback) must not bring the old list back...
+    #[test]
+    fn an_ordinary_write_keeps_the_saved_preferences() {
+        let on_disk = serde_json::json!({
+            "style_preferences": [{"text": "Tutoyer.", "scope": null}],
+            "selected_microphone": "USB"
+        });
+        let mut stale = get_default_settings();
+        stale.selected_microphone = None;
+        let mut value = persisted_settings(&stale);
+        keep_style_preferences(&mut value, &on_disk);
+        assert_eq!(value["style_preferences"], on_disk["style_preferences"]);
+        assert_eq!(value["selected_microphone"], serde_json::Value::Null);
+    }
+
+    /// ...and a preferences save must not bring an older setting back.
+    #[test]
+    fn a_preferences_write_changes_nothing_else() {
+        let on_disk = persisted_settings(&get_default_settings());
+        let prefs = vec![StylePreference {
+            text: "Tutoyer.".into(),
+            scope: None,
+        }];
+        let value = with_style_preferences(Some(on_disk.clone()), &prefs);
+        let mut expected = on_disk;
+        expected["style_preferences"] = serde_json::json!([{"text": "Tutoyer.", "scope": null}]);
+        assert_eq!(value, expected);
     }
 
     #[test]
