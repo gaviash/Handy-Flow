@@ -513,6 +513,14 @@ impl std::ops::DerefMut for SecretMap {
     }
 }
 
+/// Plan 6: a preference the user wrote, for one style category or, with no
+/// scope, for every app but the terminal.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Type)]
+pub struct StylePreference {
+    pub text: String,
+    pub scope: Option<crate::context::Content>,
+}
+
 /* still handy for composing the initial JSON in the store ------------- */
 /// The container-level `serde(default)` (backed by the `Default` impl below)
 /// guarantees every field — including ones added in the future — falls back to
@@ -658,6 +666,9 @@ pub struct AppSettings {
     pub log_level: LogLevel,
     #[serde(default)]
     pub custom_words: Vec<String>,
+    /// Plan 6: how the user wants Handy to write, in their words.
+    #[serde(default)]
+    pub style_preferences: Vec<StylePreference>,
     #[serde(default)]
     pub model_unload_timeout: ModelUnloadTimeout,
     #[serde(default = "default_word_correction_threshold")]
@@ -1408,6 +1419,7 @@ pub fn get_default_settings() -> AppSettings {
         debug_mode: false,
         log_level: default_log_level(),
         custom_words: Vec::new(),
+        style_preferences: Vec::new(),
         model_unload_timeout: ModelUnloadTimeout::default(),
         word_correction_threshold: default_word_correction_threshold(),
         history_limit: default_history_limit(),
@@ -1495,12 +1507,10 @@ impl AppSettings {
 }
 
 /// Startup entry point. Same load-or-create/salvage/migrate behavior as
-/// `get_settings`; kept as a named alias for call-site clarity, plus a
-/// one-time debug dump of the loaded settings.
+/// `get_settings`; kept as a named alias for call-site clarity. No dump to
+/// the log: the settings hold the user's name, words and preferences.
 pub fn load_or_create_app_settings(app: &AppHandle) -> AppSettings {
-    let settings = get_settings(app);
-    debug!("Loaded settings: {:?}", settings);
-    settings
+    get_settings(app)
 }
 
 fn provider_key_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
@@ -2075,6 +2085,16 @@ pub fn write_settings(app: &AppHandle, settings: AppSettings) {
         }
     }
     store.set("settings", value);
+}
+
+/// `write_settings`, then written to disk now: `Err` when the disk refused,
+/// where `write_settings` alone leaves it to a later autosave.
+pub fn write_settings_saved(app: &AppHandle, settings: AppSettings) -> Result<(), String> {
+    write_settings(app, settings);
+    app.store(crate::portable::store_path(SETTINGS_STORE_PATH))
+        .map_err(|e| e.to_string())?
+        .save()
+        .map_err(|e| e.to_string())
 }
 
 pub fn get_bindings(app: &AppHandle) -> HashMap<String, ShortcutBinding> {
@@ -2951,6 +2971,33 @@ mod tests {
         assert_eq!(vault["openai"], "keep");
         assert_eq!(vault["custom"], "added");
         assert!(!merge_legacy_provider_keys(&mut vault, &legacy));
+    }
+
+    /// Plan 6: settings written by 0.3.7 have no preferences; the field is
+    /// read back as written, scope `null` meaning everywhere.
+    #[test]
+    fn old_settings_read_without_preferences() {
+        let old: AppSettings =
+            serde_json::from_str(r#"{"custom_words":["Qwen"],"user_name":"Ada"}"#).unwrap();
+        assert!(old.style_preferences.is_empty());
+        assert_eq!(old.custom_words, vec!["Qwen".to_string()]);
+        let new: AppSettings = serde_json::from_str(
+            r#"{"style_preferences":[{"text":"Tutoyer.","scope":null},{"text":"Vouvoyer.","scope":"email"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            new.style_preferences,
+            vec![
+                StylePreference {
+                    text: "Tutoyer.".into(),
+                    scope: None
+                },
+                StylePreference {
+                    text: "Vouvoyer.".into(),
+                    scope: Some(crate::context::Content::Email)
+                },
+            ]
+        );
     }
 
     #[test]

@@ -413,6 +413,18 @@ async clearStyleRules() : Promise<Result<null, string>> {
 }
 },
 /**
+ * Plan 6: the user's written preferences, the whole list. Kept only once
+ * on disk; refused with the first faulty one otherwise.
+ */
+async changeStylePreferences(preferences: StylePreference[]) : Promise<Result<null, PrefRejected>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("change_style_preferences", { preferences }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * The notification's Undo: the words and forms one announcement brought.
  */
 async removeLearnedNews(news: LearnedNews[]) : Promise<Result<null, string>> {
@@ -1628,7 +1640,11 @@ selected_channel?: number | null; clamshell_microphone?: string | null; selected
  * Every language the person dictates in (codes, e.g. ["en", "zh"]),
  * picked during onboarding. Empty until then.
  */
-spoken_languages?: string[]; overlay_position?: OverlayPosition; debug_mode?: boolean; log_level?: LogLevel; custom_words?: string[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; features?: FeatureModels; provider_models?: Partial<{ [key in string]: ModelEntry[] }>; features_migrated?: boolean; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; theme?: Theme; palette?: Palette; heading_style?: HeadingStyle; ui_density?: UiDensity; pill_tone?: PillTone; 
+spoken_languages?: string[]; overlay_position?: OverlayPosition; debug_mode?: boolean; log_level?: LogLevel; custom_words?: string[]; 
+/**
+ * Plan 6: how the user wants Handy to write, in their words.
+ */
+style_preferences?: StylePreference[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; features?: FeatureModels; provider_models?: Partial<{ [key in string]: ModelEntry[] }>; features_migrated?: boolean; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; theme?: Theme; palette?: Palette; heading_style?: HeadingStyle; ui_density?: UiDensity; pill_tone?: PillTone; 
 /**
  * The dictation pill shows its text label ("Pastille") or only the wave.
  */
@@ -2172,6 +2188,15 @@ export type PostProcessApiFormat =
  */
 "anthropic"
 export type PostProcessProvider = { id: string; label: string; base_url: string; allow_base_url_edit?: boolean; models_endpoint?: string | null; supports_structured_output?: boolean; api_format?: PostProcessApiFormat }
+/**
+ * Why a list of written preferences was refused.
+ */
+export type PrefError = "empty" | "too_long" | "multi_line" | "too_many" | "duplicate" | "bad_scope" | "not_saved"
+/**
+ * The preference at `index` is refused for `error` (`NotSaved`: the whole
+ * list, `index` 0).
+ */
+export type PrefRejected = { index: number; error: PrefError }
 export type Reasoning = "Off" | "Low" | "Medium" | "High"
 /**
  * Recording phase events for windows that follow along (onboarding's Try it).
@@ -2325,6 +2350,11 @@ export type StreamTextEvent = { committed: string; tentative: string }
  * Semantic kind of "working" phase, used to localize the spinner label.
  */
 export type StreamWorkKind = "transcribing" | "polishing"
+/**
+ * Plan 6: a preference the user wrote, for one style category or, with no
+ * scope, for every app but the terminal.
+ */
+export type StylePreference = { text: string; scope: Content | null }
 /**
  * A style rule as Settings lists it.
  */
