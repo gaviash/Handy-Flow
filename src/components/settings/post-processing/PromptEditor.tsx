@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from "react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { commands } from "@/bindings";
 import { notify } from "@/stores/noticeStore";
 import { Dropdown, SettingContainer, Textarea } from "@/components/ui";
@@ -138,12 +138,6 @@ export const PromptEditor: React.FC = () => {
                 readOnly={isHouse}
                 placeholder={t(k("promptInstructionsPlaceholder"))}
               />
-              <p className="text-xs text-ink-3">
-                <Trans
-                  i18nKey={k("promptTip")}
-                  components={{ code: <code /> }}
-                />
-              </p>
             </div>
             <div className="flex gap-2 pt-2">
               {isCreating ? (
