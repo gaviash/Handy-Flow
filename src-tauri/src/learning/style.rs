@@ -497,6 +497,7 @@ fn same_preference(a: &str, b: &str) -> bool {
             .collect::<Vec<_>>()
             .join(" ")
             .trim_end_matches(['.', '!', '?'])
+            .trim_end()
             .to_string()
     };
     key(a) == key(b)
@@ -1407,6 +1408,11 @@ mod tests {
                 pref("Pas de tiret long.", None),
                 pref("pas de TIRET long", None)
             ]),
+            Some((1, PrefError::Duplicate))
+        );
+        // French puts a space before `!`.
+        assert_eq!(
+            refused(&[pref("Faire court !", None), pref("Faire court", None)]),
             Some((1, PrefError::Duplicate))
         );
         // The same words in another scope are another preference.

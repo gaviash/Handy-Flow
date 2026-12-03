@@ -11,6 +11,7 @@ import { Button } from "../../ui/Button";
 import { Input } from "../../ui/Input";
 import { Select } from "../../ui/Select";
 import { useSettings } from "../../../hooks/useSettings";
+import { useSettingsStore } from "@/stores/settingsStore";
 import { notify } from "@/stores/noticeStore";
 import { isComposingKeyEvent } from "@/lib/utils/keyboard";
 
@@ -33,18 +34,20 @@ const fromScope = (s: Scope): Content | null => (s === "all" ? null : s);
 const SUGGESTIONS = ["lead", "short", "noFiller", "noDash", "bullets"];
 const PREF_CHARS = 200;
 const ADD_ID = "style-pref-new";
+const EDIT_ID = "style-pref-edit";
 
 /** Plan 6: how the user wants Handy Flow to write, in their own words. */
 export const StylePreferences: React.FC = () => {
   const { t } = useTranslation();
   const k = (key: string) => `settings.postProcessing.learning.prefs.${key}`;
-  const { getSetting, refreshSettings } = useSettings();
+  const { getSetting } = useSettings();
   const prefs: StylePreference[] = getSetting("style_preferences") ?? [];
   const [text, setText] = useState("");
   const [scope, setScope] = useState<Scope>("all");
   // The row being edited, and its draft.
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
+  const [draftScope, setDraftScope] = useState<Scope>("all");
   // The refused preference's index and why; "new" for the add field.
   const [error, setError] = useState<{
     at: number | "new";
@@ -65,15 +68,28 @@ export const StylePreferences: React.FC = () => {
     const result = await commands
       .changeStylePreferences(list)
       .catch(() => ({ status: "error" as const, error: null }));
-    setBusy(false);
     if (result.status === "error") {
+      setBusy(false);
       const why = result.error?.error ?? "not_saved";
       if (why === "not_saved") notify({ title: t(k("errors.not_saved")) });
       else setError({ at, why });
+      // Back to where the user was: the disabled field lost the focus.
+      if (at === "new") focusAdd();
+      else if (editing === at)
+        later(() => document.getElementById(EDIT_ID)?.focus());
+      else focusRow(at, "remove");
       return false;
     }
+    // The list as Rust saved it (trimmed), before the next write can start:
+    // a re-read could answer after it and drop a preference.
+    const settings = useSettingsStore.getState().settings;
+    if (settings)
+      useSettingsStore.getState().setSettings({
+        ...settings,
+        style_preferences: list.map((p) => ({ ...p, text: p.text.trim() })),
+      });
+    setBusy(false);
     setError(null);
-    await refreshSettings();
     return true;
   };
 
@@ -97,7 +113,9 @@ export const StylePreferences: React.FC = () => {
 
   const saveEdit = async (i: number) => {
     if (busy) return;
-    const list = prefs.map((p, j) => (j === i ? { ...p, text: draft } : p));
+    const list = prefs.map((p, j) =>
+      j === i ? { text: draft, scope: fromScope(draftScope) } : p,
+    );
     if (await save(list, i)) {
       setEditing(null);
       focusRow(i, "edit");
@@ -181,10 +199,20 @@ export const StylePreferences: React.FC = () => {
               >
                 {editing === i ? (
                   <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Select
+                        className="w-44"
+                        isClearable={false}
+                        value={draftScope}
+                        options={scopeOptions}
+                        ariaLabel={t(k("scopeLabel"))}
+                        onChange={(v) => v && setDraftScope(v as Scope)}
+                        disabled={busy}
+                      />
                       <Input
+                        id={EDIT_ID}
                         type="text"
-                        className="flex-1"
+                        className="min-w-48 flex-1"
                         value={draft}
                         onChange={(e) => setDraft(e.target.value)}
                         onKeyDown={onEnter(() => void saveEdit(i))}
@@ -244,9 +272,12 @@ export const StylePreferences: React.FC = () => {
                         data-pref={i}
                         data-action="edit"
                         aria-label={t(k("editPref"), { pref: p.text })}
+                        // One edit at a time: it is saved by its index.
+                        disabled={busy || editing !== null}
                         onClick={() => {
                           setEditing(i);
                           setDraft(p.text);
+                          setDraftScope(toScope(p.scope));
                           setError(null);
                         }}
                       >
@@ -259,7 +290,7 @@ export const StylePreferences: React.FC = () => {
                         data-action="remove"
                         aria-label={t(k("removePref"), { pref: p.text })}
                         onClick={() => void remove(i)}
-                        disabled={busy}
+                        disabled={busy || editing !== null}
                       >
                         {t(k("remove"))}
                       </Button>

@@ -1103,7 +1103,7 @@
           "editLabel": "Modifier la préférence",
           "editPref": "Modifier {{pref}}",
           "removePref": "Retirer {{pref}}",
-          "budget": "Chaque dictée reçoit au plus 600 caractères de préférences et de règles, les vôtres d'abord. Rien ne part dans le terminal.",
+          "budget": "Chaque dictée reçoit au plus 600 caractères de préférences et de règles, les vôtres d'abord. Vos préférences ne partent jamais dans le terminal.",
           "errors": {
             "empty": "Écrivez d'abord une préférence.",
             "too_long": "200 caractères au plus.",
