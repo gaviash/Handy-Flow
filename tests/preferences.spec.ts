@@ -30,9 +30,25 @@ test("a preference is added, edited and removed with the keyboard", async ({
   await expect(field(page)).toHaveValue("");
   await expect(field(page)).toBeFocused();
 
-  await page.getByRole("button", { name: "Edit Tutoyer." }).focus();
+  // Back through the scope, to the row's Remove then Edit.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(
+    page.getByRole("button", { name: "Remove Tutoyer." }),
+  ).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(
+    page.getByRole("button", { name: "Edit Tutoyer." }),
+  ).toBeFocused();
   await page.keyboard.press("Enter");
   const edit = page.getByRole("textbox", { name: "Edit the preference" });
+  await expect(edit).toBeFocused();
+  // Cancel gives the focus back to Edit.
+  await page.getByRole("button", { name: "Cancel" }).click();
+  await expect(
+    page.getByRole("button", { name: "Edit Tutoyer." }),
+  ).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(edit).toBeFocused();
   await page.keyboard.press("Control+A");
   await page.keyboard.type("Vouvoyer.");
@@ -42,7 +58,10 @@ test("a preference is added, edited and removed with the keyboard", async ({
     page.getByRole("button", { name: "Edit Vouvoyer." }),
   ).toBeFocused();
 
-  await page.getByRole("button", { name: "Remove Vouvoyer." }).focus();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("button", { name: "Remove Vouvoyer." }),
+  ).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page.getByText("Vouvoyer.", { exact: true })).toHaveCount(0);
   // The last one gone: the focus goes back to the field.
@@ -165,4 +184,69 @@ test("Clear All empties the learned rules and keeps the preferences", async ({
   await expect(page.getByText("Pas de point final.")).toHaveCount(0);
   await expect(page.getByText("Tutoyer.", { exact: true })).toBeVisible();
   expect(await saved(mock)).toEqual([]);
+});
+
+test("two quick adds keep both preferences", async ({ page }) => {
+  // The settings answer late: the list must not come from a stale copy.
+  const mock = await mockTauri(page, { delays: { get_app_settings: 1500 } });
+  await openRules(page);
+  await field(page).fill("Tutoyer.");
+  await page.keyboard.press("Enter");
+  // B is typed as soon as A is saved, before any re-read could answer.
+  await expect.poll(async () => (await saved(mock)).length).toBe(1);
+  await field(page).fill("Pas de tiret long.");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await saved(mock)).length).toBe(2);
+  expect((await saved(mock)).at(-1)).toEqual([
+    { text: "Tutoyer.", scope: null },
+    { text: "Pas de tiret long.", scope: null },
+  ]);
+});
+
+test("while one preference is edited, the others stay as they are", async ({
+  page,
+}) => {
+  await mockTauri(page, {
+    settings: {
+      style_preferences: [
+        { text: "A.", scope: null },
+        { text: "B.", scope: null },
+        { text: "C.", scope: null },
+      ],
+    },
+  });
+  await openRules(page);
+  await page.getByRole("button", { name: "Edit B." }).click();
+  await expect(page.getByRole("button", { name: "Remove A." })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Edit C." })).toBeDisabled();
+});
+
+test("an edit can change where a preference applies", async ({ page }) => {
+  const mock = await mockTauri(page, {
+    settings: { style_preferences: [{ text: "Vouvoyer.", scope: null }] },
+  });
+  await openRules(page);
+  await page.getByRole("button", { name: "Edit Vouvoyer." }).click();
+  await page
+    .getByRole("combobox", { name: "Where it applies" })
+    .first()
+    .focus();
+  await page.keyboard.type("Email");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect
+    .poll(() => saved(mock))
+    .toEqual([[{ text: "Vouvoyer.", scope: "email" }]]);
+});
+
+test("a refusal gives the focus back to the field", async ({ page }) => {
+  await mockTauri(page, {
+    errors: { change_style_preferences: { index: 0, error: "too_long" } },
+    delays: { change_style_preferences: 300 },
+  });
+  await openRules(page);
+  await field(page).fill("Trop long");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("alert")).toHaveText("200 characters at most.");
+  await expect(field(page)).toBeFocused();
 });
