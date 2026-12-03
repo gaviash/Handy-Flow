@@ -86,7 +86,7 @@ pub(crate) fn validate_preferences(list: &[StylePreference]) -> Result<Vec<Style
 ### Tâche 4 : mesure, revue, release
 - [x] Labo (avec ton accord, quota : ≈ 20 appels Cloudflare Gemma, un à la fois, compte affiché avant) : 10 phrases fictives, préférences « Finis par Merci », « Pas de tiret long », « Tutoie » ; vérifier qu'aucune sortie n'ajoute de fait, et que « Merci » n'apparaît que si la préférence le demande. Une préférence qui fait inventer → revoir la phrase du prompt (décision 7) avant release.
 - [x] Revue Codex de chaque tâche puis de la branche ; chaque défaut retenu a un test qui échouait avant ; arrêt quand il ne reste que des cas de niche.
-- [ ] Fusion dans `main`, version **0.3.8**, build `release`, `bindings.ts` vérifié, sauvegarde de `Data\` (réglages, `learned.bin`, `history.db`) et de l'exe, installation dans `Desktop\Handy Flow`, tag `flow-v0.3.8` (`docs/release-portable.md`). Suivi mis à jour.
+- [x] Fusion dans `main`, version **0.3.8**, build `release`, `bindings.ts` vérifié, sauvegarde de `Data\` (réglages, `learned.bin`, `history.db`) et de l'exe, installation dans `Desktop\Handy Flow`, tag `flow-v0.3.8` (`docs/release-portable.md`). Suivi mis à jour.
 
 ## F. Acceptation
 
