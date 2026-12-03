@@ -896,7 +896,7 @@
         "title": "Indicació",
         "selectedPrompt": {
           "title": "Indicació seleccionada",
-          "description": "Seleccioneu una plantilla per millorar les transcripcions o creeu-ne una de nova. Utilitzeu ${output} dins del text de la indicació per fer referència a la transcripció enregistrada."
+          "description": "Select a template for refining transcriptions or create a new one."
         },
         "noPrompts": "No hi ha indicacions disponibles",
         "selectPrompt": "Seleccioneu una indicació",
@@ -904,8 +904,7 @@
         "promptLabel": "Nom de la indicació",
         "promptLabelPlaceholder": "Introduïu el nom de la indicació",
         "promptInstructions": "Instruccions de la indicació",
-        "promptInstructionsPlaceholder": "Escriviu les instruccions que s'executaran després de la transcripció. Exemple: Millora la gramàtica i la claredat del text següol: ${output}",
-        "promptTip": "Consell: utilitzeu <code>${output}</code> per inserir el text transcrit a la indicació.",
+        "promptInstructionsPlaceholder": "Write how Handy Flow should rewrite your dictation. Example: Fix grammar and clarity, and keep my words.",
         "updatePrompt": "Actualitzeu la indicació",
         "deletePrompt": "Suprimiu la indicació",
         "createPrompt": "Creeu la indicació",

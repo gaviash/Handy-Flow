@@ -309,3 +309,14 @@ test("a save still running blocks the page opened again", async ({ page }) => {
   await page.getByRole("button", { name: /^Style rules/i }).click();
   await expect(field(page)).toBeDisabled();
 });
+
+test("ideas wait for a save to answer", async ({ page }) => {
+  await mockTauri(page, { delays: { change_style_preferences: 1000 } });
+  await openRules(page);
+  await field(page).fill("Tutoyer.");
+  await page.keyboard.press("Enter");
+  // A click now would fill the field, then the answer would empty it.
+  await expect(
+    page.getByRole("button", { name: "No long dash" }),
+  ).toBeDisabled();
+});

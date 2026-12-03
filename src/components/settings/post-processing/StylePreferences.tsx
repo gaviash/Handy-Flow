@@ -179,6 +179,7 @@ export const StylePreferences: React.FC = () => {
                   <Button
                     variant="secondary"
                     size="sm"
+                    disabled={busy}
                     onClick={() => {
                       setText(t(k(`suggestions.${s}`)));
                       focusAdd();
