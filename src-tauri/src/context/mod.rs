@@ -1006,9 +1006,16 @@ pub fn enriched_context(
                 Err(e) => log::warn!("Couldn't read past dictations: {e}"),
             }
         }
-        if parts.style_rules {
-            c.rules = crate::learning::active_rules(app, &label);
-        }
+    }
+    // Plan 6: the user's preferences go even when learning is off.
+    if parts.style_rules {
+        c.rules = crate::learning::rules_sent(
+            app,
+            &app_label(capture),
+            &settings.style_preferences,
+            c.terminal,
+            settings.learning_enabled,
+        );
     }
     Some(c)
 }
