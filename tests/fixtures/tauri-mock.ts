@@ -178,6 +178,17 @@ export async function mockTauri(page: Page, opts: MockOptions = {}) {
             persist();
             return null;
           }
+          // Plan 6: the preferences are a setting; Clear All only empties
+          // the learned rules.
+          if (cmd === "change_style_preferences") {
+            settings.style_preferences = args.preferences;
+            persist();
+            return null;
+          }
+          if (cmd === "clear_style_rules") {
+            results.get_style_rules = [];
+            return null;
+          }
           if (cmd === "remove_custom_provider") {
             const used = Object.keys(featureKeys).filter(
               (feature) =>
