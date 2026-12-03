@@ -187,9 +187,12 @@ export async function mockTauri(page: Page, opts: MockOptions = {}) {
           // Plan 6: the preferences are a setting; Clear All only empties
           // the learned rules.
           if (cmd === "change_style_preferences") {
-            settings.style_preferences = args.preferences;
+            // Kept trimmed, as Rust keeps them.
+            settings.style_preferences = args.preferences.map(
+              (p: { text: string }) => ({ ...p, text: p.text.trim() }),
+            );
             persist();
-            return args.preferences;
+            return settings.style_preferences;
           }
           if (cmd === "clear_style_rules") {
             results.get_style_rules = [];

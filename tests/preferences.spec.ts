@@ -286,3 +286,14 @@ test("Cancel waits for the save to answer", async ({ page }) => {
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("button", { name: "Cancel" })).toBeDisabled();
 });
+
+test("the list shown is the one Rust kept, trimmed", async ({ page }) => {
+  await mockTauri(page);
+  await openRules(page);
+  await field(page).fill("  Tutoyer.  ");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Edit Tutoyer." }).click();
+  await expect(
+    page.getByRole("textbox", { name: "Edit the preference" }),
+  ).toHaveValue("Tutoyer.");
+});
