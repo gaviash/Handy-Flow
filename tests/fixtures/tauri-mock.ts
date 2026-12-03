@@ -189,7 +189,11 @@ export async function mockTauri(page: Page, opts: MockOptions = {}) {
           if (cmd === "change_style_preferences") {
             // Kept trimmed, as Rust keeps them.
             settings.style_preferences = args.preferences.map(
-              (p: { text: string }) => ({ ...p, text: p.text.trim() }),
+              (p: { text: string }) => ({
+                ...p,
+                // Rust also trims U+0085, which JavaScript keeps.
+                text: p.text.replace(/^[\s\u0085]+|[\s\u0085]+$/g, ""),
+              }),
             );
             persist();
             return settings.style_preferences;
