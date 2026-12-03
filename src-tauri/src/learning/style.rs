@@ -148,13 +148,16 @@ pub(crate) fn rules_sent(
         // Exactly what was sent before plan 6 (`rules_for` already cut it).
         return learned;
     }
+    // A line too long for what is left is skipped; the next may still fit.
     let mut used = 0;
     mine.into_iter()
         .map(str::to_string)
         .chain(learned)
-        .take_while(|r| {
-            used += r.chars().count();
-            used <= SENT_CHARS
+        .filter(|r| {
+            let n = r.chars().count();
+            let fits = used + n <= SENT_CHARS;
+            used += if fits { n } else { 0 };
+            fits
         })
         .collect()
 }
@@ -464,7 +467,7 @@ pub(crate) fn validate_preferences(
             Some(PrefError::TooLong)
         } else if p.scope == Some(Content::Code) {
             Some(PrefError::BadScope)
-        } else if same_scope().any(|k| normalized(&k.text) == normalized(text)) {
+        } else if same_scope().any(|k| same_preference(&k.text, text)) {
             Some(PrefError::Duplicate)
         } else if same_scope().count() >= PREFS_PER_SCOPE {
             Some(PrefError::TooMany)
@@ -483,6 +486,20 @@ pub(crate) fn validate_preferences(
         });
     }
     Ok(kept)
+}
+
+/// Two preferences that differ only by case, spacing or the final mark.
+/// Punctuation inside stays: « -- » and « … » are what some are about.
+fn same_preference(a: &str, b: &str) -> bool {
+    let key = |s: &str| {
+        s.to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_end_matches(['.', '!', '?'])
+            .to_string()
+    };
+    key(a) == key(b)
 }
 
 /// The user keeps the rule: active, the judge never retires it.
@@ -1322,8 +1339,8 @@ mod tests {
         let sent = rules_sent(&prefs, Content::Ai, false, true, || {
             vec!["x".repeat(300), "y".repeat(10)]
         });
-        // 200 + 150 + 300 > 600: stops there, as rules_for does.
-        assert_eq!(sent, vec![long('a'), "b".repeat(150)]);
+        // 200 + 150 + 300 > 600: the 300 is skipped, the 10 still fits.
+        assert_eq!(sent, vec![long('a'), "b".repeat(150), "y".repeat(10)]);
     }
 
     #[test]
@@ -1396,6 +1413,12 @@ mod tests {
         assert!(validate_preferences(&[
             pref("Pas de tiret long.", None),
             pref("Pas de tiret long.", Some(Content::Email))
+        ])
+        .is_ok());
+        // Punctuation inside is what such a preference is about.
+        assert!(validate_preferences(&[
+            pref("Remplacer « -- » par « — ».", None),
+            pref("Remplacer « … » par « ... ».", None)
         ])
         .is_ok());
     }
