@@ -896,7 +896,7 @@
         "title": "פרומפט",
         "selectedPrompt": {
           "title": "פרומפט נבחר",
-          "description": "בחר תבנית לשיפור התמלול או צור חדשה. השתמש ב-${output} בתוך טקסט הפרומפט כדי להפנות לתמלול שנקלט."
+          "description": "Select a template for refining transcriptions or create a new one."
         },
         "noPrompts": "אין פרומפטים זמינים",
         "selectPrompt": "בחר פרומפט",
@@ -904,8 +904,7 @@
         "promptLabel": "שם הפרומפט",
         "promptLabelPlaceholder": "הזן שם לפרומפט",
         "promptInstructions": "הוראות לפרומפט",
-        "promptInstructionsPlaceholder": "כתוב את ההוראות שירוצו אחרי התמלול. לדוגמה: שפר דקדוק ובהירות עבור הטקסט הבא: ${output}",
-        "promptTip": "טיפ: השתמש ב-<code>${output}</code> כדי להכניס את הטקסט המתומלל לפרומפט שלך.",
+        "promptInstructionsPlaceholder": "Write how Handy Flow should rewrite your dictation. Example: Fix grammar and clarity, and keep my words.",
         "updatePrompt": "עדכן פרומפט",
         "deletePrompt": "מחק פרומפט",
         "createPrompt": "צור פרומפט",

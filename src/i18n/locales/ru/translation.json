@@ -896,7 +896,7 @@
         "title": "Запрос к модели",
         "selectedPrompt": {
           "title": "Выберите запрос",
-          "description": "Выберите запрос для постобработки транскрипции или создайте новый. Используйте ${output} внутри текста запроса для ссылки на записанную транскрипцию."
+          "description": "Select a template for refining transcriptions or create a new one."
         },
         "noPrompts": "Нет доступных запросов",
         "selectPrompt": "Выберите запрос",
@@ -904,8 +904,7 @@
         "promptLabel": "Название запроса",
         "promptLabelPlaceholder": "Введите название запроса",
         "promptInstructions": "Инструкции",
-        "promptInstructionsPlaceholder": "Напишите инструкции для постобработки транскрипции. Например: Улучшить грамматику и ясность следующего текста: ${output}",
-        "promptTip": "Совет: используйте <code>${output}</code>, чтобы вставить транскрипцию.",
+        "promptInstructionsPlaceholder": "Write how Handy Flow should rewrite your dictation. Example: Fix grammar and clarity, and keep my words.",
         "updatePrompt": "Обновить запрос",
         "deletePrompt": "Удалить запрос",
         "createPrompt": "Создать запрос",

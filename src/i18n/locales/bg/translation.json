@@ -896,7 +896,7 @@
         "title": "Подкана",
         "selectedPrompt": {
           "title": "Избрана подкана",
-          "description": "Изберете шаблон за подобряване на транскрипции или създайте нов. Използвайте ${output} в текста на подканата, за да препратите към уловения транскрипт."
+          "description": "Select a template for refining transcriptions or create a new one."
         },
         "noPrompts": "Няма налични подкани",
         "selectPrompt": "Изберете подкана",
@@ -904,8 +904,7 @@
         "promptLabel": "Етикет на подканата",
         "promptLabelPlaceholder": "Въведете име на подканата",
         "promptInstructions": "Инструкции за подканата",
-        "promptInstructionsPlaceholder": "Напишете инструкциите за изпълнение след транскрипция. Пример: Подобрете граматиката и яснотата на следния текст: ${output}",
-        "promptTip": "Съвет: Използвайте <code>${output}</code>, за да вмъкнете транскрибирания текст в подканата.",
+        "promptInstructionsPlaceholder": "Write how Handy Flow should rewrite your dictation. Example: Fix grammar and clarity, and keep my words.",
         "updatePrompt": "Обновяване на подканата",
         "deletePrompt": "Изтриване на подканата",
         "createPrompt": "Създаване на подкана",

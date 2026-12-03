@@ -896,7 +896,7 @@
         "title": "Prompt",
         "selectedPrompt": {
           "title": "Prompt Terpilih",
-          "description": "Pilih templat untuk menyempurnakan transkripsi atau buat yang baru. Gunakan ${output} dalam teks prompt untuk merujuk ke hasil transkripsi."
+          "description": "Select a template for refining transcriptions or create a new one."
         },
         "noPrompts": "Tidak ada prompt yang tersedia",
         "selectPrompt": "Pilih prompt",
@@ -904,8 +904,7 @@
         "promptLabel": "Label Prompt",
         "promptLabelPlaceholder": "Masukkan nama prompt",
         "promptInstructions": "Instruksi Prompt",
-        "promptInstructionsPlaceholder": "Tulis instruksi yang dijalankan setelah transkripsi. Contoh: Perbaiki tata bahasa dan kejelasan teks berikut: ${output}",
-        "promptTip": "Tips: Gunakan <code>${output}</code> untuk menyisipkan teks hasil transkripsi ke prompt Anda.",
+        "promptInstructionsPlaceholder": "Write how Handy Flow should rewrite your dictation. Example: Fix grammar and clarity, and keep my words.",
         "updatePrompt": "Perbarui Prompt",
         "deletePrompt": "Hapus Prompt",
         "createPrompt": "Buat Prompt",

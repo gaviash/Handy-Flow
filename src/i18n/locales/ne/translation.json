@@ -896,7 +896,7 @@
         "title": "प्रम्प्ट",
         "selectedPrompt": {
           "title": "चयन गरिएको प्रम्प्ट",
-          "description": "ट्रान्सक्रिप्सन परिष्कृत गर्न टेम्प्लेट चयन गर्नुहोस् वा नयाँ बनाउनुहोस्। क्याप्चर गरिएको ट्रान्सक्रिप्ट उल्लेख गर्न प्रम्प्ट टेक्स्टभित्र ${output} प्रयोग गर्नुहोस्।"
+          "description": "Select a template for refining transcriptions or create a new one."
         },
         "noPrompts": "कुनै प्रम्प्ट उपलब्ध छैन",
         "selectPrompt": "प्रम्प्ट चयन गर्नुहोस्",
@@ -904,8 +904,7 @@
         "promptLabel": "प्रम्प्ट लेबल",
         "promptLabelPlaceholder": "प्रम्प्टको नाम लेख्नुहोस्",
         "promptInstructions": "प्रम्प्ट निर्देशनहरू",
-        "promptInstructionsPlaceholder": "ट्रान्सक्रिप्सनपछि चलाउने निर्देशनहरू लेख्नुहोस्। उदाहरण: निम्न टेक्स्टको व्याकरण र स्पष्टता सुधार गर्नुहोस्: ${output}",
-        "promptTip": "सुझाव: प्रम्प्टमा ट्रान्सक्राइब गरिएको टेक्स्ट घुसाउन <code>${output}</code> प्रयोग गर्नुहोस्।",
+        "promptInstructionsPlaceholder": "Write how Handy Flow should rewrite your dictation. Example: Fix grammar and clarity, and keep my words.",
         "updatePrompt": "प्रम्प्ट अपडेट गर्नुहोस्",
         "deletePrompt": "प्रम्प्ट मेटाउनुहोस्",
         "createPrompt": "प्रम्प्ट बनाउनुहोस्",
