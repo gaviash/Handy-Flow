@@ -452,7 +452,10 @@ pub(crate) fn validate_preferences(
 ) -> Result<Vec<StylePreference>, PrefRejected> {
     let mut kept: Vec<StylePreference> = Vec::with_capacity(list.len());
     for (i, p) in list.iter().enumerate() {
-        let text = p.text.trim();
+        // A byte-order mark too: JavaScript trims it, Rust doesn't.
+        let text = p
+            .text
+            .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
         let same_scope = || kept.iter().filter(|k| k.scope == p.scope);
         let error = if text.is_empty() {
             Some(PrefError::Empty)
@@ -1408,6 +1411,11 @@ mod tests {
                 pref("Pas de tiret long.", None),
                 pref("pas de TIRET long", None)
             ]),
+            Some((1, PrefError::Duplicate))
+        );
+        // An invisible byte-order mark is not a word.
+        assert_eq!(
+            refused(&[pref("\u{feff}Tutoyer.", None), pref("Tutoyer.", None)]),
             Some((1, PrefError::Duplicate))
         );
         // French puts a space before `!`.
