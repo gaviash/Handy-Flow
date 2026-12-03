@@ -905,7 +905,7 @@
         "promptLabelPlaceholder": "Inserisci il nome del prompt",
         "promptInstructions": "Istruzioni del Prompt",
         "promptInstructionsPlaceholder": "Write how Handy Flow should rewrite your dictation. Example: Fix grammar and clarity, and keep my words.",
-        "outputNoContext": "This prompt uses ${output}: it gets no context (your preferences, style rules, names and words). Remove it to get them.",
+        "outputNoContext": "This prompt uses ${output}: it gets no context (your preferences, style rules, names and words). Remove it so it can get them, as your settings allow.",
         "updatePrompt": "Aggiorna Prompt",
         "deletePrompt": "Elimina Prompt",
         "createPrompt": "Crea Prompt",

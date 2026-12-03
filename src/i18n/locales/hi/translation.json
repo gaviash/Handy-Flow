@@ -905,7 +905,7 @@
         "promptLabelPlaceholder": "प्रॉम्प्ट का नाम डालें",
         "promptInstructions": "प्रॉम्प्ट के निर्देश",
         "promptInstructionsPlaceholder": "Write how Handy Flow should rewrite your dictation. Example: Fix grammar and clarity, and keep my words.",
-        "outputNoContext": "This prompt uses ${output}: it gets no context (your preferences, style rules, names and words). Remove it to get them.",
+        "outputNoContext": "This prompt uses ${output}: it gets no context (your preferences, style rules, names and words). Remove it so it can get them, as your settings allow.",
         "updatePrompt": "प्रॉम्प्ट अपडेट करें",
         "deletePrompt": "प्रॉम्प्ट हटाएं",
         "createPrompt": "प्रॉम्प्ट बनाएं",

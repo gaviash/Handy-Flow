@@ -142,11 +142,14 @@ export const PromptEditor: React.FC = () => {
                 placeholder={t(k("promptInstructionsPlaceholder"))}
                 aria-describedby={noContext ? `${id}-no-context` : undefined}
               />
-              {noContext && (
-                <p id={`${id}-no-context`} className="text-xs text-ink-3">
-                  {t(k("outputNoContext"))}
-                </p>
-              )}
+              {/* Always there, so a screen reader announces it when typed. */}
+              <p
+                id={`${id}-no-context`}
+                aria-live="polite"
+                className="text-xs text-ink-3 empty:hidden"
+              >
+                {noContext ? t(k("outputNoContext")) : ""}
+              </p>
             </div>
             <div className="flex gap-2 pt-2">
               {isCreating ? (
