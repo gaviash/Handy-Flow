@@ -1103,7 +1103,7 @@
           "editLabel": "Edit the preference",
           "editPref": "Edit {{pref}}",
           "removePref": "Remove {{pref}}",
-          "budget": "Each dictation gets 600 characters of preferences and rules at most, yours first. Your preferences never go to the terminal.",
+          "budget": "Each dictation gets 600 characters of preferences and rules at most, yours first. Your preferences never go to a terminal, except one inside an editor such as VS Code.",
           "errors": {
             "empty": "Write a preference first.",
             "too_long": "200 characters at most.",
