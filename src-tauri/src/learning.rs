@@ -81,11 +81,20 @@ pub(crate) fn judge_view(
     with_memory(app, |m| style::judge_view(m, category))
 }
 
-/// The style rules the rewrite gets in `app_name`: the active ones of its
-/// category.
-pub fn active_rules(app: &AppHandle, app_name: &str) -> Vec<String> {
+/// The style rules the rewrite or a transformation gets in `app_name`: the
+/// user's written preferences, then the active learned rules of its category
+/// when learning is on (plan 6, `style::rules_sent`).
+pub fn rules_sent(
+    app: &AppHandle,
+    app_name: &str,
+    prefs: &[crate::settings::StylePreference],
+    terminal: bool,
+    learning_on: bool,
+) -> Vec<String> {
     let category = rule_category(app_name);
-    with_memory(app, |m| style::rules_for(m, category))
+    style::rules_sent(prefs, category, terminal, learning_on, || {
+        with_memory(app, |m| style::rules_for(m, category))
+    })
 }
 
 /// The custom words list changed: the user's words in memory follow it.
