@@ -68,10 +68,13 @@ fn words_of(text: &str) -> Vec<String> {
 /// punctuation, which the app sets at the junction: no style to learn.
 pub(crate) fn edges_only(pasted: &str, kept: &str) -> bool {
     let core = |s: &str| {
-        let s = s
-            .trim()
-            // The junction only drops these (`junction::strip_end`).
-            .trim_end_matches(|c: char| ".!?".contains(c) || c.is_whitespace());
+        let s = s.trim();
+        // The junction only drops these, and keeps a `..` run (`junction::strip_end`).
+        let s = if s.ends_with("..") {
+            s
+        } else {
+            s.trim_end_matches(|c: char| ".!?".contains(c) || c.is_whitespace())
+        };
         // The first letter, after an opening quote or parenthesis only: a
         // Markdown `#`, `- ` or `[` and what follows are the user's.
         let start = s
@@ -1125,6 +1128,14 @@ mod tests {
     /// Codex final review: the first letter after an opening quote is an
     /// edge too, but not after a Markdown mark, and a CJK final mark is the
     /// user's (the junction only sets `.`, `!` and `?`).
+    #[test]
+    fn an_ellipsis_is_not_an_edge() {
+        // The junction keeps a final `..` run, so the user changed it.
+        assert!(!edges_only("D'accord...", "D'accord."));
+        assert!(!edges_only("On verra..", "On verra"));
+        assert!(edges_only("On verra?!", "on verra"));
+    }
+
     #[test]
     fn a_quoted_first_letter_is_an_edge() {
         assert!(edges_only("« Bonjour. »", "« bonjour. »"));
