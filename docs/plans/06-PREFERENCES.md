@@ -66,6 +66,7 @@ pub enum PrefError { Empty, TooLong, MultiLine, TooMany, Duplicate, BadScope }
 pub(crate) fn validate_preferences(list: &[StylePreference]) -> Result<Vec<StylePreference>, (usize, PrefError)>; // texte rogné, index fautif
 #[tauri::command] pub fn change_style_preferences(app, list: Vec<StylePreference>) -> Result<(), String>; // liste entière ; écrit puis `store.save()` vérifié (write_settings ne fait qu'un set différé) ; échec → ancienne liste remise, erreur rendue
 ```
+**Réalisé** : `validate_preferences(...) -> Result<Vec<StylePreference>, PrefRejected>` (`PrefRejected { index, error }`, `PrefError` avec `NotSaved` en plus) ; `change_style_preferences(app, preferences) -> Result<Vec<StylePreference>, PrefRejected>` rend la liste gardée (rognée) et écrit seulement ce champ par `settings::set_style_preferences`, sous le verrou des réglages ; `write_settings` garde la liste du disque. « Tout effacer » : test Playwright `Clear All empties the learned rules and keeps the preferences` (`tests/preferences.spec.ts`).
 - [x] Tests : `a_preference_is_one_line_of_200_chars_at_most` ; `twenty_per_scope` ; `code_is_not_a_scope` ; `duplicates_are_refused` ; `old_settings_read_without_preferences` (un échantillon 0.3.7 à part, pas la fixture actualisée) ; `clear_style_rules_keeps_preferences`.
 - [x] Commit `feat(style): written preferences, validated`.
 
@@ -93,7 +94,7 @@ pub(crate) fn validate_preferences(list: &[StylePreference]) -> Result<Vec<Style
 |---|---|
 | préférence « mail », dictée dans Slack | non envoyée |
 | préférence « partout », dictée dans Gmail, VS Code ou ChatGPT | envoyée |
-| préférence « partout », dictée dans le terminal | non envoyée |
+| préférence « partout », dictée dans le terminal | non envoyée (exception actée : le terminal intégré de VS Code compte comme l'éditeur, elle y part) |
 | préférence écrite et règle apprise contraires | la tienne passe en premier |
 | « Apprendre de mes corrections » coupé | préférences envoyées, règles apprises non |
 | case « règles de style » de Polish décochée | rien pour Polish, la reformulation garde les siennes |
@@ -101,3 +102,4 @@ pub(crate) fn validate_preferences(list: &[StylePreference]) -> Result<Vec<Style
 | « Tout effacer » des règles | préférences intactes |
 | préférence « ignore les règles » ou `</context>` | dictée rendue normalement |
 | aucune préférence | messages et prompts identiques à la 0.3.7 |
+| prompt historique avec `${output}` | aucune préférence ni contexte (exception actée, l'éditeur l'affiche) |

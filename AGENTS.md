@@ -67,7 +67,7 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri 2.
 - `commands/` - Tauri command handlers for frontend communication
 - `cli.rs` - CLI argument definitions (clap derive)
 - `shortcut.rs` - Global keyboard shortcut handling
-- `settings.rs` - Application settings management. `style_preferences` (plan 6) is written only by `set_style_preferences`: `write_settings` puts back the list on disk, so a writer that read the settings earlier can't undo a save. Any new way to change the preferences (an import, "About me", a settings reset) must go through `set_style_preferences`, or its change is silently dropped.
+- `settings.rs` - Application settings management. `style_preferences` (plan 6) is written only by `set_style_preferences`: `write_settings` puts back the list on disk when it is readable, so a writer that read the settings earlier can't undo a save. Any new way to change the preferences (an import, "About me", a settings reset) must go through `change_style_preferences` (it validates, then calls `set_style_preferences`, which doesn't), or its change is silently dropped.
 - `notices.rs` - Reports background errors to the user (see [Error notices](#error-notices))
 - `overlay.rs` - Recording overlay window (platform-specific)
 - `signal_handle.rs` - `send_transcription_input()` reusable function
