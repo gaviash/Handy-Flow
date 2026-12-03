@@ -769,6 +769,29 @@ mod tests {
         }
     }
 
+    /// Plan 6, task 0: the system prompts and the Polish instruction of 0.3.7,
+    /// pinned (the fallback gets the same ones). Change the hash only on purpose.
+    #[test]
+    fn system_prompts_are_unchanged() {
+        use sha2::{Digest, Sha256};
+        let pin = |s: &str| format!("{:x}", Sha256::digest(s.as_bytes()));
+        assert_eq!(
+            pin(HOUSE_PROMPT),
+            "648b662d93ec2fe7f3b1d47b3171d0d0981e1d5e55efad03d0eb57f20f6589bb",
+            "HOUSE_PROMPT changed"
+        );
+        assert_eq!(
+            pin(TRANSFORM_PROMPT),
+            "a0468701e07676db8707d0f998d0aa998fd81aee50f448bad3314ee6227f1492",
+            "TRANSFORM_PROMPT changed"
+        );
+        assert_eq!(
+            pin(POLISH_INSTRUCTION),
+            "a6316cfc32dfc713369805501d8307185a4422f7b3e3fc45ef1ce2a28364262d",
+            "POLISH_INSTRUCTION changed"
+        );
+    }
+
     /// Plan 5, task 0: the messages sent today, pinned. Without a style rule
     /// they must stay byte for byte the same; a rule changes its section only.
     #[test]
@@ -841,6 +864,13 @@ mod tests {
         assert_eq!(
             house_user_message("relance les tests", Some(&ruled)),
             house_user_message("relance les tests", Some(&ctx)).replace(
+                "</context>\n",
+                "style rules:\n- Écrire « puis » plutôt que « et ensuite ».\n</context>\n"
+            )
+        );
+        assert_eq!(
+            transform_user_message(POLISH_INSTRUCTION, "y", Some(&ruled)),
+            transform_user_message(POLISH_INSTRUCTION, "y", Some(&ctx)).replace(
                 "</context>\n",
                 "style rules:\n- Écrire « puis » plutôt que « et ensuite ».\n</context>\n"
             )
