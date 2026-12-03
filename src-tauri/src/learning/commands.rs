@@ -302,3 +302,26 @@ pub fn export_learned_words(app: AppHandle, path: String) -> Result<(), String> 
 }
 
 // ----------------------------------------------------------- observation
+
+/// Plan 6: the user's written preferences, the whole list. Kept only once
+/// on disk, and returned as kept (trimmed); refused with the first faulty
+/// one otherwise.
+#[tauri::command]
+#[specta::specta]
+pub fn change_style_preferences(
+    app: AppHandle,
+    preferences: Vec<crate::settings::StylePreference>,
+) -> Result<Vec<crate::settings::StylePreference>, super::style::PrefRejected> {
+    let kept = super::style::validate_preferences(&preferences)?;
+    let before = crate::settings::get_settings(&app).style_preferences;
+    if let Err(e) = crate::settings::set_style_preferences(&app, &kept, true) {
+        log::warn!("Couldn't save the style preferences: {e}");
+        // The old list back in memory, as on disk.
+        let _ = crate::settings::set_style_preferences(&app, &before, false);
+        return Err(super::style::PrefRejected {
+            index: 0,
+            error: super::style::PrefError::NotSaved,
+        });
+    }
+    Ok(kept)
+}

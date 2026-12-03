@@ -5,6 +5,7 @@
 use super::store::{Lesson, Memory, StyleRule, Support};
 use super::words::LearnedNews;
 use crate::context::Content;
+use crate::settings::StylePreference;
 
 /// Distinct dictations, over at least two days, that make a rule active.
 pub(crate) const ACTIVE_AT: usize = 3;
@@ -68,10 +69,10 @@ fn words_of(text: &str) -> Vec<String> {
 /// punctuation, which the app sets at the junction: no style to learn.
 pub(crate) fn edges_only(pasted: &str, kept: &str) -> bool {
     let core = |s: &str| {
-        let s = s
-            .trim()
-            // The junction only drops these (`junction::strip_end`).
-            .trim_end_matches(|c: char| ".!?".contains(c) || c.is_whitespace());
+        // What the junction drops at the end, and nothing more.
+        let mut s = s.trim().to_string();
+        crate::junction::strip_end(&mut s);
+        let s = s.trim_end();
         // The first letter, after an opening quote or parenthesis only: a
         // Markdown `#`, `- ` or `[` and what follows are the user's.
         let start = s
@@ -116,6 +117,47 @@ pub(crate) fn rules_for(m: &Memory, category: Content) -> Vec<String> {
         .take_while(|r| {
             used += r.chars().count();
             used <= SENT_CHARS
+        })
+        .collect()
+}
+
+/// Plan 6: the style rules a dictation or a transformation gets in
+/// `category`: the user's written preferences of the category, then those
+/// for everywhere, then the learned ones (`learned`, read only when learning
+/// is on), whole, up to [`SENT_CHARS`] in all. None in a terminal.
+pub(crate) fn rules_sent(
+    prefs: &[StylePreference],
+    category: Content,
+    terminal: bool,
+    learning_on: bool,
+    learned: impl FnOnce() -> Vec<String>,
+) -> Vec<String> {
+    let learned = if learning_on { learned() } else { Vec::new() };
+    let mine: Vec<&str> = if terminal {
+        Vec::new()
+    } else {
+        let of = |scope: Option<Content>| {
+            prefs
+                .iter()
+                .filter(move |p| p.scope == scope)
+                .map(|p| p.text.as_str())
+        };
+        of(Some(category)).chain(of(None)).collect()
+    };
+    if mine.is_empty() {
+        // Exactly what was sent before plan 6 (`rules_for` already cut it).
+        return learned;
+    }
+    // A line too long for what is left is skipped; the next may still fit.
+    let mut used = 0;
+    mine.into_iter()
+        .map(str::to_string)
+        .chain(learned)
+        .filter(|r| {
+            let n = r.chars().count();
+            let fits = used + n <= SENT_CHARS;
+            used += if fits { n } else { 0 };
+            fits
         })
         .collect()
 }
@@ -376,6 +418,92 @@ pub(crate) fn view(r: &StyleRule) -> StyleRuleView {
         },
         supports: r.supports.len() as u32,
     }
+}
+
+/// Plan 6: a written preference's length, and how many one scope holds.
+pub(crate) const PREF_CHARS: usize = 200;
+pub(crate) const PREFS_PER_SCOPE: usize = 20;
+
+/// Why a list of written preferences was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PrefError {
+    Empty,
+    TooLong,
+    MultiLine,
+    TooMany,
+    Duplicate,
+    BadScope,
+    NotSaved,
+}
+
+/// The preference at `index` is refused for `error` (`NotSaved`: the whole
+/// list, `index` 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PrefRejected {
+    pub index: u32,
+    pub error: PrefError,
+}
+
+/// The list as it will be kept, texts trimmed; the first preference refused
+/// otherwise.
+pub(crate) fn validate_preferences(
+    list: &[StylePreference],
+) -> Result<Vec<StylePreference>, PrefRejected> {
+    let mut kept: Vec<StylePreference> = Vec::with_capacity(list.len());
+    for (i, p) in list.iter().enumerate() {
+        // A byte-order mark too: JavaScript trims it, Rust doesn't.
+        let text = p
+            .text
+            .trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+        let same_scope = || kept.iter().filter(|k| k.scope == p.scope);
+        let error = if text.is_empty() {
+            Some(PrefError::Empty)
+        } else if text
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            // One line each: a line break would make a line of its own in
+            // the context block.
+            Some(PrefError::MultiLine)
+        } else if text.chars().count() > PREF_CHARS {
+            Some(PrefError::TooLong)
+        } else if p.scope == Some(Content::Code) {
+            Some(PrefError::BadScope)
+        } else if same_scope().any(|k| same_preference(&k.text, text)) {
+            Some(PrefError::Duplicate)
+        } else if same_scope().count() >= PREFS_PER_SCOPE {
+            Some(PrefError::TooMany)
+        } else {
+            None
+        };
+        if let Some(error) = error {
+            return Err(PrefRejected {
+                index: i as u32,
+                error,
+            });
+        }
+        kept.push(StylePreference {
+            text: text.to_string(),
+            scope: p.scope,
+        });
+    }
+    Ok(kept)
+}
+
+/// Two preferences that differ only by case, spacing or the final mark.
+/// Punctuation inside stays: « -- » and « … » are what some are about.
+fn same_preference(a: &str, b: &str) -> bool {
+    let key = |s: &str| {
+        s.to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_end_matches(['.', '!', '?'])
+            .trim_end()
+            .to_string()
+    };
+    key(a) == key(b)
 }
 
 /// The user keeps the rule: active, the judge never retires it.
@@ -1125,6 +1253,201 @@ mod tests {
     /// Codex final review: the first letter after an opening quote is an
     /// edge too, but not after a Markdown mark, and a CJK final mark is the
     /// user's (the junction only sets `.`, `!` and `?`).
+    fn pref(text: &str, scope: Option<Content>) -> StylePreference {
+        StylePreference {
+            text: text.into(),
+            scope,
+        }
+    }
+
+    fn refused(list: &[StylePreference]) -> Option<(u32, PrefError)> {
+        validate_preferences(list).err().map(|r| (r.index, r.error))
+    }
+
+    fn learned() -> Vec<String> {
+        vec![PUIS.to_string()]
+    }
+
+    #[test]
+    fn category_then_everywhere_then_learned() {
+        let prefs = [
+            pref("Partout.", None),
+            pref("Pour le mail.", Some(Content::Email)),
+            pref("Pour l'IA.", Some(Content::Ai)),
+        ];
+        assert_eq!(
+            rules_sent(&prefs, Content::Ai, false, true, learned),
+            vec!["Pour l'IA.".to_string(), "Partout.".into(), PUIS.into()]
+        );
+    }
+
+    #[test]
+    fn a_mail_preference_stays_out_of_slack() {
+        let prefs = [pref("Vouvoyer.", Some(Content::Email))];
+        assert_eq!(
+            rules_sent(&prefs, Content::WorkChat, false, true, learned),
+            learned()
+        );
+    }
+
+    #[test]
+    fn nothing_in_a_terminal_even_everywhere() {
+        let prefs = [
+            pref("Partout.", None),
+            pref("Pour l'IA.", Some(Content::Ai)),
+        ];
+        // The terminal keeps its learned rules, as before plan 6.
+        assert_eq!(
+            rules_sent(&prefs, Content::Ai, true, true, learned),
+            learned()
+        );
+    }
+
+    #[test]
+    fn learning_off_still_sends_preferences() {
+        let prefs = [pref("Partout.", None)];
+        let mut asked = false;
+        let sent = rules_sent(&prefs, Content::Email, false, false, || {
+            asked = true;
+            learned()
+        });
+        assert_eq!(sent, vec!["Partout.".to_string()]);
+        assert!(!asked, "learned rules are not even read");
+    }
+
+    #[test]
+    fn without_preferences_learned_rules_are_unchanged() {
+        let many: Vec<String> = (0..5).map(|i| format!("{i}{}", "x".repeat(150))).collect();
+        assert_eq!(
+            rules_sent(&[], Content::Ai, false, true, || many.clone()),
+            many,
+            "rules_for already cut them: nothing moves"
+        );
+        assert!(rules_sent(&[], Content::Ai, false, false, learned).is_empty());
+    }
+
+    #[test]
+    fn the_budget_keeps_whole_rules() {
+        let long = |c: char| c.to_string().repeat(PREF_CHARS);
+        let prefs = [
+            pref(&long('a'), None),
+            pref(&long('b'), None),
+            pref(&long('c'), None),
+        ];
+        // 600 chars of preferences: the learned rule has no room left.
+        assert_eq!(
+            rules_sent(&prefs, Content::Ai, false, true, learned),
+            vec![long('a'), long('b'), long('c')]
+        );
+        let prefs = [pref(&long('a'), None), pref(&"b".repeat(150), None)];
+        let sent = rules_sent(&prefs, Content::Ai, false, true, || {
+            vec!["x".repeat(300), "y".repeat(10)]
+        });
+        // 200 + 150 + 300 > 600: the 300 is skipped, the 10 still fits.
+        assert_eq!(sent, vec![long('a'), "b".repeat(150), "y".repeat(10)]);
+    }
+
+    #[test]
+    fn a_preference_is_one_line_of_200_chars_at_most() {
+        let ok = "é".repeat(PREF_CHARS);
+        let kept = validate_preferences(&[pref(&format!("  {ok} "), None)]).unwrap();
+        assert_eq!(kept, vec![pref(&ok, None)], "trimmed, counted in chars");
+        let long = "é".repeat(PREF_CHARS + 1);
+        assert_eq!(
+            refused(&[pref("Tutoyer.", None), pref(&long, None)]),
+            Some((1, PrefError::TooLong))
+        );
+        assert_eq!(refused(&[pref("   ", None)]), Some((0, PrefError::Empty)));
+        assert_eq!(
+            refused(&[pref("Tutoyer.\nVouvoyer.", None)]),
+            Some((0, PrefError::MultiLine))
+        );
+        assert_eq!(
+            refused(&[pref("Tutoyer.\rVouvoyer.", None)]),
+            Some((0, PrefError::MultiLine))
+        );
+        // Unicode line and paragraph separators, a tab: a model may read a
+        // line break there too.
+        for sep in ['\u{2028}', '\u{2029}', '\u{85}', '\t'] {
+            assert_eq!(
+                refused(&[pref(&format!("Tutoyer.{sep}Vouvoyer."), None)]),
+                Some((0, PrefError::MultiLine)),
+                "{sep:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn twenty_per_scope() {
+        let full: Vec<_> = (0..PREFS_PER_SCOPE)
+            .map(|i| pref(&format!("Règle {i}"), Some(Content::Email)))
+            .collect();
+        assert!(validate_preferences(&full).is_ok());
+        let mut more = full.clone();
+        more.push(pref("Une de trop", Some(Content::Email)));
+        assert_eq!(
+            refused(&more),
+            Some((PREFS_PER_SCOPE as u32, PrefError::TooMany))
+        );
+        // Another scope has its own room.
+        let mut other = full;
+        other.push(pref("Une de trop", None));
+        assert!(validate_preferences(&other).is_ok());
+    }
+
+    #[test]
+    fn code_is_not_a_scope() {
+        // Code shares the AI category's rules (style_category).
+        assert_eq!(
+            refused(&[pref("Tutoyer.", Some(Content::Code))]),
+            Some((0, PrefError::BadScope))
+        );
+    }
+
+    #[test]
+    fn duplicates_are_refused() {
+        assert_eq!(
+            refused(&[
+                pref("Pas de tiret long.", None),
+                pref("pas de TIRET long", None)
+            ]),
+            Some((1, PrefError::Duplicate))
+        );
+        // An invisible byte-order mark is not a word.
+        assert_eq!(
+            refused(&[pref("\u{feff}Tutoyer.", None), pref("Tutoyer.", None)]),
+            Some((1, PrefError::Duplicate))
+        );
+        // French puts a space before `!`.
+        assert_eq!(
+            refused(&[pref("Faire court !", None), pref("Faire court", None)]),
+            Some((1, PrefError::Duplicate))
+        );
+        // The same words in another scope are another preference.
+        assert!(validate_preferences(&[
+            pref("Pas de tiret long.", None),
+            pref("Pas de tiret long.", Some(Content::Email))
+        ])
+        .is_ok());
+        // Punctuation inside is what such a preference is about.
+        assert!(validate_preferences(&[
+            pref("Remplacer « -- » par « — ».", None),
+            pref("Remplacer « … » par « ... ».", None)
+        ])
+        .is_ok());
+    }
+
+    #[test]
+    fn an_ellipsis_is_not_an_edge() {
+        // The junction keeps a final `..` run, so the user changed it.
+        assert!(!edges_only("D'accord...", "D'accord."));
+        assert!(!edges_only("On verra..", "On verra"));
+        assert!(edges_only("On verra?!", "on verra"));
+        // The junction drops ` ?` and keeps the ellipsis before it.
+        assert!(edges_only("On verra... ?", "On verra..."));
+        assert!(!edges_only("On verra... ?", "On verra."));
+    }
+
     #[test]
     fn a_quoted_first_letter_is_an_edge() {
         assert!(edges_only("« Bonjour. »", "« bonjour. »"));

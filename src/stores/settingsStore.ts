@@ -15,6 +15,7 @@ import type {
   AsrContextSettings,
   LlmContextParts,
   CloudAsrSettings,
+  StylePreference,
 } from "@/bindings";
 import { commands } from "@/bindings";
 import { notify } from "@/stores/noticeStore";
@@ -265,6 +266,20 @@ const settingUpdaters: {
     commands.changeLanguageDetectionWindowSetting(value as number),
 };
 
+// Plan 6: a re-read asked before the last preferences write answers with
+// the old list; the list just saved stays.
+let prefsWrites = 0;
+
+/** The preferences as Rust saved them, shown at once. */
+export const keepStylePreferences = (list: StylePreference[]) => {
+  prefsWrites++;
+  const settings = useSettingsStore.getState().settings;
+  if (settings)
+    useSettingsStore.setState({
+      settings: { ...settings, style_preferences: list },
+    });
+};
+
 export const useSettingsStore = create<SettingsStore>()(
   subscribeWithSelector((set, get) => ({
     settings: null,
@@ -295,11 +310,17 @@ export const useSettingsStore = create<SettingsStore>()(
     // Load settings from store
     refreshSettings: async () => {
       try {
+        const writes = prefsWrites;
         const result = await commands.getAppSettings();
         if (result.status === "ok") {
           const settings = result.data;
           const normalizedSettings: Settings = {
             ...settings,
+            style_preferences:
+              writes === prefsWrites
+                ? settings.style_preferences
+                : (get().settings?.style_preferences ??
+                  settings.style_preferences),
             always_on_microphone: settings.always_on_microphone ?? false,
             selected_microphone: settings.selected_microphone ?? "Default",
             clamshell_microphone: settings.clamshell_microphone ?? "Default",
