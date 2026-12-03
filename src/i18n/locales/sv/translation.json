@@ -905,6 +905,7 @@
         "promptLabelPlaceholder": "Ange namn på prompt",
         "promptInstructions": "Prompt-instruktioner",
         "promptInstructionsPlaceholder": "Write how Handy Flow should rewrite your dictation. Example: Fix grammar and clarity, and keep my words.",
+        "outputNoContext": "This prompt uses ${output}: it gets no context (your preferences, style rules, names and words). Remove it to get them.",
         "updatePrompt": "Uppdatera prompt",
         "deletePrompt": "Ta bort prompt",
         "createPrompt": "Skapa prompt",

@@ -18,6 +18,9 @@ export const PromptEditor: React.FC = () => {
   const [isCreating, setIsCreating] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [draftText, setDraftText] = useState("");
+  // The legacy format: the dictation is pasted into the prompt, with no
+  // context (actions.rs, house_framing).
+  const noContext = draftText.includes("${output}");
 
   const prompts = getSetting("post_process_prompts") || [];
   const selectedPromptId = getSetting("post_process_selected_prompt_id") || "";
@@ -137,7 +140,13 @@ export const PromptEditor: React.FC = () => {
                 onChange={(e) => setDraftText(e.target.value)}
                 readOnly={isHouse}
                 placeholder={t(k("promptInstructionsPlaceholder"))}
+                aria-describedby={noContext ? `${id}-no-context` : undefined}
               />
+              {noContext && (
+                <p id={`${id}-no-context`} className="text-xs text-ink-3">
+                  {t(k("outputNoContext"))}
+                </p>
+              )}
             </div>
             <div className="flex gap-2 pt-2">
               {isCreating ? (
