@@ -45,7 +45,11 @@ test("the prompt editor doesn't suggest ${output}", async ({ page }) => {
 
 test("a prompt with ${output} says it gets no context", async ({ page }) => {
   await openPrompts(page, "default_improve_transcriptions");
+  // Announced when typed: the note lives in a polite live region.
   await expect(
-    page.getByText(/This prompt uses \$\{output\}: it gets no context/),
+    page
+      .locator('[aria-live="polite"]')
+      .getByText(/This prompt uses \$\{output\}: it gets no context/),
   ).toBeVisible();
+  await expect(page.getByText(/as your settings allow/)).toBeVisible();
 });

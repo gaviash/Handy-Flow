@@ -905,7 +905,7 @@
         "promptLabelPlaceholder": "Entrez le nom du prompt",
         "promptInstructions": "Instructions du prompt",
         "promptInstructionsPlaceholder": "Écrivez comment Handy Flow doit reformuler votre dictée. Exemple : Corriger la grammaire et la clarté, en gardant mes mots.",
-        "outputNoContext": "Ce prompt utilise ${output} : il ne reçoit aucun contexte (vos préférences, règles de style, noms et mots). Retirez-le pour les recevoir.",
+        "outputNoContext": "Ce prompt utilise ${output} : il ne reçoit aucun contexte (vos préférences, règles de style, noms et mots). Retirez-le pour qu'il puisse les recevoir, selon vos réglages.",
         "updatePrompt": "Mettre à jour le prompt",
         "deletePrompt": "Supprimer le prompt",
         "createPrompt": "Créer le prompt",
