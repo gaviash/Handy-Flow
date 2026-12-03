@@ -15,12 +15,12 @@ Ordre d’implémentation proposé. Voir [le suivi](00-SUIVI.md) pour l’état 
 | 16 | [Architecture modulaire](16-ARCHITECTURE-MODULAIRE.md) — lot 1 avant le 4, lot 2 avant le 7 | `learning.rs` découpé par responsabilité, commandes ASR, deux blocs de `stop()` extraits, carte et règle du cœur pur pour les agents | 3 | 6–9 h hors compilation à froid |
 | 4 | Mots et dictionnaire (plan rédigé ; section K du 27/11 : clef-omni, vocabulaire hybride, apprentissage sans correction, modèles de décision) | K3, M1 à M5, W7, W8, W33, H8, V8 | 3, lots du 16 selon l’ordre proposé | 3–3,5 j |
 | 5 | Style appris et apprentissage depuis l'historique (plan rédigé) | K4, S1 à S6, W6, H5, H4, W23 | 3, 4 | 2 j |
-| 6 | Préférences et À propos de moi (plan rédigé) | A4, W9, W10, W39, V21 (H3 abandonné) | 5 | 1 j |
+| 6 | Préférences écrites (réécrit le 03/12 ; « À propos de moi », signature, import et exemples passent au 11) | A4, W10 (H3 abandonné) | 5 | ½ j |
 | 7 | Retouche vocale (plan rédigé) | H1, V6 | 3, 5 | 1 j |
 | 8 | Vitesse et quota Groq (plan rédigé) | A7 réduite, W24, W18 (durée), H6 (W27, V17, V18 abandonnés) | 2, 4, 6 | 1,5 j |
 | 9 | Lecture des conversations (plan rédigé) | A2 (conversations), C1 (contenu), C2, W11 (V7 reporté) | 2, 8 | 2 j |
 | 10 | Contexte de développement (plan rédigé) | A2 (éditeurs), C6, W12, H2, V19 (V11 abandonné) | 2, 8 | 1,5 j |
-| 11 | Weaver : l'essentiel (plan rédigé) | A3, W13 (brouillon, Tab, « déjà collé »), W28 à W31 | 6, 8, 9 | 3 j |
+| 11 | Weaver : l'essentiel (plan rédigé ; reçoit du 6 : À propos de moi, signature, import, exemples) | A3, W13 (brouillon, Tab, « déjà collé »), W28 à W31, W9, W39, V21 | 6, 8, 9 | 3,5 j |
 | 12 | Weaver : fil et panneau complet (plan rédigé) | W13 (propositions, résumé), W32 | 11 | 1,5 j |
 | 13 | Audio et micro (plan rédigé) | W15, W16, W34, W38, W26 (essai micro), V1, V2 | 8 | 1–1,5 j |
 | 14 | Gestes, insertion et reprise (plan rédigé) | A5, W14, W25, W41, W42, V3 (W17, W35 et W18 second essai écartés) | 8, 13 | 1 j |
