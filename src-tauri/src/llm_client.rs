@@ -168,10 +168,6 @@ struct ChatCompletionRequest {
 #[derive(Debug, Deserialize)]
 struct ChatCompletionResponse {
     choices: Vec<ChatChoice>,
-    /// Plan 8: token counts, kept raw so any shape the reply was read with
-    /// before still reads.
-    #[serde(default)]
-    usage: Option<Box<serde_json::value::RawValue>>,
 }
 
 /// Plan 8: the tokens a reply reports; `None` when absent or unreadable.
@@ -182,16 +178,14 @@ struct Usage {
     reasoning: Option<u64>,
 }
 
-/// OpenAI-compatible (`prompt_tokens`, `completion_tokens`,
-/// `completion_tokens_details.reasoning_tokens`) or Anthropic
-/// (`input_tokens`, `output_tokens`) counts.
-fn usage_of(usage: Option<&serde_json::value::RawValue>) -> Usage {
-    let usage: Option<Value> = usage.and_then(|raw| serde_json::from_str(raw.get()).ok());
-    let n = |path: &[&str]| {
-        path.iter()
-            .try_fold(usage.as_ref()?, |v, k| v.get(k))?
-            .as_u64()
-    };
+/// The `usage` counts of a reply body, OpenAI-compatible (`prompt_tokens`,
+/// `completion_tokens`, `completion_tokens_details.reasoning_tokens`) or
+/// Anthropic (`input_tokens`, `output_tokens`). Read apart from the reply,
+/// which decodes exactly as before plan 8 (`decode_reply`).
+fn usage_of(body: &[u8]) -> Usage {
+    let reply: Option<Value> = serde_json::from_slice(body).ok();
+    let usage = reply.as_ref().and_then(|r| r.get("usage"));
+    let n = |path: &[&str]| path.iter().try_fold(usage?, |v, k| v.get(k))?.as_u64();
     Usage {
         input: n(&["prompt_tokens"]).or_else(|| n(&["input_tokens"])),
         output: n(&["completion_tokens"]).or_else(|| n(&["output_tokens"])),
@@ -211,6 +205,17 @@ pub(crate) fn log_id(id: &str) -> String {
     if plain { id } else { "other" }.to_string()
 }
 
+/// What `response.json()` did, from a body also read for its token counts:
+/// the same decoding, the same error text (never the body's values).
+fn decode_reply<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, String> {
+    serde_json::from_slice(body).map_err(|_| {
+        let details =
+            "Failed to parse API response (kind: decode): error decoding response body".to_string();
+        error!("{details}");
+        details
+    })
+}
+
 /// Plan 8: writes a measurement line (kept for the tests to read).
 fn emit(line: String) {
     #[cfg(test)]
@@ -221,10 +226,22 @@ fn emit(line: String) {
 #[cfg(test)]
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+/// Plan 8: "provider model" for the log. A custom provider's model is
+/// whatever the user typed, so it is never written.
+pub(crate) fn log_target(provider: &str, model: &str) -> String {
+    let custom = provider == "custom" || provider.starts_with("custom-");
+    let model = if custom {
+        "other".into()
+    } else {
+        log_id(model)
+    };
+    format!("{} {model}", log_id(provider))
+}
+
 /// Who a chat request went to and how much it sent, in bytes; no text.
 fn call_label(provider: &str, model: &str, reasoning: &str, system: usize, user: usize) -> String {
-    let (provider, model) = (log_id(provider), log_id(model));
-    format!("{provider} {model} reasoning={reasoning} sent system {system} B, user {user} B")
+    let target = log_target(provider, model);
+    format!("{target} reasoning={reasoning} sent system {system} B, user {user} B")
 }
 
 fn chat_call_line(
@@ -332,9 +349,6 @@ struct AnthropicMessagesRequest {
 struct AnthropicMessagesResponse {
     content: Vec<AnthropicContentBlock>,
     stop_reason: Option<String>,
-    /// Plan 8: token counts, kept raw (see `ChatCompletionResponse`).
-    #[serde(default)]
-    usage: Option<Box<serde_json::value::RawValue>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -830,8 +844,8 @@ async fn chat_with_schema(
         ));
     }
 
-    let completion: ChatCompletionResponse = match response.json().await {
-        Ok(completion) => completion,
+    let body = match response.bytes().await {
+        Ok(body) => body,
         Err(e) => {
             call.finish(
                 &Usage::default(),
@@ -840,7 +854,13 @@ async fn chat_with_schema(
             return Err(report_reqwest_error("Failed to parse API response", &e));
         }
     };
-    call.finish(&usage_of(completion.usage.as_deref()), status.as_str());
+    let decoded = decode_reply::<ChatCompletionResponse>(&body);
+    let outcome = match decoded {
+        Ok(_) => status.as_str().to_string(),
+        Err(_) => format!("{} unreadable", status.as_u16()),
+    };
+    call.finish(&usage_of(&body), &outcome);
+    let completion = decoded?;
 
     let Some(choice) = completion.choices.into_iter().next() else {
         return Ok(None);
@@ -992,8 +1012,8 @@ async fn send_anthropic_message(
         ));
     }
 
-    let message: AnthropicMessagesResponse = match response.json().await {
-        Ok(message) => message,
+    let body = match response.bytes().await {
+        Ok(body) => body,
         Err(e) => {
             call.finish(
                 &Usage::default(),
@@ -1002,7 +1022,13 @@ async fn send_anthropic_message(
             return Err(report_reqwest_error("Failed to parse API response", &e));
         }
     };
-    call.finish(&usage_of(message.usage.as_deref()), status.as_str());
+    let decoded = decode_reply::<AnthropicMessagesResponse>(&body);
+    let outcome = match decoded {
+        Ok(_) => status.as_str().to_string(),
+        Err(_) => format!("{} unreadable", status.as_u16()),
+    };
+    call.finish(&usage_of(&body), &outcome);
+    let message = decoded?;
 
     // A response cut off at the token budget is incomplete; pasting it would
     // silently drop the end of the dictation.
@@ -1207,6 +1233,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_bad_reply_fails_with_the_same_text_as_before_plan_8() {
+        let bad = r#"{"choices":"PRIVATE TRANSCRIPTION CONTENT"}"#;
+        let before = report_reqwest_error(
+            "Failed to parse API response",
+            &reqwest::get(serve_one_response("200 OK", bad).await)
+                .await
+                .unwrap()
+                .json::<ChatCompletionResponse>()
+                .await
+                .unwrap_err(),
+        );
+        let now = decode_reply::<ChatCompletionResponse>(bad.as_bytes()).unwrap_err();
+        assert_eq!(now, before);
+        assert!(!now.contains("PRIVATE"));
+    }
+
+    #[tokio::test]
     async fn raw_error_url_is_not_reintroduced_without_a_source() {
         let base_url = serve_one_response("400 Bad Request", "bad request").await;
         let error = reqwest::get(format!(
@@ -1278,42 +1321,36 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_parses_the_same_with_or_without_usage() {
-        let content = |json: &str| {
-            serde_json::from_str::<ChatCompletionResponse>(json)
-                .unwrap()
-                .choices
-                .into_iter()
-                .next()
-                .and_then(|c| c.message.content)
-        };
-        let choices = r#""choices":[{"message":{"content":"Bonjour."}}]"#;
-        for usage in [
-            "",
-            r#","usage":{"prompt_tokens":10,"completion_tokens":3}"#,
-            r#","usage":{"prompt_tokens":"10","completion_tokens":null}"#,
-            r#","usage":"none""#,
-        ] {
-            assert_eq!(
-                content(&format!("{{{choices}{usage}}}")),
-                Some("Bonjour.".to_string())
-            );
-        }
-    }
-
-    #[test]
-    fn a_deeply_nested_usage_still_parses() {
-        // Ignored before plan 8: such a reply must still be read.
+    fn a_reply_parses_the_same_whatever_its_usage() {
         let deep = format!("{}1{}", "[".repeat(130), "]".repeat(130));
         assert!(
             serde_json::from_str::<Value>(&deep).is_err(),
             "past serde_json's depth"
         );
-        let openai = format!(r#"{{"choices":[{{"message":{{"content":"ok"}}}}],"usage":{deep}}}"#);
-        let reply: ChatCompletionResponse = serde_json::from_str(&openai).unwrap();
-        assert_eq!(usage_of(reply.usage.as_deref()), Usage::default());
-        let anthropic = format!(r#"{{"content":[],"stop_reason":null,"usage":{deep}}}"#);
-        assert!(serde_json::from_str::<AnthropicMessagesResponse>(&anthropic).is_ok());
+        let usages = [
+            String::new(),
+            r#","usage":{"prompt_tokens":10,"completion_tokens":3}"#.to_string(),
+            r#","usage":{"prompt_tokens":"10","completion_tokens":null}"#.to_string(),
+            r#","usage":"none""#.to_string(),
+            // Read before plan 8, when usage was ignored.
+            r#","usage":{"prompt_tokens":1},"usage":{"prompt_tokens":2}"#.to_string(),
+            format!(r#","usage":{deep}"#),
+        ];
+        for usage in &usages {
+            let openai =
+                format!(r#"{{"choices":[{{"message":{{"content":"Bonjour."}}}}]{usage}}}"#);
+            let reply: ChatCompletionResponse = serde_json::from_str(&openai).unwrap();
+            assert_eq!(
+                reply.choices[0].message.content.as_deref(),
+                Some("Bonjour.")
+            );
+            let anthropic = format!(r#"{{"content":[],"stop_reason":null{usage}}}"#);
+            assert!(serde_json::from_str::<AnthropicMessagesResponse>(&anthropic).is_ok());
+            // The counts are read apart, and never fail.
+            let _ = usage_of(openai.as_bytes());
+        }
+        let deep_body = format!(r#"{{"usage":{deep}}}"#);
+        assert_eq!(usage_of(deep_body.as_bytes()), Usage::default());
     }
 
     /// Answers each connection in turn, then stops.
@@ -1362,7 +1399,7 @@ mod tests {
             ])
             .await;
             let reply = chat_with_schema(
-                &provider("custom", &url),
+                &provider("plan8-retry", &url),
                 String::new(),
                 "plan8-retry-model",
                 "salut".into(),
@@ -1373,7 +1410,7 @@ mod tests {
             .await;
             assert_eq!(reply, Ok(Some("Bonjour.".to_string())));
         });
-        let lines = lines_for("plan8-retry-model");
+        let lines = lines_for("plan8-retry plan8-retry-model");
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[0].contains("reasoning=high"), "{}", lines[0]);
         assert!(
@@ -1396,7 +1433,7 @@ mod tests {
             .local_addr()
             .unwrap();
         let reply = tauri::async_runtime::block_on(chat_with_schema(
-            &provider("custom", &format!("http://{closed}")),
+            &provider("plan8-network", &format!("http://{closed}")),
             String::new(),
             "plan8-network-model",
             "salut".into(),
@@ -1405,13 +1442,14 @@ mod tests {
             None,
         ));
         assert!(reply.is_err());
-        let lines = lines_for("plan8-network-model");
+        let lines = lines_for("plan8-network plan8-network-model");
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].ends_with("→ network_error"), "{}", lines[0]);
     }
 
-    fn raw(v: &Value) -> Box<serde_json::value::RawValue> {
-        serde_json::value::to_raw_value(v).unwrap()
+    /// A reply body holding `usage`.
+    fn raw(usage: &Value) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::json!({ "usage": usage })).unwrap()
     }
 
     #[test]
@@ -1422,7 +1460,7 @@ mod tests {
             "completion_tokens_details": { "reasoning_tokens": 400 }
         });
         assert_eq!(
-            usage_of(Some(&raw(&openai))),
+            usage_of(&raw(&openai)),
             Usage {
                 input: Some(1200),
                 output: Some(60),
@@ -1431,7 +1469,7 @@ mod tests {
         );
         let anthropic = serde_json::json!({ "input_tokens": 900, "output_tokens": 40 });
         assert_eq!(
-            usage_of(Some(&raw(&anthropic))),
+            usage_of(&raw(&anthropic)),
             Usage {
                 input: Some(900),
                 output: Some(40),
@@ -1440,8 +1478,8 @@ mod tests {
         );
         // Unreadable counts are unknown, never an error.
         let odd = serde_json::json!({ "prompt_tokens": "1200" });
-        assert_eq!(usage_of(Some(&raw(&odd))), Usage::default());
-        assert_eq!(usage_of(None), Usage::default());
+        assert_eq!(usage_of(&raw(&odd)), Usage::default());
+        assert_eq!(usage_of(b"not json"), Usage::default());
     }
 
     #[test]
@@ -1464,6 +1502,21 @@ mod tests {
         ] {
             assert_eq!(log_id(id), "other", "{id:?}");
         }
+    }
+
+    #[test]
+    fn a_custom_provider_hides_its_model() {
+        assert_eq!(
+            log_target("cloudflare", "@cf/google/gemma-4-26b-a4b-it"),
+            "cloudflare @cf/google/gemma-4-26b-a4b-it"
+        );
+        assert_eq!(log_target("groq", "Texte prive"), "groq other");
+        // A custom provider's model is whatever the user typed.
+        assert_eq!(log_target("custom", "Projet-Confidentiel"), "custom other");
+        assert_eq!(
+            log_target("custom-1733", "mailto:nom@exemple.fr"),
+            "custom-1733 other"
+        );
     }
 
     #[test]
