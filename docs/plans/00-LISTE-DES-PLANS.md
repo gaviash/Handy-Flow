@@ -16,8 +16,8 @@ Ordre d’implémentation proposé. Voir [le suivi](00-SUIVI.md) pour l’état 
 | 4 | Mots et dictionnaire (plan rédigé ; section K du 27/11 : clef-omni, vocabulaire hybride, apprentissage sans correction, modèles de décision) | K3, M1 à M5, W7, W8, W33, H8, V8 | 3, lots du 16 selon l’ordre proposé | 3–3,5 j |
 | 5 | Style appris et apprentissage depuis l'historique (plan rédigé) | K4, S1 à S6, W6, H5, H4, W23 | 3, 4 | 2 j |
 | 6 | Préférences écrites (réécrit le 03/12 ; « À propos de moi », signature, import et exemples passent au 11) | A4, W10 (H3 abandonné) | 5 | ½ j |
-| 7 | Retouche vocale (plan rédigé) | H1, V6 | 3, 5 | 1 j |
-| 8 | Vitesse et quota Groq (plan rédigé) | A7 réduite, W24, W18 (durée), H6 (W27, V17, V18 abandonnés) | 2, 4, 6 | 1,5 j |
+| 7 | ~~Retouche vocale~~ — **abandonné le 04/12** (gain d'un geste de sélection pour 1,5 à 2 j de code fragile ; fichier supprimé, historique git) | H1, V6 | — | — |
+| 8 | Vitesse, **réduit à la mesure le 04/12** (une ligne de durées par dictée ; saut de reformulation, délai ASR, filtre Whisper, quota, labo, collage et connexion retirés : risque de régression ou coût sans apport net) | H6 | 2 | ½ j |
 | 9 | Lecture des conversations (plan rédigé) | A2 (conversations), C1 (contenu), C2, W11 (V7 reporté) | 2, 8 | 2 j |
 | 10 | Contexte de développement (plan rédigé) | A2 (éditeurs), C6, W12, H2, V19 (V11 abandonné) | 2, 8 | 1,5 j |
 | 11 | Weaver : l'essentiel (plan rédigé ; reçoit du 6 : À propos de moi, signature, import, exemples) | A3, W13 (brouillon, Tab, « déjà collé »), W28 à W31, W9, W39, V21 | 6, 8, 9 | 3,5 j |
