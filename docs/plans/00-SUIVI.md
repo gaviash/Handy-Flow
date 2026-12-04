@@ -24,9 +24,10 @@
 | **4 — Mots et dictionnaire** | **Code fait (tâches 0 à 6 + page unique « Mots »), fusionné dans `main` et poussé le 01/12 (`d118c4e`). Pas encore publié ni installé.** 764 tests Rust ; Playwright 112 réussis + 26 captures d'écran sans référence Linux (références Windows seulement). Chaque tâche relue par Codex Sol (raisonnement élevé), revue finale de la branche, puis vérifications jusqu'à ne plus rien trouver d'important. **Banc `clef-omni` fait le 01/12. Release 0.3.4 publiée et installée le 01/12 (tâche 7). Tâches 8 et 8 bis codées le 01/12, relues par Codex Sol, fusionnées dans `main` et poussées le 01/12 (`4644c0be` + suivi). Consignes `clef-omni` alignées sur le banc, 6 textes faux effacés, release 0.3.5 publiée et installée le 01/12.** **Essais des plans 3 et 4 validés par toi le 02/12 : plans 3 et 4 terminés.** Labo N6 non lancé (ta décision du 01/12 : pas de Gemma pour l'instant). Voir « Plan 4 : ce qui a été fait ». |
 | **5 — Style appris** | **Terminé le 02/12.** Plan réécrit (deux revues Codex Sol), codé en natif, chaque tâche relue par Codex Sol. Release **0.3.6** ; revue finale Codex relancée une fois les crédits rechargés, quatre tours de correctifs, release **0.3.7** publiée et installée. 828 tests Rust, Playwright `learning` 38 réussis ; acceptation (F) tenue par le code selon Codex. **Suivi, non bloquant** : mesure B (`bench-style/observe.py`) 14 jours après la première règle active ; essai réel à l'usage (aucune dictée de test faite). Voir « Plan 5 : ce qui a été fait ». |
 | **6 — Préférences écrites** | **Codé et fusionné dans `main` le 03/12** (natif, chaque tâche puis la branche relues par Codex Sol, huit tours de correctifs). 845 tests Rust, Playwright `learning`, `preferences`, `prompt-editor` verts. Release **0.3.8** : voir « Plan 6 : ce qui a été fait ». « À propos de moi », signature, import et exemples collés reportés au plan 11. |
-| 7 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
+| **7 — Retouche vocale** | **Abandonné le 04/12 (ta décision).** Seul apport : retoucher la dernière dictée sans la sélectionner ; l'instruction vocale, Polish et les transformations existent déjà avec une sélection. Gain d'un geste pour 1,5 à 2 j de code fragile (sélection UI Automation, Windows seulement) : règle valeur/coût. Fichier du plan supprimé le 04/12 ; ses versions restent dans l'historique git. |
+| 8 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
 
-Prochain : **plan 7** (`07-RETOUCHE-VOCALE.md`) ; lire sa section **J** avant de coder.
+Prochain : **plan 8** (`08-VITESSE-ET-QUOTA.md`), réduit le 04/12 à la mesure des durées par dictée (règle proportionnalité / zéro régression et revue Codex Sol ; partie G : ce qui est retiré et pourquoi).
 
 ## Plan 6 : ce qui a été fait (03/12)
 
@@ -401,9 +402,9 @@ Branche `fix/plan-0-bugs` (commit `7f40d6d1`), fusionnée dans `main` (commit `c
 | Reporté | Où | Risque en attendant |
 |---|---|---|
 | « Collé » affiché seulement après confirmation du collage | Plan 14 | « Collé » peut précéder un échec (le texte est alors au presse-papiers). |
-| Résultat d'une instruction vocale dans l'historique (avant/après) | Plans 5 et 7 | Retrouvable seulement via le presse-papiers. |
-| Sauvegarde de tous les formats du presse-papiers lors du repli Ctrl+C | Plan 7 | HTML/fichiers copiés perdus dans Google Docs lors d'une transformation. |
-| Échap pour Polish et les touches de transformation | Plan 7 | Un Polish lent ne s'annule pas. |
+| Résultat d'une instruction vocale dans l'historique (avant/après) | Abandonné (plans 5 et 7, 04/12) | Retrouvable seulement via le presse-papiers. |
+| Sauvegarde de tous les formats du presse-papiers lors du repli Ctrl+C | Abandonné avec le plan 7 (04/12) | HTML/fichiers copiés perdus dans Google Docs lors d'une transformation. |
+| Échap pour Polish et les touches de transformation | Plan 14 (annulation ; le plan 7 est abandonné) | Un Polish lent ne s'annule pas. |
 | Accents dans le remplacement flou (Bérénice) | Plan 4 | Les noms accentués ne sont pas corrigés par ce chemin. |
 | File de notices (course pastille / « mots appris ») | Plan 15 | Très rare : la notice peut passer devant une dictée qui démarre au même instant. |
 | Choisir un secours de reformulation différent du principal | **Toi, dans les réglages** | Si Cloudflare est indisponible, le second essai échoue aussi. |
