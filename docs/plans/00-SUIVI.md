@@ -27,7 +27,7 @@
 | **7 — Retouche vocale** | **Abandonné le 04/12 (ta décision).** Seul apport : retoucher la dernière dictée sans la sélectionner ; l'instruction vocale, Polish et les transformations existent déjà avec une sélection. Gain d'un geste pour 1,5 à 2 j de code fragile (sélection UI Automation, Windows seulement) : règle valeur/coût. Fichier du plan supprimé le 04/12 ; ses versions restent dans l'historique git. |
 | 8 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
 
-Prochain : **plan 8** (`08-VITESSE-ET-QUOTA.md`), réduit le 04/12 à la mesure des durées par dictée (règle proportionnalité / zéro régression et revue Codex Sol ; partie G : ce qui est retiré et pourquoi).
+Prochain : **plan 8** (`08-VITESSE-ET-QUOTA.md`), réduit le 04/12 à la mesure des durées par dictée et au diagnostic de la lenteur de la reformulation (règle proportionnalité / zéro régression et revue Codex Sol ; partie G : ce qui est retiré et pourquoi).
 
 ## Plan 6 : ce qui a été fait (03/12)
 

@@ -1,15 +1,15 @@
-# Plan 8 : vitesse, réduit à la mesure (2026-11-25 ; adapté le 2026-12-04 à la règle proportionnalité / zéro régression, relu par Codex Sol)
+# Plan 8 : vitesse, réduit à la mesure et au diagnostic de la reformulation (2026-11-25 ; adapté le 2026-12-04 à la règle proportionnalité / zéro régression, relu par Codex Sol)
 
 > Exécution native par Claude en autonomie ; Codex `gpt-6.2-sol`, raisonnement élevé, mode fast, lecture seule, relit la tâche puis la branche. Cases `- [ ]` pour le suivi.
 
-Idées : H6 (mesure). **Durée : ½ jour**, revue comprise.
-**Goal :** savoir, pour chaque dictée, où passe le temps entre le relâchement et le collage, succès et replis séparés, pour décider des prochains gains de vitesse sur des chiffres et non sur des hypothèses. **Aucun changement de comportement.**
+Idées : H6 (mesure). **Durée : ¾ de jour** (environ 6 h de code, tests et revue, puis 1 à 2 h d'analyse après une semaine).
+**Goal :** savoir, pour chaque dictée, où passe le temps entre le relâchement et le collage, succès et replis séparés ; et **comprendre pourquoi la reformulation est longue** (réflexion du modèle, taille du message, attente du serveur, second essai, secours). Les prochains gains de vitesse se décident sur ces chiffres, pas sur des hypothèses. **Aucun changement de comportement.**
 
 La version du 25/11 et celle adaptée le matin du 04/12 sont dans l'historique git.
 
 ## Règle de décision (Gavri, 04/12)
 
-Proportionnalité effort / apport : essentiel ou rapide → oui ; niche et coûteux → non. **Aucune régression, sur aucun point** : une décision qui demande trop d'effort pour éviter une régression est abandonnée. Appliquée avec la revue Codex du 04/12 : toutes les décisions qui changeaient un comportement sont retirées (partie G) ; reste la mesure.
+Proportionnalité effort / apport : essentiel ou rapide → oui ; niche et coûteux → non. **Aucune régression, sur aucun point** : une décision qui demande trop d'effort pour éviter une régression est abandonnée. Appliquée avec la revue Codex du 04/12 : toutes les décisions qui changeaient un comportement sont retirées (partie G, approuvé par Gavri le 04/12) ; restent la mesure et le diagnostic (demandé par Gavri le 04/12).
 
 ## A. Aujourd'hui (code lu le 04/12, vérifié par Codex)
 
@@ -23,38 +23,48 @@ Proportionnalité effort / apport : essentiel ou rapide → oui ; niche et coût
 
   « De l'ASR au collage » mêle reformulation, finition et collage : la part de la reformulation (estimée à 1 à 2 s) **reste une hypothèse**.
 - **Déjà chronométré** : l'ASR cloud à son retour (`actions.rs:260`, journal « Speech API … transcribed … in »), le contexte au relâchement (`:1548`), l'attente totale relâchement → fin dans l'événement `TranscriptionCompleteEvent` (`:47`, sans ligne de journal). **Non chronométré** : la reformulation seule, le collage, et une ligne unique par dictée.
+- **Reformulation** (`post_process_transcription`, `actions.rs:759` ; `llm_client::chat_with_schema`, `llm_client.rs:543`) : un appel non diffusé (`stream: false`) ; niveau de réflexion envoyé selon le réglage (`rewrite_reasoning`, `actions.rs:464`) ; si le point d'accès refuse les champs de réflexion (400/422), **second appel** sans eux (`:630`) ; un bloc `<think>` rendu dans le texte est retiré (`strip_think_block`) ; secours sur échec ou refus (`ask_fallback`, `actions.rs:473`). Le journal ne dit que le statut HTTP en debug (`:621`). La réponse n'est lue que pour `choices` (`ChatCompletionResponse`, `:169`) : les jetons utilisés (`usage`) ne sont pas lus. Le message envoyé contient le contexte (`LlmContext`, `context/mod.rs:413` : texte autour du curseur, noms, termes, dictées passées, règles), selon les cases cochées.
 
-## B. Décision
+## B. Décisions
 
 | # | Décision |
 |---|---|
-| 1 | Une ligne de journal par dictée, en millisecondes, sans texte : `dictation timings: asr 430 ms (groq), rewrite 1100 ms (ok), paste 118 ms, total 1702 ms`. Chaque étape dit son issue (`ok`, `fallback`, `local`, `skipped`, `failed`) ; une étape absente s'écrit `-`. Les chronos existants sont réutilisés ; seuls la reformulation et le collage sont ajoutés. Le comportement ne change pas. |
+| 1 | **Une ligne par dictée**, en millisecondes, sans texte : `dictation timings: context 40 ms, asr 430 ms (groq whisper-large-v3-turbo), rewrite 1100 ms (ok), paste 118 ms, total 1702 ms`. `context` = préparation du contexte de la reformulation (`enriched_context` et construction du message) ; chaque étape dit son issue (`ok`, `failed`, `unused`, `local`…) ; une étape absente s'écrit `-`. Écrite là où la dictée se termine (à côté de `emit_transcription_complete`). |
+| 2 | **Une ligne par envoi au modèle de chat**, écrite par le client HTTP (`llm_client`), donc pour chaque tentative : appel principal, second essai sans champs de réflexion, modèle de réserve Groq, secours, transformations : `chat call: cloudflare @cf/google/gemma-4-26b-a4b-it reasoning=high sent system 2100 B, user 1500 B; headers 950 ms, body 40 ms; tokens in 1200 out 60 reasoning 400 → 200`. « headers » = jusqu'aux en-têtes de réponse (connexion, réseau, file du serveur et calcul mêlés) ; « body » = lecture et décodage du corps. Jetons lus de `usage` **de façon tolérante** (valeur absente, d'un autre type ou illisible → `-`, jamais une erreur) : OpenAI-compatible `prompt_tokens`, `completion_tokens`, `completion_tokens_details.reasoning_tokens` ; Anthropic `input_tokens`, `output_tokens`. Un 400/422 suivi d'un second essai écrit `body -` et `→ 400 retry_without_reasoning`. Pas d'identifiant de corrélation : les lignes d'une dictée se suivent dans le journal (le juge et le validateur appellent après la fin du suivi) ; une ligne d'un autre usage se reconnaît à son modèle et à sa taille de prompt système. |
+| 3 | **Analyse** : après une semaine de dictées normales, un script hors dépôt ne lit que ces lignes de mesure (jamais le reste du journal) et écrit ici, chiffres à l'appui : la part de la reformulation dans l'attente ; le coût des seconds essais et du secours ; pour un même fournisseur et un même modèle, les **corrélations** entre la durée et la taille envoyée, les jetons de réflexion et l'attente jusqu'aux en-têtes. Pistes classées par la règle proportionnalité / zéro régression ; **aucune n'est appliquée dans ce plan**, chacune se décide avec toi. |
 
 ## C. Global Constraints
 
-- **Aucune régression** : rien ne change dans ce que fait une dictée ; seules des lectures d'horloge et une ligne de journal sont ajoutées.
-- Journal sans texte : ni dictée, ni nom d'app, seulement des durées et des issues.
-- **TDD** : la mise en forme de la ligne est une fonction pure, testée d'abord (rouge puis vert).
+- **Aucune régression** : rien ne change dans ce que fait une dictée ; seules des lectures d'horloge, la lecture des jetons `usage` et des lignes de journal sont ajoutées.
+- Journal sans texte : les nouvelles lignes n'écrivent que des durées, des tailles en octets, des nombres de jetons, des statuts HTTP, des identifiants de fournisseur et de modèle, et des issues ; jamais un corps de réponse ou d'erreur, une URL, une dictée, un contenu de contexte. La semaine de mesure se fait sur un build release (le journal debug d'un build de développement peut déjà contenir la dictée).
+- **TDD** : la mise en forme des lignes et la lecture de `usage` sont des fonctions pures, testées d'abord (rouge puis vert).
 - Branche `perf/mesure` depuis `main` à jour, poussée à la fin (pas de fusion dans `main` sans ton accord). Tests : `cd src-tauri && cargo test --lib`. Formater seulement les fichiers touchés.
 
 ## D. Review Focus
 
 1. Aucune ligne ne contient de texte dicté.
 2. Une dictée annulée, vide ou en échec écrit une ligne cohérente (ou aucune), jamais une durée fausse.
-3. Aucun changement de comportement (ordre des étapes, délais, annulation).
+3. Aucun changement de comportement (ordre des étapes, délais, annulation, texte collé, secours).
+4. Une réponse sans `usage`, ou avec des champs inconnus, se lit comme avant.
 
 ## E. Tâches
 
-### Tâche 1 : la ligne de mesure
-**Files :** `actions.rs` (`stop`, `process_transcription_output`, fil de collage).
-**Produit :** `struct Timings { asr: Option<(Duration, &'static str)>, rewrite: Option<(Duration, &'static str)>, paste: Option<Duration>, total: Duration }` et `fn timings_line(&Timings) -> String`.
-- [ ] Tests : `timings_line_holds_no_text`, `a_missing_step_is_a_dash`, `durations_are_in_ms`.
-- [ ] Branchement : chronos posés autour de la reformulation et du collage ; une ligne `info!` à la fin d'une dictée collée ou en échec.
+### Tâche 1 : la ligne par dictée
+**Files :** `actions.rs` (`stop`, `transcribe_take` : source de l'ASR, fil de collage).
+**Produit :** `struct Timings { context, asr, rewrite: Option<(Duration, String)>, paste: Option<Duration>, total: Duration }` (issue ou source en texte contrôlé) et `fn timings_line(&Timings) -> String`.
+- [ ] Tests : `timings_line_has_every_step` ; `a_missing_step_is_a_dash`.
+- [ ] Branchement : chronos autour de la préparation du contexte et de `process_transcription_output` ; source de l'ASR rendue par `transcribe_take` (`Take`) ; une ligne `info!` dans le fil de collage, à côté de `emit_transcription_complete` (collée, bloquée, en échec).
 - [ ] Commit `chore(perf): one timings line per dictation`.
 
-### Tâche 2 : revue et référence
+### Tâche 2 : une ligne par envoi au modèle de chat
+**Files :** `llm_client.rs` (`chat_with_schema` et le chemin Anthropic : chronos, `usage` lu en `serde_json::Value` puis extrait, ligne).
+**Produit :** `struct Usage { input, output, reasoning: Option<u64> }`, `fn usage_of(&Value) -> Usage` (tolérant), `fn chat_call_line(...) -> String`.
+- [ ] Tests (d'abord) : `a_reply_parses_the_same_with_or_without_usage` (y compris des compteurs en chaîne) ; `usage_is_read_for_openai_and_anthropic` ; `chat_call_line_holds_no_text` ; `a_rejected_reasoning_retry_writes_two_lines` (serveur local de test existant).
+- [ ] Commit `chore(perf): one line per chat call`.
+
+### Tâche 3 : revue, référence et analyse
 - [ ] Revue Codex Sol (élevé, fast) de la branche ; corrections retenues, chacune avec un test rouge puis vert ; tests complets ; push de la branche.
-- [ ] Après installation, une semaine de dictées normales : relire les lignes et écrire ici la répartition réelle (ASR, reformulation, collage), succès et replis séparés. Les prochains gains de vitesse se décident sur ces chiffres.
+- [ ] Après installation, une semaine de dictées normales : script hors dépôt (`bench-speed/timings.py`, Python `-I`, sur une copie du journal) ; écrire ici la répartition réelle (ASR, reformulation, collage), succès et replis séparés, et le diagnostic de la décision 3 avec ses pistes classées. Les prochains gains de vitesse se décident sur ces chiffres.
 
 ## F. Acceptation
 
@@ -64,6 +74,8 @@ Proportionnalité effort / apport : essentiel ou rapide → oui ; niche et coût
 | reformulation passée au secours | `rewrite … (fallback)` |
 | ASR passé au modèle local | `asr … (local)` |
 | dictée annulée | aucune ligne |
+| reformulation | une ligne `chat call` par envoi, avec tailles, durées et jetons |
+| point d'accès qui refuse la réflexion | deux lignes : `retry_without_reasoning`, puis l'issue du second appel |
 | tout le reste | comme en 0.3.8 |
 
 ## G. Retiré (règle du 04/12 et revue Codex du 04/12)
