@@ -168,6 +168,118 @@ struct ChatCompletionRequest {
 #[derive(Debug, Deserialize)]
 struct ChatCompletionResponse {
     choices: Vec<ChatChoice>,
+    /// Plan 8: token counts, read loosely (any shape parses).
+    #[serde(default)]
+    usage: Option<Value>,
+}
+
+/// Plan 8: the tokens a reply reports; `None` when absent or unreadable.
+#[derive(Debug, Default, PartialEq)]
+struct Usage {
+    input: Option<u64>,
+    output: Option<u64>,
+    reasoning: Option<u64>,
+}
+
+/// OpenAI-compatible (`prompt_tokens`, `completion_tokens`,
+/// `completion_tokens_details.reasoning_tokens`) or Anthropic
+/// (`input_tokens`, `output_tokens`) counts.
+fn usage_of(usage: Option<&Value>) -> Usage {
+    let n = |path: &[&str]| path.iter().try_fold(usage?, |v, k| v.get(k))?.as_u64();
+    Usage {
+        input: n(&["prompt_tokens"]).or_else(|| n(&["input_tokens"])),
+        output: n(&["completion_tokens"]).or_else(|| n(&["output_tokens"])),
+        reasoning: n(&["completion_tokens_details", "reasoning_tokens"]),
+    }
+}
+
+/// Plan 8: a provider or model id as the log may show it. A configured id
+/// can hold anything (a URL with a token, a new line): only a plain
+/// identifier is written, anything else is "other".
+pub(crate) fn log_id(id: &str) -> String {
+    let plain = id.len() <= 80
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_./@: ".contains(c));
+    if plain { id } else { "other" }.to_string()
+}
+
+/// Who a chat request went to and how much it sent, in bytes; no text.
+fn call_label(provider: &str, model: &str, reasoning: &str, system: usize, user: usize) -> String {
+    let (provider, model) = (log_id(provider), log_id(model));
+    format!("{provider} {model} reasoning={reasoning} sent system {system} B, user {user} B")
+}
+
+fn chat_call_line(
+    label: &str,
+    headers: Option<Duration>,
+    body: Option<Duration>,
+    usage: &Usage,
+    outcome: &str,
+) -> String {
+    let ms = |d: Option<Duration>| d.map_or("-".into(), |d| format!("{} ms", d.as_millis()));
+    let n = |v: Option<u64>| v.map_or("-".into(), |v| v.to_string());
+    format!(
+        "chat call: {label}; headers {}, body {}; tokens in {} out {} reasoning {} → {outcome}",
+        ms(headers),
+        ms(body),
+        n(usage.input),
+        n(usage.output),
+        n(usage.reasoning)
+    )
+}
+
+/// Plan 8: logs one chat request, once: when its answer is read, or when it
+/// is dropped unanswered (an error, a timeout, Escape).
+struct CallLog {
+    label: String,
+    started: std::time::Instant,
+    headers: Option<Duration>,
+    done: bool,
+}
+
+impl CallLog {
+    fn start(label: String) -> Self {
+        Self {
+            label,
+            started: std::time::Instant::now(),
+            headers: None,
+            done: false,
+        }
+    }
+
+    /// The response's status and headers arrived.
+    fn headers(&mut self) {
+        self.headers = Some(self.started.elapsed());
+    }
+
+    fn finish(&mut self, usage: &Usage, outcome: &str) {
+        let body = self
+            .headers
+            .map(|h| self.started.elapsed().saturating_sub(h));
+        info!(
+            "{}",
+            chat_call_line(&self.label, self.headers, body, usage, outcome)
+        );
+        self.done = true;
+    }
+}
+
+impl Drop for CallLog {
+    fn drop(&mut self) {
+        if !self.done {
+            info!(
+                "{}",
+                chat_call_line(
+                    &self.label,
+                    self.headers,
+                    None,
+                    &Usage::default(),
+                    "unfinished"
+                )
+            );
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -202,6 +314,9 @@ struct AnthropicMessagesRequest {
 struct AnthropicMessagesResponse {
     content: Vec<AnthropicContentBlock>,
     stop_reason: Option<String>,
+    /// Plan 8: token counts, read loosely (any shape parses).
+    #[serde(default)]
+    usage: Option<Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -569,6 +684,10 @@ async fn chat_with_schema(
     );
 
     let client = create_client(provider, &api_key)?;
+    let sizes = (
+        system_prompt.as_ref().map_or(0, String::len),
+        user_content.len(),
+    );
 
     // Build messages vector
     let mut messages = Vec::new();
@@ -611,13 +730,22 @@ async fn chat_with_schema(
         response_format,
         reasoning,
     };
+    let log_call = |reasoning: &ReasoningParams| {
+        let level = match reasoning_level {
+            Some(level) if !reasoning.is_empty() => format!("{level:?}").to_lowercase(),
+            _ => "none".to_string(),
+        };
+        CallLog::start(call_label(&provider.id, model, &level, sizes.0, sizes.1))
+    };
 
+    let mut call = log_call(&request_body.reasoning);
     let mut response = client
         .post(&url)
         .json(&request_body)
         .send()
         .await
         .map_err(|e| report_reqwest_error("HTTP request failed", &e))?;
+    call.headers();
     let mut status = response.status();
     debug!(
         "Chat completion response received with status {} over {:?} from {}",
@@ -634,18 +762,24 @@ async fn chat_with_schema(
     {
         // Why, before the retry replaces the response: it may be no reasoning matter.
         let body = response.text().await.unwrap_or_default();
+        call.finish(
+            &Usage::default(),
+            &format!("{} retry_without_reasoning", status.as_u16()),
+        );
         info!(
             "Endpoint rejected reasoning fields (status {status}{}); retrying without them",
             error_reason(&body)
         );
 
         request_body.reasoning = ReasoningParams::default();
+        call = log_call(&request_body.reasoning);
         response = client
             .post(&url)
             .json(&request_body)
             .send()
             .await
             .map_err(|e| report_reqwest_error("HTTP retry failed", &e))?;
+        call.headers();
         status = response.status();
         debug!(
             "Chat completion retry response received with status {} over {:?} from {}",
@@ -668,6 +802,7 @@ async fn chat_with_schema(
             .text()
             .await
             .unwrap_or_else(|e| report_reqwest_error("Failed to read API error response", &e));
+        call.finish(&Usage::default(), status.as_str());
         return Err(format!(
             "API request failed with status {}: {}",
             status,
@@ -679,6 +814,7 @@ async fn chat_with_schema(
         .json()
         .await
         .map_err(|e| report_reqwest_error("Failed to parse API response", &e))?;
+    call.finish(&usage_of(completion.usage.as_ref()), status.as_str());
 
     let Some(choice) = completion.choices.into_iter().next() else {
         return Ok(None);
@@ -758,6 +894,7 @@ async fn send_anthropic_message(
         model,
         reasoning_level.filter(|_| !is_known_rejected(&cache_key)),
     );
+    let sizes = (system.as_ref().map_or(0, String::len), prompt.len());
     let mut body = AnthropicMessagesRequest {
         model: model.to_string(),
         max_tokens,
@@ -769,18 +906,33 @@ async fn send_anthropic_message(
         thinking,
         output_config,
     };
+    let log_call = |body: &AnthropicMessagesRequest| {
+        let level = match reasoning_level {
+            Some(level) if body.thinking.is_some() => format!("{level:?}").to_lowercase(),
+            _ => "none".to_string(),
+        };
+        CallLog::start(call_label(&provider.id, model, &level, sizes.0, sizes.1))
+    };
     let client = create_client(provider, &api_key)?;
     let request = |body: &AnthropicMessagesRequest| client.post(&url).json(body).send();
+    let mut call = log_call(&body);
     let mut response = request(&body)
         .await
         .map_err(|e| report_reqwest_error("HTTP request failed", &e))?;
+    call.headers();
     if matches!(response.status().as_u16(), 400 | 422) && body.thinking.is_some() {
+        call.finish(
+            &Usage::default(),
+            &format!("{} retry_without_reasoning", response.status().as_u16()),
+        );
         body.thinking = None;
         body.output_config = None;
         body.max_tokens = ANTHROPIC_MAX_TOKENS;
+        call = log_call(&body);
         response = request(&body)
             .await
             .map_err(|e| report_reqwest_error("HTTP retry failed", &e))?;
+        call.headers();
         if response.status().is_success() {
             remember_rejection(cache_key);
         }
@@ -798,6 +950,7 @@ async fn send_anthropic_message(
             .text()
             .await
             .unwrap_or_else(|e| report_reqwest_error("Failed to read API error response", &e));
+        call.finish(&Usage::default(), status.as_str());
         return Err(format!(
             "API request failed with status {}: {}",
             status,
@@ -809,6 +962,7 @@ async fn send_anthropic_message(
         .json()
         .await
         .map_err(|e| report_reqwest_error("Failed to parse API response", &e))?;
+    call.finish(&usage_of(message.usage.as_ref()), status.as_str());
 
     // A response cut off at the token budget is incomplete; pasting it would
     // silently drop the end of the dictation.
@@ -1081,6 +1235,97 @@ mod tests {
         assert!(json.get("reasoning_effort").is_none());
         assert!(json.get("reasoning").is_none());
         assert_eq!(json["thinking"]["type"], "disabled");
+    }
+
+    #[test]
+    fn a_reply_parses_the_same_with_or_without_usage() {
+        let content = |json: &str| {
+            serde_json::from_str::<ChatCompletionResponse>(json)
+                .unwrap()
+                .choices
+                .into_iter()
+                .next()
+                .and_then(|c| c.message.content)
+        };
+        let choices = r#""choices":[{"message":{"content":"Bonjour."}}]"#;
+        for usage in [
+            "",
+            r#","usage":{"prompt_tokens":10,"completion_tokens":3}"#,
+            r#","usage":{"prompt_tokens":"10","completion_tokens":null}"#,
+            r#","usage":"none""#,
+        ] {
+            assert_eq!(
+                content(&format!("{{{choices}{usage}}}")),
+                Some("Bonjour.".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn usage_is_read_for_openai_and_anthropic() {
+        let openai = serde_json::json!({
+            "prompt_tokens": 1200,
+            "completion_tokens": 60,
+            "completion_tokens_details": { "reasoning_tokens": 400 }
+        });
+        assert_eq!(
+            usage_of(Some(&openai)),
+            Usage {
+                input: Some(1200),
+                output: Some(60),
+                reasoning: Some(400)
+            }
+        );
+        let anthropic = serde_json::json!({ "input_tokens": 900, "output_tokens": 40 });
+        assert_eq!(
+            usage_of(Some(&anthropic)),
+            Usage {
+                input: Some(900),
+                output: Some(40),
+                reasoning: None
+            }
+        );
+        // Unreadable counts are unknown, never an error.
+        let odd = serde_json::json!({ "prompt_tokens": "1200" });
+        assert_eq!(usage_of(Some(&odd)), Usage::default());
+        assert_eq!(usage_of(None), Usage::default());
+    }
+
+    #[test]
+    fn a_log_id_keeps_only_an_identifier() {
+        assert_eq!(
+            log_id("@cf/google/gemma-4-26b-a4b-it"),
+            "@cf/google/gemma-4-26b-a4b-it"
+        );
+        assert_eq!(
+            log_id("groq whisper-large-v3-turbo"),
+            "groq whisper-large-v3-turbo"
+        );
+        // A configured id may hold anything: a URL with a token, a new line.
+        assert_eq!(log_id("https://x.io/m?key=abc"), "other");
+        assert_eq!(log_id("model\nsecret"), "other");
+        assert_eq!(log_id(&"a".repeat(81)), "other");
+    }
+
+    #[test]
+    fn chat_call_line_holds_sizes_times_and_tokens_only() {
+        let ms = Duration::from_millis;
+        let what = call_label("cloudflare", "@cf/google/gemma", "high", 2100, 1500);
+        let usage = Usage {
+            input: Some(1200),
+            output: Some(60),
+            reasoning: None,
+        };
+        assert_eq!(
+            chat_call_line(&what, Some(ms(950)), Some(ms(40)), &usage, "200"),
+            "chat call: cloudflare @cf/google/gemma reasoning=high sent system 2100 B, \
+             user 1500 B; headers 950 ms, body 40 ms; tokens in 1200 out 60 reasoning - → 200"
+        );
+        assert_eq!(
+            chat_call_line(&what, None, None, &Usage::default(), "unfinished"),
+            "chat call: cloudflare @cf/google/gemma reasoning=high sent system 2100 B, \
+             user 1500 B; headers -, body -; tokens in - out - reasoning - → unfinished"
+        );
     }
 
     #[test]

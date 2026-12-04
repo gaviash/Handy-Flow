@@ -72,14 +72,16 @@ fn emit_transcription_complete(
 /// their source or outcome as fixed words or model ids, never text.
 #[derive(Default)]
 struct Timings {
-    /// Reading the rewrite's context (`enriched_context`), before the call.
+    /// Reading the rewrite's context (`enriched_context`), before the call;
+    /// building the message itself counts in `rewrite`.
     context: Option<Duration>,
     /// Speech to text, and who did it ("groq whisper-large-v3-turbo", "local").
     asr: Option<(Duration, String)>,
     /// The rewrite and its outcome ("ok", "failed", "unused").
     rewrite: Option<(Duration, &'static str)>,
     paste: Option<Duration>,
-    /// From the key release to the end.
+    /// From the end of the recording (`stop`, after push-to-talk's short
+    /// release grace) to the paste.
     total: Duration,
 }
 
@@ -316,7 +318,7 @@ async fn transcribe_take(
                     // The live decode, if any, is no longer needed.
                     tm.cancel_stream();
                     cloud_text = Some(t);
-                    by = label.clone();
+                    by = crate::llm_client::log_id(&label);
                 }
             }
             Some(Err(e)) => {
@@ -2175,16 +2177,15 @@ impl ShortcutAction for TranscribeAction {
                                         }
                                         // Measured before the learning follow-up.
                                         let pasted_in = paste_time.elapsed();
-                                        info!(
-                                            "{}",
-                                            timings_line(&Timings {
-                                                context: Some(context_time),
-                                                asr: Some(asr_timing),
-                                                rewrite: rewrite_timing,
-                                                paste: Some(pasted_in),
-                                                total: stop_time.elapsed(),
-                                            })
-                                        );
+                                        // Plan 8: an excluded target is never pasted into.
+                                        let timings = Timings {
+                                            context: Some(context_time),
+                                            asr: Some(asr_timing),
+                                            rewrite: rewrite_timing,
+                                            paste: (!matches!(pasted, Err(None)))
+                                                .then_some(pasted_in),
+                                            total: stop_time.elapsed(),
+                                        };
                                         follow_paste(
                                             &ah_clone, &pasted, &plan, &spoken, terminal, window,
                                         );
@@ -2263,6 +2264,7 @@ impl ShortcutAction for TranscribeAction {
                                             sample_count,
                                             stop_time,
                                         );
+                                        info!("{}", timings_line(&timings));
                                     })
                                     .map(|_| ())
                                     .unwrap_or_else(|e| {
