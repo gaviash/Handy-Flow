@@ -25,9 +25,24 @@
 | **5 — Style appris** | **Terminé le 02/12.** Plan réécrit (deux revues Codex Sol), codé en natif, chaque tâche relue par Codex Sol. Release **0.3.6** ; revue finale Codex relancée une fois les crédits rechargés, quatre tours de correctifs, release **0.3.7** publiée et installée. 828 tests Rust, Playwright `learning` 38 réussis ; acceptation (F) tenue par le code selon Codex. **Suivi, non bloquant** : mesure B (`bench-style/observe.py`) 14 jours après la première règle active ; essai réel à l'usage (aucune dictée de test faite). Voir « Plan 5 : ce qui a été fait ». |
 | **6 — Préférences écrites** | **Codé et fusionné dans `main` le 03/12** (natif, chaque tâche puis la branche relues par Codex Sol, huit tours de correctifs). 845 tests Rust, Playwright `learning`, `preferences`, `prompt-editor` verts. Release **0.3.8** : voir « Plan 6 : ce qui a été fait ». « À propos de moi », signature, import et exemples collés reportés au plan 11. |
 | **7 — Retouche vocale** | **Abandonné le 04/12 (ta décision).** Seul apport : retoucher la dernière dictée sans la sélectionner ; l'instruction vocale, Polish et les transformations existent déjà avec une sélection. Gain d'un geste pour 1,5 à 2 j de code fragile (sélection UI Automation, Windows seulement) : règle valeur/coût. Fichier du plan supprimé le 04/12 ; ses versions restent dans l'historique git. |
-| 8 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
+| **8 — Mesure de la vitesse** | **Codé le 04/12 sur la branche `perf/mesure`, poussée, pas fusionnée** (natif, chaque tâche puis la branche relues par Codex Sol). 856 tests Rust. Aucun changement de comportement : deux lignes de journal sans texte. Reste : fusion et release (ton accord), puis une semaine de dictées et l'analyse (`bench-speed/timings.py`). Voir « Plan 8 : ce qui a été fait ». |
+| 9 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
 
-Prochain : **plan 8** (`08-VITESSE-ET-QUOTA.md`), réduit le 04/12 à la mesure des durées par dictée et au diagnostic de la lenteur de la reformulation (règle proportionnalité / zéro régression et revue Codex Sol ; partie G : ce qui est retiré et pourquoi).
+Prochain : **fusion et release du plan 8** (branche `perf/mesure`), puis une semaine de mesures ; en parallèle, le **plan 9** (`09-LECTURE-DES-CONVERSATIONS.md`) peut être adapté à la règle proportionnalité / zéro régression.
+
+## Plan 8 : ce qui a été fait (04/12)
+
+**Ce qui marche maintenant** (branche `perf/mesure`, 6 commits, rien ne change dans ce que fait une dictée)
+1. **Une ligne par dictée** : `dictation timings: context 40 ms, asr 430 ms (groq model#f2bccb78), rewrite 1100 ms (ok), paste 118 ms (ok), total 1702 ms`. Préparation du contexte, transcription (qui l'a faite), reformulation (`ok`, `failed`, `unused`), collage (`ok`, `blocked`, `failed`, `-` si rien n'est collé), total depuis la fin de l'enregistrement.
+2. **Une ligne par envoi au modèle de chat** (reformulation, secours, second essai, transformations, juge…) : fournisseur, empreinte du modèle, réflexion envoyée, octets envoyés (consigne, message), attente jusqu'aux en-têtes, lecture du corps, jetons (entrée, sortie, réflexion) quand le fournisseur les donne, issue (`200`, `400 retry_without_reasoning`, `network_error`, `200 unreadable`, `abandoned after N ms`).
+3. **Aucun texte** : jamais de dictée, de contexte, de corps de réponse ni d'URL ; un modèle n'est écrit que sous forme d'empreinte `model#xxxxxxxx`.
+4. **Aucune régression** : la réponse du modèle se décode exactement comme avant, avec le même message d'erreur (test qui compare à l'ancien chemin) ; les jetons sont relus à part et ne peuvent pas la faire échouer.
+
+**Analyse** : `bench-speed/timings.py` (hors dépôt, Python `-I`, sur une copie du journal) ne lit que ces lignes et sort médianes, 90ᵉ centiles, part de la reformulation, issues par modèle et corrélations (attente / taille / jetons de réflexion). À lancer après une semaine de dictées sur un build release.
+
+**Revues Codex Sol** (raisonnement élevé, fast) : tâche 1, tâche 2, revue finale, vérification ciblée. Corrigé : identifiants libres dans le journal, `usage` qui aurait pu faire échouer une réponse (doublon, JSON trop profond), issues réseau / illisible / abandon, issue du collage, script ancré sur `[INFO]`. **Décisions (valeur/coût)** : écriture du journal synchrone comme toutes les autres lignes ; provenance « secours » lue dans les lignes par appel (`Secours … used`) ; `total` part de `stop()` (50 ms de grâce du push-to-talk en moins) ; changement de méthode de collage pendant les millisecondes du collage non suivi. Détail : `.superpowers/sdd/08-VITESSE-ET-QUOTA/progress.md`.
+
+**Non vérifié** : compilation Windows (outil `ninja` absent sur ce poste) — le code touché n'a rien de propre à Windows ; à confirmer au build de la release.
 
 ## Plan 6 : ce qui a été fait (03/12)
 

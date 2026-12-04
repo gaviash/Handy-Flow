@@ -183,8 +183,13 @@ struct Usage {
 /// Anthropic (`input_tokens`, `output_tokens`). Read apart from the reply,
 /// which decodes exactly as before plan 8 (`decode_reply`).
 fn usage_of(body: &[u8]) -> Usage {
-    let reply: Option<Value> = serde_json::from_slice(body).ok();
-    let usage = reply.as_ref().and_then(|r| r.get("usage"));
+    // Only `usage` is kept; the rest of the reply is skipped, not built.
+    #[derive(Deserialize)]
+    struct Counts {
+        usage: Option<Value>,
+    }
+    let counts = serde_json::from_slice::<Counts>(body).ok();
+    let usage = counts.as_ref().and_then(|c| c.usage.as_ref());
     let n = |path: &[&str]| path.iter().try_fold(usage?, |v, k| v.get(k))?.as_u64();
     Usage {
         input: n(&["prompt_tokens"]).or_else(|| n(&["input_tokens"])),
@@ -226,16 +231,14 @@ fn emit(line: String) {
 #[cfg(test)]
 static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// Plan 8: "provider model" for the log. A custom provider's model is
-/// whatever the user typed, so it is never written.
+/// Plan 8: "provider model#tag" for the log. A model id may be anything the
+/// user typed, so only a stable tag of it is written (FNV-1a, 32 bits): the
+/// analysis names the tags of the models it knows.
 pub(crate) fn log_target(provider: &str, model: &str) -> String {
-    let custom = provider == "custom" || provider.starts_with("custom-");
-    let model = if custom {
-        "other".into()
-    } else {
-        log_id(model)
-    };
-    format!("{} {model}", log_id(provider))
+    let tag = model.bytes().fold(0x811c_9dc5_u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    });
+    format!("{} model#{tag:08x}", log_id(provider))
 }
 
 /// Who a chat request went to and how much it sent, in bytes; no text.
@@ -1410,7 +1413,7 @@ mod tests {
             .await;
             assert_eq!(reply, Ok(Some("Bonjour.".to_string())));
         });
-        let lines = lines_for("plan8-retry plan8-retry-model");
+        let lines = lines_for("plan8-retry model#");
         assert_eq!(lines.len(), 2, "{lines:?}");
         assert!(lines[0].contains("reasoning=high"), "{}", lines[0]);
         assert!(
@@ -1442,7 +1445,7 @@ mod tests {
             None,
         ));
         assert!(reply.is_err());
-        let lines = lines_for("plan8-network plan8-network-model");
+        let lines = lines_for("plan8-network model#");
         assert_eq!(lines.len(), 1, "{lines:?}");
         assert!(lines[0].ends_with("→ network_error"), "{}", lines[0]);
     }
@@ -1505,24 +1508,32 @@ mod tests {
     }
 
     #[test]
-    fn a_custom_provider_hides_its_model() {
+    fn a_model_is_logged_as_a_stable_tag_only() {
+        // FNV-1a, so the analysis can name the tags of known models.
         assert_eq!(
             log_target("cloudflare", "@cf/google/gemma-4-26b-a4b-it"),
-            "cloudflare @cf/google/gemma-4-26b-a4b-it"
+            "cloudflare model#c8b4fc2a"
         );
-        assert_eq!(log_target("groq", "Texte prive"), "groq other");
-        // A custom provider's model is whatever the user typed.
-        assert_eq!(log_target("custom", "Projet-Confidentiel"), "custom other");
         assert_eq!(
-            log_target("custom-1733", "mailto:nom@exemple.fr"),
-            "custom-1733 other"
+            log_target("groq", "whisper-large-v3-turbo"),
+            "groq model#f2bccb78"
         );
+        // A model the user named is never written.
+        let custom = log_target("custom-1733", "Projet-Confidentiel");
+        assert_eq!(custom, "custom-1733 model#1e4944bc");
+        assert!(!custom.contains("Projet"));
     }
 
     #[test]
     fn chat_call_line_holds_sizes_times_and_tokens_only() {
         let ms = Duration::from_millis;
-        let what = call_label("cloudflare", "@cf/google/gemma", "high", 2100, 1500);
+        let what = call_label(
+            "cloudflare",
+            "@cf/google/gemma-4-26b-a4b-it",
+            "high",
+            2100,
+            1500,
+        );
         let usage = Usage {
             input: Some(1200),
             output: Some(60),
@@ -1530,12 +1541,12 @@ mod tests {
         };
         assert_eq!(
             chat_call_line(&what, Some(ms(950)), Some(ms(40)), &usage, "200"),
-            "chat call: cloudflare @cf/google/gemma reasoning=high sent system 2100 B, \
+            "chat call: cloudflare model#c8b4fc2a reasoning=high sent system 2100 B, \
              user 1500 B; headers 950 ms, body 40 ms; tokens in 1200 out 60 reasoning - → 200"
         );
         assert_eq!(
             chat_call_line(&what, None, None, &Usage::default(), "unfinished"),
-            "chat call: cloudflare @cf/google/gemma reasoning=high sent system 2100 B, \
+            "chat call: cloudflare model#c8b4fc2a reasoning=high sent system 2100 B, \
              user 1500 B; headers -, body -; tokens in - out - reasoning - → unfinished"
         );
     }
