@@ -79,7 +79,8 @@ struct Timings {
     asr: Option<(Duration, String)>,
     /// The rewrite and its outcome ("ok", "failed", "unused").
     rewrite: Option<(Duration, &'static str)>,
-    paste: Option<Duration>,
+    /// The paste and its outcome ("ok", "blocked", "failed").
+    paste: Option<(Duration, &'static str)>,
     /// From the end of the recording (`stop`, after push-to-talk's short
     /// release grace) to the paste.
     total: Duration,
@@ -95,9 +96,26 @@ fn timings_line(t: &Timings) -> String {
         plain(t.context),
         with(t.asr.as_ref().map(|(d, by)| (*d, by.as_str()))),
         with(t.rewrite),
-        plain(t.paste),
+        with(t.paste),
         ms(t.total)
     )
+}
+
+/// The paste step of `Timings`: `None` when nothing was pasted (an excluded
+/// target, or the paste method "none").
+fn paste_step(
+    pasted: &Result<utils::PasteOutcome, Option<String>>,
+    paste_on: bool,
+    took: Duration,
+) -> Option<(Duration, &'static str)> {
+    let outcome = match pasted {
+        _ if !paste_on => return None,
+        Err(None) => return None,
+        Ok(utils::PasteOutcome::Pasted) => "ok",
+        Ok(utils::PasteOutcome::Blocked) => "blocked",
+        Err(Some(_)) => "failed",
+    };
+    Some((took, outcome))
 }
 
 /// Nothing to type: `Silent` if the microphone sent only zeros, else `Empty`.
@@ -318,11 +336,7 @@ async fn transcribe_take(
                     // The live decode, if any, is no longer needed.
                     tm.cancel_stream();
                     cloud_text = Some(t);
-                    by = format!(
-                        "{} {}",
-                        crate::llm_client::log_id(&c.provider.id),
-                        crate::llm_client::log_id(&c.model)
-                    );
+                    by = crate::llm_client::log_target(&c.provider.id, &c.model);
                 }
             }
             Some(Err(e)) => {
@@ -2115,13 +2129,14 @@ impl ShortcutAction for TranscribeAction {
                                 let rm_for_paste = Arc::clone(&rm);
                                 let hm_for_paste = Arc::clone(&hm);
                                 let wav_path_for_paste = wav_path_for_verify.clone();
+                                let paste_on = get_settings(&ah).paste_method
+                                    != crate::settings::PasteMethod::None;
                                 // F80: the pasted text is watched for the user's corrections.
                                 let plan = watch_plan(
                                     sensitive,
                                     excluded,
                                     unchecked,
-                                    get_settings(&ah).paste_method
-                                        != crate::settings::PasteMethod::None,
+                                    paste_on,
                                     get_settings(&ah).learning_enabled,
                                     field.clone(),
                                     &final_text,
@@ -2181,16 +2196,11 @@ impl ShortcutAction for TranscribeAction {
                                         }
                                         // Measured before the learning follow-up.
                                         let pasted_in = paste_time.elapsed();
-                                        // Plan 8: nothing pasted into an excluded target, or
-                                        // with the paste method "none".
                                         let timings = Timings {
                                             context: Some(context_time),
                                             asr: Some(asr_timing),
                                             rewrite: rewrite_timing,
-                                            paste: (!matches!(pasted, Err(None))
-                                                && get_settings(&ah_clone).paste_method
-                                                    != crate::settings::PasteMethod::None)
-                                                .then_some(pasted_in),
+                                            paste: paste_step(&pasted, paste_on, pasted_in),
                                             total: stop_time.elapsed(),
                                         };
                                         follow_paste(
@@ -2536,14 +2546,30 @@ mod tests {
             context: Some(ms(40)),
             asr: Some((ms(430), "groq whisper-large-v3-turbo".into())),
             rewrite: Some((ms(1100), "ok")),
-            paste: Some(ms(118)),
+            paste: Some((ms(118), "ok")),
             total: ms(1702),
         };
         assert_eq!(
             super::timings_line(&t),
             "dictation timings: context 40 ms, asr 430 ms (groq whisper-large-v3-turbo), \
-             rewrite 1100 ms (ok), paste 118 ms, total 1702 ms"
+             rewrite 1100 ms (ok), paste 118 ms (ok), total 1702 ms"
         );
+    }
+
+    #[test]
+    fn the_paste_step_names_its_outcome() {
+        use crate::utils::PasteOutcome;
+        let took = Duration::from_millis(118);
+        let step = |pasted, paste_on| super::paste_step(&pasted, paste_on, took);
+        assert_eq!(step(Ok(PasteOutcome::Pasted), true), Some((took, "ok")));
+        assert_eq!(
+            step(Ok(PasteOutcome::Blocked), true),
+            Some((took, "blocked"))
+        );
+        assert_eq!(step(Err(Some("no".into())), true), Some((took, "failed")));
+        // Excluded target, or the paste method "none": nothing was pasted.
+        assert_eq!(step(Err(None), true), None);
+        assert_eq!(step(Ok(PasteOutcome::Pasted), false), None);
     }
 
     #[test]
