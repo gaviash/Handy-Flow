@@ -17,7 +17,7 @@ use crate::utils::{
     self, show_processing_overlay, show_recording_overlay, show_transcribing_overlay,
 };
 use crate::TranscriptionCoordinator;
-use log::{debug, error, warn};
+use log::{debug, error, info, warn};
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -66,6 +66,36 @@ fn emit_transcription_complete(
     if let Err(e) = event.emit(app) {
         warn!("Failed to emit transcription complete: {e}");
     }
+}
+
+/// Plan 8: where a dictation's time went, for one log line. Steps carry
+/// their source or outcome as fixed words or model ids, never text.
+#[derive(Default)]
+struct Timings {
+    /// Reading the rewrite's context (`enriched_context`), before the call.
+    context: Option<Duration>,
+    /// Speech to text, and who did it ("groq whisper-large-v3-turbo", "local").
+    asr: Option<(Duration, String)>,
+    /// The rewrite and its outcome ("ok", "failed", "unused").
+    rewrite: Option<(Duration, &'static str)>,
+    paste: Option<Duration>,
+    /// From the key release to the end.
+    total: Duration,
+}
+
+fn timings_line(t: &Timings) -> String {
+    let ms = |d: Duration| format!("{} ms", d.as_millis());
+    let plain = |d: Option<Duration>| d.map_or("-".into(), ms);
+    let with =
+        |s: Option<(Duration, &str)>| s.map_or("-".into(), |(d, how)| format!("{} ({how})", ms(d)));
+    format!(
+        "dictation timings: context {}, asr {}, rewrite {}, paste {}, total {}",
+        plain(t.context),
+        with(t.asr.as_ref().map(|(d, by)| (*d, by.as_str()))),
+        with(t.rewrite),
+        plain(t.paste),
+        ms(t.total)
+    )
 }
 
 /// Nothing to type: `Silent` if the microphone sent only zeros, else `Empty`.
@@ -176,6 +206,9 @@ struct Take {
     report: Option<crate::context::AsrReport>,
     /// Taken after the wait for the screen: the transcription's own time.
     started: Instant,
+    /// Plan 8: the speech API that answered ("groq whisper-large-v3-turbo"),
+    /// or "local".
+    by: String,
 }
 
 /// Transcribes one take: by the speech API when one is set up and the field
@@ -228,6 +261,7 @@ async fn transcribe_take(
     let mut cloud_report = None;
     let mut cloud_text = None;
     let mut cloud_cancelled = false;
+    let mut by = "local".to_string();
     let mut why = crate::features::SecoursReason::NoAnswer;
     for (n, (c, secours)) in cloud.iter().enumerate().filter(|_| !samples.is_empty()) {
         // Noted only once the secours is really asked (not for a private field).
@@ -282,6 +316,7 @@ async fn transcribe_take(
                     // The live decode, if any, is no longer needed.
                     tm.cancel_stream();
                     cloud_text = Some(t);
+                    by = label.clone();
                 }
             }
             Some(Err(e)) => {
@@ -314,6 +349,7 @@ async fn transcribe_take(
         result: transcription_result,
         report: asr_report,
         started: transcription_time,
+        by,
     }
 }
 
@@ -1656,6 +1692,7 @@ impl ShortcutAction for TranscribeAction {
                         result: transcription_result,
                         report: asr_report,
                         started: transcription_time,
+                        by: asr_by,
                     } = transcribe_take(
                         &ah,
                         &tm,
@@ -1666,6 +1703,8 @@ impl ShortcutAction for TranscribeAction {
                         screen_rx,
                     )
                     .await;
+                    // Plan 8: measured here, apart from the WAV save awaited below.
+                    let asr_timing = (transcription_time.elapsed(), asr_by);
 
                     // Await WAV save and verify
                     let wav_saved = match wav_handle.await {
@@ -1762,6 +1801,7 @@ impl ShortcutAction for TranscribeAction {
                                 snippet.is_some(),
                             );
                             // Handy Adaptive: the rewrite's context, as the user allows it.
+                            let context_started = Instant::now();
                             let llm_context = crate::context::enriched_context(
                                 &ah,
                                 &ctx_settings,
@@ -1769,6 +1809,7 @@ impl ShortcutAction for TranscribeAction {
                                 &transcription,
                                 &ctx_settings.rewrite_context,
                             );
+                            let context_time = context_started.elapsed();
                             // F109: where the dictation went, for History.
                             let app_label = crate::context::app_label(&capture);
                             // F123: a spoken instruction gets the selection's context.
@@ -1908,6 +1949,7 @@ impl ShortcutAction for TranscribeAction {
                                 return;
                             }
                             let post_process = post_process && !instruct;
+                            let rewrite_started = Instant::now();
                             let Some(processed) = complete_unless_cancelled(
                                 process_transcription_output(
                                     &ah,
@@ -1929,6 +1971,16 @@ impl ShortcutAction for TranscribeAction {
                                 set_tray_state(&ah, TrayIconState::Idle);
                                 return;
                             };
+                            let rewrite_timing = post_process.then(|| {
+                                let outcome = if processed.post_processed_text.is_some() {
+                                    "ok"
+                                } else if processed.post_process_failed {
+                                    "failed"
+                                } else {
+                                    "unused"
+                                };
+                                (rewrite_started.elapsed(), outcome)
+                            });
 
                             if rm.was_cancelled_since(cancel_generation) {
                                 debug!("Transcription operation cancelled before paste");
@@ -2123,6 +2175,16 @@ impl ShortcutAction for TranscribeAction {
                                         }
                                         // Measured before the learning follow-up.
                                         let pasted_in = paste_time.elapsed();
+                                        info!(
+                                            "{}",
+                                            timings_line(&Timings {
+                                                context: Some(context_time),
+                                                asr: Some(asr_timing),
+                                                rewrite: rewrite_timing,
+                                                paste: Some(pasted_in),
+                                                total: stop_time.elapsed(),
+                                            })
+                                        );
                                         follow_paste(
                                             &ah_clone, &pasted, &plan, &spoken, terminal, window,
                                         );
@@ -2456,6 +2518,35 @@ mod tests {
         std::fs::write(&path, b"test").unwrap();
         super::discard_cancelled_wav(&path);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn timings_line_has_every_step() {
+        let ms = Duration::from_millis;
+        let t = super::Timings {
+            context: Some(ms(40)),
+            asr: Some((ms(430), "groq whisper-large-v3-turbo".into())),
+            rewrite: Some((ms(1100), "ok")),
+            paste: Some(ms(118)),
+            total: ms(1702),
+        };
+        assert_eq!(
+            super::timings_line(&t),
+            "dictation timings: context 40 ms, asr 430 ms (groq whisper-large-v3-turbo), \
+             rewrite 1100 ms (ok), paste 118 ms, total 1702 ms"
+        );
+    }
+
+    #[test]
+    fn a_missing_step_is_a_dash() {
+        let t = super::Timings {
+            total: Duration::from_millis(900),
+            ..Default::default()
+        };
+        assert_eq!(
+            super::timings_line(&t),
+            "dictation timings: context -, asr -, rewrite -, paste -, total 900 ms"
+        );
     }
 
     #[test]
