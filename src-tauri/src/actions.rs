@@ -318,7 +318,11 @@ async fn transcribe_take(
                     // The live decode, if any, is no longer needed.
                     tm.cancel_stream();
                     cloud_text = Some(t);
-                    by = crate::llm_client::log_id(&label);
+                    by = format!(
+                        "{} {}",
+                        crate::llm_client::log_id(&c.provider.id),
+                        crate::llm_client::log_id(&c.model)
+                    );
                 }
             }
             Some(Err(e)) => {
@@ -2177,12 +2181,15 @@ impl ShortcutAction for TranscribeAction {
                                         }
                                         // Measured before the learning follow-up.
                                         let pasted_in = paste_time.elapsed();
-                                        // Plan 8: an excluded target is never pasted into.
+                                        // Plan 8: nothing pasted into an excluded target, or
+                                        // with the paste method "none".
                                         let timings = Timings {
                                             context: Some(context_time),
                                             asr: Some(asr_timing),
                                             rewrite: rewrite_timing,
-                                            paste: (!matches!(pasted, Err(None)))
+                                            paste: (!matches!(pasted, Err(None))
+                                                && get_settings(&ah_clone).paste_method
+                                                    != crate::settings::PasteMethod::None)
                                                 .then_some(pasted_in),
                                             total: stop_time.elapsed(),
                                         };
