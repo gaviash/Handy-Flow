@@ -10,6 +10,8 @@
 
 Relu trois fois par Codex Sol (proposition, plan, relecture finale, 20/12) ; corrections intégrées.
 
+**Exécuté le 20/12** (branche `feat/provider-capabilities`, fusionnée dans `main`, release **0.3.9**). Parties A, B et D bis faites ; chaque partie relue par Codex Sol jusqu'à « fusionnable ». 848 tests Rust (845 avant), Playwright 161 réussis + les 16 mêmes captures « visual » qu'en `main`. Écartés (règle valeur/coût) : le scénario Playwright Anthropic + Clef (la garde est `validate_choice`, testée en Rust) et `upsert_provider` dans le mock (manque antérieur). Reste B3, dernier point : la mesure réelle avec ta clé Anthropic, seulement avec ton accord. Journal des décisions : `.audit/plan17.tsv` du worktree (hors git).
+
 **Ajustements de la relecture finale (20/12)** : `provider_caps` porte `#[serde(default, skip_serializing_if = "Vec::is_empty")]` **sans** `skip_deserializing` (specta l'omettrait des bindings) ; il n'est rempli que dans la copie renvoyée par `get_app_settings`, donc jamais écrit sur disque. `Feature::ALL` passe en `pub(crate)`. Le banc d'intégration du juge (B1, dernier point) est retiré : le format Anthropic du client est déjà testé dans `llm_client.rs` (`anthropic_format_*`), les essais, délais et secours du juge ne dépendent pas du format ; seul le choix des cibles est nouveau, et il est testé.
 
 ## A. Constat (vérifié dans le code)
@@ -47,37 +49,37 @@ Les règles « ce fournisseur peut-il servir telle fonction / faut-il une clé /
 
 ### Tâche A1 — un tableau de caractérisation (avant tout changement)
 
-- [ ] Dans `features.rs` (tests), un seul test-tableau sur les fonctions **qui restent** : `validate_choice` (problème renvoyé), `has_key`, `remove_custom_provider_in`, `set_api_format_in`. Fournisseurs : les défauts, un `custom-x`, un Apple construit à la main, un `custom` absent mais encore référencé par la transcription. Fonctions : `Feature::ALL`.
-- [ ] Cas d'ordre à figer : `custom-x` → `UnsupportedProvider` ; `custom` utilisé par la transcription → Anthropic `FormatInUse`, retour OpenAI accepté même si un modèle enregistré manque ; `custom` absent mais référencé → `FormatInUse` avant `NoProvider`.
-- [ ] `cargo test` : vert. Ce test n'est plus modifié pendant la partie A.
+- [x] Dans `features.rs` (tests), un seul test-tableau sur les fonctions **qui restent** : `validate_choice` (problème renvoyé), `has_key`, `remove_custom_provider_in`, `set_api_format_in`. Fournisseurs : les défauts, un `custom-x`, un Apple construit à la main, un `custom` absent mais encore référencé par la transcription. Fonctions : `Feature::ALL`.
+- [x] Cas d'ordre à figer : `custom-x` → `UnsupportedProvider` ; `custom` utilisé par la transcription → Anthropic `FormatInUse`, retour OpenAI accepté même si un modèle enregistré manque ; `custom` absent mais référencé → `FormatInUse` avant `NoProvider`.
+- [x] `cargo test` : vert. Ce test n'est plus modifié pendant la partie A.
 
 ### Tâche A2 — module `providers.rs`
 
-- [ ] Créer `providers.rs` (B1 à B3), `mod providers;` dans `lib.rs`. Test : `caps` sur les mêmes fournisseurs.
-- [ ] `cargo test providers`.
+- [x] Créer `providers.rs` (B1 à B3), `mod providers;` dans `lib.rs`. Test : `caps` sur les mêmes fournisseurs.
+- [x] `cargo test providers`.
 
 ### Tâche A3 — brancher le backend
 
-- [ ] `features.rs` : supprimer `compatible_provider` et `keyless` ; `validate_choice` → `providers::serves` ; `has_key` → `providers::needs_key`.
-- [ ] `remove_custom_provider_in` → `providers::removable` ; `refresh_provider_models`, `test_provider` → `providers::fixed_model`.
-- [ ] `set_api_format_in` (B4).
-- [ ] Commentaire sur `legacy_judge` : « règle figée de la migration : ne pas brancher sur providers ».
-- [ ] `AppSettings.provider_caps` et son remplissage dans `get_app_settings` (B5). Test : les réglages sérialisés pour le disque ne contiennent pas `provider_caps`.
-- [ ] `cargo test`, `cargo clippy` : verts, A1 inchangé.
+- [x] `features.rs` : supprimer `compatible_provider` et `keyless` ; `validate_choice` → `providers::serves` ; `has_key` → `providers::needs_key`.
+- [x] `remove_custom_provider_in` → `providers::removable` ; `refresh_provider_models`, `test_provider` → `providers::fixed_model`.
+- [x] `set_api_format_in` (B4).
+- [x] Commentaire sur `legacy_judge` : « règle figée de la migration : ne pas brancher sur providers ».
+- [x] `AppSettings.provider_caps` et son remplissage dans `get_app_settings` (B5). Test : les réglages sérialisés pour le disque ne contiennent pas `provider_caps`.
+- [x] `cargo test`, `cargo clippy` : verts, A1 inchangé.
 
 ### Tâche A4 — frontend
 
-- [ ] `bindings.ts` **généré par specta** (lancement en debug, `lib.rs:925`), pas écrit à la main ; le diff ne doit montrer que `ProviderCaps` et le champ `provider_caps`.
-- [ ] `FeatureModelsCard.tsx` : filtre = `settings.provider_caps` contient la fonction pour ce fournisseur ; supprimer `openAiOnly`.
-- [ ] `ProvidersCard.tsx` : `optional` → `!needs_key` ; `apple` → `fixed_model` ; sélecteur de format → `format_editable` ; bouton Supprimer → `removable`.
-- [ ] `transcriptionConfig.ts` (B6) ; `transcriptionConfig.test.ts` : mêmes cas, mêmes attendus, plus `provider_caps` dans la donnée d'essai.
-- [ ] Mocks Playwright : `tests/fixtures/tauri-mock.ts` calcule `provider_caps` à chaque `getAppSettings` (y compris après ajout ou suppression d'un fournisseur, `tauri-mock.ts:212`) ; `tests/providers.spec.ts` : vérifier chargement, refus de suppression, persistance comme avant.
-- [ ] `bun run lint`, `bun run build`, `bun src/lib/utils/transcriptionConfig.test.ts`, Playwright `providers` et les specs qui ouvrent la page Modèles, `bun run check:translations` (aucune chaîne nouvelle).
-- [ ] Prettier et `cargo fmt` sur les seuls fichiers touchés.
+- [x] `bindings.ts` **généré par specta** (par le test ignoré `export_bindings`, pas par un lancement en debug qui réveillerait Handy Flow : même identifiant), pas écrit à la main ; le diff ne doit montrer que `ProviderCaps` et le champ `provider_caps`.
+- [x] `FeatureModelsCard.tsx` : filtre = `settings.provider_caps` contient la fonction pour ce fournisseur ; supprimer `openAiOnly`.
+- [x] `ProvidersCard.tsx` : `optional` → `!needs_key` ; `apple` → `fixed_model` ; sélecteur de format → `format_editable` ; bouton Supprimer → `removable`.
+- [x] `transcriptionConfig.ts` (B6) ; `transcriptionConfig.test.ts` : mêmes cas, mêmes attendus, plus `provider_caps` dans la donnée d'essai.
+- [x] Mocks Playwright : `tests/fixtures/tauri-mock.ts` calcule `provider_caps` à chaque `getAppSettings` (y compris après ajout ou suppression d'un fournisseur, `tauri-mock.ts:212`) ; `tests/providers.spec.ts` : vérifier chargement, refus de suppression, persistance comme avant.
+- [x] `bun run lint`, `bun run build`, `bun src/lib/utils/transcriptionConfig.test.ts`, Playwright `providers` et les specs qui ouvrent la page Modèles, `bun run check:translations` (aucune chaîne nouvelle).
+- [x] Prettier et `cargo fmt` sur les seuls fichiers touchés.
 
 ### Tâche A5 — revue
 
-- [ ] Revue Codex du diff (Sol, high, fast) : équivalence de chaque ancienne règle, ordre des erreurs, premier rendu, onboarding.
+- [x] Revue Codex du diff (Sol, high, fast) : équivalence de chaque ancienne règle, ordre des erreurs, premier rendu, onboarding.
 
 ## D. Partie B : Claude complet (après A, commit séparé)
 
@@ -91,38 +93,38 @@ Les règles « ce fournisseur peut-il servir telle fonction / faut-il une clé /
 
 ### Tâche B1 — tests d'abord
 
-- [ ] Anthropic accepté pour validateur, secours du validateur, secours du juge ; refusé pour les deux fonctions de transcription.
-- [ ] Réécriture Anthropic + validateur non choisi → `UnsupportedProvider` (lexique local, comme aujourd'hui).
-- [ ] Réécriture Anthropic + choix de Clef → le secours du validateur **n'est pas** rempli avec Claude ; le juge garde son repli actuel (D3).
-- [ ] Modèle `decision` sur un fournisseur Anthropic → `NotChatModel` ; `custom` avec validateur `decision` → passage au format Anthropic refusé.
-- [ ] Cibles réellement appelées : validateur choisi Claude → `validator_target` ; secours du juge Claude → `secours_target`, réflexion `Off`.
+- [x] Anthropic accepté pour validateur, secours du validateur, secours du juge ; refusé pour les deux fonctions de transcription.
+- [x] Réécriture Anthropic + validateur non choisi → `UnsupportedProvider` (lexique local, comme aujourd'hui).
+- [x] Réécriture Anthropic + choix de Clef → le secours du validateur **n'est pas** rempli avec Claude ; le juge garde son repli actuel (D3).
+- [x] Modèle `decision` sur un fournisseur Anthropic → `NotChatModel` ; `custom` avec validateur `decision` → passage au format Anthropic refusé.
+- [x] Cibles réellement appelées : validateur choisi Claude → `validator_target` ; secours du juge Claude → `secours_target`, réflexion `Off`.
 - [x] ~~Banc d'intégration du juge~~ : retiré à la relecture finale (voir en tête du plan).
-- [ ] `judge.rs:439` : le test existant reste vert ; corriger son commentaire périmé.
+- [x] `judge.rs:439` : le test existant reste vert ; corriger son commentaire périmé.
 
 ### Tâche B2 — code
 
-- [ ] `providers.rs` (D1, D2, D4), `features.rs` (`resolve`, `set_feature_model_in`, `validate_choice`, `set_api_format_in`).
-- [ ] `bindings.ts` régénéré par specta (`decision_models`).
-- [ ] `ProvidersCard.tsx`, `FeatureModelsCard.tsx` (D4) ; mocks Playwright.
-- [ ] `cargo test`, `cargo clippy`, `bun run lint`, `bun run build`, Playwright, formatage des fichiers touchés.
+- [x] `providers.rs` (D1, D2, D4), `features.rs` (`resolve`, `set_feature_model_in`, `validate_choice`, `set_api_format_in`).
+- [x] `bindings.ts` régénéré par specta (`decision_models`).
+- [x] `ProvidersCard.tsx`, `FeatureModelsCard.tsx` (D4) ; mocks Playwright.
+- [x] `cargo test`, `cargo clippy`, `bun run lint`, `bun run build`, Playwright, formatage des fichiers touchés.
 
 ### Tâche B3 — vérification
 
-- [ ] Revue Codex du diff.
-- [ ] Un seul build en fin de partie B, puis remplacement de `Desktop\Handy Flow` (`Data\` intact).
+- [x] Revue Codex du diff.
+- [x] Un seul build en fin de partie B, puis remplacement de `Desktop\Handy Flow` (`Data\` intact).
 - [ ] **Avec ton accord seulement (coût API)** : avec ta clé, mesurer **le juge avec son propre prompt** et le validateur sur `claude-haiku-5-5` puis `claude-sonnet-5-5`. Le juge force `Off` : 15 s par tentative (45 s pour un validateur avec réflexion), et ces modèles réfléchissent par défaut sous un plafond de 4 096 jetons. Ne recommander un modèle que si ses réponses arrivent nettement sous 15 s, sans troncature.
 
 ## D bis. Tâche finale — mettre à jour les autres plans (après A et B)
 
 Demandée par toi le 20/12. Plusieurs plans sont déjà exécutés (dont le 8) : on ne touche qu'aux plans **pas encore exécutés**.
 
-- [ ] Établir l'état réel au moment de l'exécution : `00-SUIVI.md`, `00-LISTE-DES-PLANS.md` et `git log --all`. Ne pas se fier à l'état ci-dessous : le suivi peut être en retard.
-- [ ] Chercher dans chaque plan non exécuté les références devenues fausses : `compatible_provider`, `keyless`, `openAiOnly`, la signature de `getTranscriptionConfig`, les tests par identifiant (`"custom"`, `custom-`, `apple_intelligence`, `api_format`) et toute règle « ce fournisseur sert / ne sert pas telle fonction ».
-- [ ] Corriger **seulement** ces références : `providers::serves` / `needs_key` / `removable` / `format_editable` / `fixed_model` / `implicit_ok` / `decision_models`, et `settings.provider_caps` côté frontend.
-- [ ] Ne pas modifier les plans exécutés : ce sont des archives.
-- [ ] `AGENTS.md` (Backend Structure) : ajouter `providers.rs` et sa règle (toute nouvelle capacité de fournisseur s'y déclare, jamais dans un composant).
-- [ ] Prettier sur les seuls fichiers touchés (d'autres sessions éditent `docs/plans`).
-- [ ] **Consigner** dans la section G : date, plans lus avec leur état, plans modifiés et ce qui a changé (ou « aucune référence »).
+- [x] Établir l'état réel au moment de l'exécution : `00-SUIVI.md`, `00-LISTE-DES-PLANS.md` et `git log --all`. Ne pas se fier à l'état ci-dessous : le suivi peut être en retard.
+- [x] Chercher dans chaque plan non exécuté les références devenues fausses : `compatible_provider`, `keyless`, `openAiOnly`, la signature de `getTranscriptionConfig`, les tests par identifiant (`"custom"`, `custom-`, `apple_intelligence`, `api_format`) et toute règle « ce fournisseur sert / ne sert pas telle fonction ».
+- [x] Corriger **seulement** ces références : `providers::serves` / `needs_key` / `removable` / `format_editable` / `fixed_model` / `implicit_ok` / `decision_models`, et `settings.provider_caps` côté frontend.
+- [x] Ne pas modifier les plans exécutés : ce sont des archives.
+- [x] `AGENTS.md` (Backend Structure) : ajouter `providers.rs` et sa règle (toute nouvelle capacité de fournisseur s'y déclare, jamais dans un composant).
+- [x] Prettier sur les seuls fichiers touchés (d'autres sessions éditent `docs/plans`).
+- [x] **Consigner** dans la section G : date, plans lus avec leur état, plans modifiés et ce qui a changé (ou « aucune référence »).
 
 État au 20/12, à la rédaction : seul le plan 4 (exécuté) cite `ProvidersCard` et `FeatureModelsCard` ; aucun plan de 9 à 15 ne cite les fonctions touchées.
 
