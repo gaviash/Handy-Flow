@@ -62,7 +62,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Rewrite,
         Self::RewriteFallback,
         Self::LearningValidator,
@@ -176,6 +176,8 @@ pub fn migrate(s: &mut AppSettings) -> bool {
     let rewrite = choice(&s.post_process_provider_id, &s.post_process_models);
     let rewrite_fallback = choice(&s.post_process_fallback_provider_id, &s.post_process_models);
     let transcription_api = choice(&s.cloud_asr.provider_id, &s.cloud_asr.models);
+    // Frozen rule of this one-time migration: not crate::providers, which
+    // may open more features to a provider later (plan 17).
     let legacy_judge = |id: &str| {
         let provider = s.post_process_provider(id)?;
         let model = if id == "groq" {
@@ -260,12 +262,8 @@ fn validator_default(model: &str) -> Reasoning {
     }
 }
 
-fn keyless(id: &str) -> bool {
-    id == "custom" || id.starts_with("custom-") || id == APPLE_INTELLIGENCE_PROVIDER_ID
-}
-
 fn has_key(s: &AppSettings, id: &str) -> bool {
-    keyless(id)
+    !crate::providers::needs_key(id)
         || s.post_process_api_keys
             .get(id)
             .is_some_and(|key| !key.trim().is_empty())
@@ -388,20 +386,6 @@ pub struct FeatureStatus {
     pub at_quota: bool,
 }
 
-fn compatible_provider(p: &PostProcessProvider, feature: Feature) -> bool {
-    match feature {
-        Feature::LearningValidator
-        | Feature::TranscriptionApi
-        | Feature::ValidatorFallback
-        | Feature::TranscriptionFallback
-        | Feature::JudgeFallback => {
-            p.api_format == PostProcessApiFormat::OpenAi && p.id != APPLE_INTELLIGENCE_PROVIDER_ID
-        }
-        Feature::Rewrite => true,
-        Feature::RewriteFallback => p.id != APPLE_INTELLIGENCE_PROVIDER_ID,
-    }
-}
-
 fn model_entry<'a>(s: &'a AppSettings, choice: &FeatureModel) -> Option<&'a ModelEntry> {
     s.provider_models
         .get(&choice.provider_id)?
@@ -421,14 +405,19 @@ fn validate_choice<'a>(
     let p = s
         .post_process_provider(&choice.provider_id)
         .ok_or(NoProvider)?;
-    if !compatible_provider(p, f) {
+    if !crate::providers::serves(p.api_format, &p.id, f) {
         return Err(UnsupportedProvider);
     }
     let m = model_entry(s, choice).ok_or(NoModel)?;
     match (f.speech(), m.speech) {
         (true, false) => Err(NotSpeechModel),
         (false, true) => Err(NotChatModel),
-        _ if m.decision && f != Feature::LearningValidator => Err(NotChatModel),
+        _ if m.decision
+            && (f != Feature::LearningValidator
+                || !crate::providers::decision_models(p.api_format)) =>
+        {
+            Err(NotChatModel)
+        }
         _ => Ok((p, m)),
     }
 }
@@ -453,6 +442,13 @@ fn resolve(s: &AppSettings, f: Feature) -> Result<Target, FeatureProblem> {
     let (choice, automatic) = resolved_choice(s, f);
     if automatic && !s.post_process_enabled {
         return Err(RewriteOff);
+    }
+    // The automatic validator never reaches a provider it couldn't before.
+    if automatic
+        && s.post_process_provider(&choice.provider_id)
+            .is_some_and(|p| !crate::providers::learns_unasked(p.api_format))
+    {
+        return Err(UnsupportedProvider);
     }
     let (p, m) = validate_choice(s, f, choice)?;
     if !has_key(s, &p.id) {
@@ -553,7 +549,10 @@ fn set_feature_model_in(
         {
             let (old, automatic) = resolved_choice(s, Feature::LearningValidator);
             let mut old = old.clone();
-            if validate_choice(s, Feature::ValidatorFallback, &old).is_ok() {
+            // A copy nobody asked for: never to a provider learning can't reach unasked.
+            if validate_choice(s, Feature::ValidatorFallback, &old)
+                .is_ok_and(|(p, _)| crate::providers::learns_unasked(p.api_format))
+            {
                 // The automatic validator asked the rewrite model with medium
                 // reasoning; a chosen one keeps its own level.
                 if automatic {
@@ -600,7 +599,7 @@ fn provider_users(s: &AppSettings, provider_id: &str) -> Vec<Feature> {
 
 fn remove_custom_provider_in(s: &mut AppSettings, provider_id: &str) -> Result<(), Vec<Feature>> {
     let used = provider_users(s, provider_id);
-    if !used.is_empty() || !(provider_id == "custom" || provider_id.starts_with("custom-")) {
+    if !used.is_empty() || !crate::providers::removable(provider_id) {
         return Err(used);
     }
     s.post_process_providers
@@ -759,15 +758,14 @@ fn set_api_format_in(
     provider_id: &str,
     api_format: PostProcessApiFormat,
 ) -> Result<(), String> {
-    if provider_id != "custom" {
+    if !crate::providers::format_editable(provider_id) {
         return Err("UnsupportedProvider".into());
     }
-    if api_format == PostProcessApiFormat::Anthropic
-        && provider_users(s, provider_id).iter().any(|feature| {
-            // Only the rewrite and its secours speak Anthropic's format.
-            !matches!(feature, Feature::Rewrite | Feature::RewriteFallback)
-        })
-    {
+    if provider_users(s, provider_id).into_iter().any(|feature| {
+        !crate::providers::serves(api_format, provider_id, feature)
+            || (!crate::providers::decision_models(api_format)
+                && model_entry(s, feature.choice(&s.features)).is_some_and(|m| m.decision))
+    }) {
         return Err("FormatInUse".into());
     }
     let provider = s
@@ -831,7 +829,7 @@ pub async fn refresh_provider_models(
 ) -> Result<Vec<ModelEntry>, String> {
     let settings = get_settings(&app);
     let (provider, key) = provider_connection(&settings, &provider_id)?;
-    let ids = if provider_id == APPLE_INTELLIGENCE_PROVIDER_ID {
+    let ids = if crate::providers::fixed_model(&provider_id) {
         vec![crate::settings::APPLE_INTELLIGENCE_DEFAULT_MODEL_ID.to_owned()]
     } else {
         crate::llm_client::fetch_models(&provider, key).await?
@@ -847,7 +845,7 @@ pub async fn refresh_provider_models(
 pub async fn test_provider(app: AppHandle, provider_id: String) -> Result<String, String> {
     let settings = get_settings(&app);
     let (provider, key) = provider_connection(&settings, &provider_id)?;
-    if provider_id == APPLE_INTELLIGENCE_PROVIDER_ID {
+    if crate::providers::fixed_model(&provider_id) {
         return Ok("ok".into());
     }
     if provider.models_endpoint.is_some() {
@@ -1036,6 +1034,71 @@ mod tests {
         assert!(s.post_process_provider("custom").is_none());
     }
 
+    /// Plan 17: what each provider may do, frozen before the rules moved.
+    #[test]
+    fn provider_rules_are_frozen() {
+        use Feature::*;
+        let mut s = legacy();
+        migrate(&mut s);
+        for id in ["custom-x", APPLE_INTELLIGENCE_PROVIDER_ID] {
+            s.post_process_providers.push(PostProcessProvider {
+                id: id.into(),
+                ..s.post_process_provider("custom").unwrap().clone()
+            });
+        }
+        s.post_process_api_keys.clear();
+        let all = &Feature::ALL[..];
+        let served: [(&str, &[Feature]); 6] = [
+            ("openai", all),
+            ("groq", all),
+            ("custom", all),
+            ("custom-x", all),
+            (
+                "anthropic",
+                &[
+                    Rewrite,
+                    RewriteFallback,
+                    LearningValidator,
+                    ValidatorFallback,
+                    JudgeFallback,
+                ],
+            ),
+            (APPLE_INTELLIGENCE_PROVIDER_ID, &[Rewrite]),
+        ];
+        for (id, features) in served {
+            for f in Feature::ALL {
+                let refused = matches!(
+                    validate_choice(&s, f, &choice(id, "x")),
+                    Err(FeatureProblem::UnsupportedProvider)
+                );
+                assert_eq!(!refused, features.contains(&f), "{id} {f:?}");
+            }
+            let keyless = id.starts_with("custom") || id == APPLE_INTELLIGENCE_PROVIDER_ID;
+            assert_eq!(has_key(&s, id), keyless, "{id}");
+        }
+        for id in ["openai", "anthropic", APPLE_INTELLIGENCE_PROVIDER_ID] {
+            assert!(remove_custom_provider_in(&mut s, id).is_err(), "{id}");
+        }
+        for id in ["custom-x", "openai"] {
+            assert_eq!(
+                set_api_format_in(&mut s, id, PostProcessApiFormat::Anthropic),
+                Err("UnsupportedProvider".into())
+            );
+        }
+        // An absent custom still used by the speech API: in use before missing.
+        s.features.transcription_api = choice("custom", "w");
+        s.post_process_providers.retain(|p| p.id != "custom");
+        assert_eq!(
+            set_api_format_in(&mut s, "custom", PostProcessApiFormat::Anthropic),
+            Err("FormatInUse".into())
+        );
+        assert_eq!(
+            set_api_format_in(&mut s, "custom", PostProcessApiFormat::OpenAi),
+            Err("NoProvider".into())
+        );
+        assert_eq!(remove_custom_provider_in(&mut s, "custom-x"), Ok(()));
+    }
+
     #[test]
     fn rejects_format_changes_that_would_break_the_speech_api() {
         let mut s = legacy();
@@ -1049,6 +1112,71 @@ mod tests {
             Err("FormatInUse".into())
         );
         assert!(feature_target(&s, Feature::TranscriptionApi).is_some());
+    }
+
+    /// Plan 17, part B: Claude learns where the user picked it, never by default.
+    #[test]
+    fn claude_serves_learning_only_where_chosen() {
+        use Feature::*;
+        let claude = choice("anthropic", "claude-haiku-5-5");
+        let clef = choice("cloudflare", "@cf/cloudflare/clef-omni");
+        let mut s = with_clef(legacy());
+        s.post_process_enabled = false;
+        s.post_process_api_keys.remove("groq");
+        migrate(&mut s);
+        s.post_process_enabled = true;
+        s.post_process_api_keys
+            .insert("anthropic".into(), "test-key".into());
+        s.provider_models.insert(
+            "anthropic".into(),
+            vec![guessed_model("anthropic", claude.model.clone())],
+        );
+        for f in [TranscriptionApi, TranscriptionFallback] {
+            assert_eq!(
+                set_feature_model_in(&mut s, f, claude.clone()),
+                Err("UnsupportedProvider".into())
+            );
+        }
+        // Claude rewrites: the automatic validator stays on the PC, and
+        // choosing Clef doesn't hand Claude to the validator's secours.
+        s.features.rewrite = claude.clone();
+        assert_eq!(
+            resolve(&s, LearningValidator).err(),
+            Some(FeatureProblem::UnsupportedProvider)
+        );
+        set_feature_model_in(&mut s, LearningValidator, clef.clone()).unwrap();
+        assert_eq!(
+            s.features.learning_validator_fallback,
+            FeatureModel::default()
+        );
+        // Picked: each learning feature calls Claude.
+        for f in [LearningValidator, ValidatorFallback, JudgeFallback] {
+            set_feature_model_in(&mut s, f, claude.clone()).unwrap();
+            assert_eq!(feature_target(&s, f).unwrap().0.id, "anthropic", "{f:?}");
+        }
+        // Clef replacing a chosen Claude doesn't keep it as the secours either.
+        s.features.learning_validator_fallback = FeatureModel::default();
+        set_feature_model_in(&mut s, LearningValidator, clef).unwrap();
+        assert_eq!(
+            s.features.learning_validator_fallback,
+            FeatureModel::default()
+        );
+        // Clef needs Chat Completions: never a decision model on Claude, and
+        // a custom server holding Clef keeps its format.
+        s.provider_models.get_mut("anthropic").unwrap()[0].decision = true;
+        assert_eq!(
+            validate_choice(&s, LearningValidator, &claude).err(),
+            Some(FeatureProblem::NotChatModel)
+        );
+        s.provider_models.insert(
+            "custom".into(),
+            vec![guessed_model("custom", "@cf/cloudflare/clef-omni".into())],
+        );
+        s.features.learning_validator = choice("custom", "@cf/cloudflare/clef-omni");
+        assert_eq!(
+            set_api_format_in(&mut s, "custom", PostProcessApiFormat::Anthropic),
+            Err("FormatInUse".into())
+        );
     }
 
     fn with_clef(mut s: AppSettings) -> AppSettings {

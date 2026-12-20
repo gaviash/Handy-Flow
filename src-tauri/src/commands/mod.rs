@@ -47,6 +47,11 @@ pub fn get_app_settings(app: AppHandle) -> Result<AppSettings, String> {
     for key in settings.post_process_api_keys.values_mut() {
         *key = "configured".into();
     }
+    settings.provider_caps = settings
+        .post_process_providers
+        .iter()
+        .map(crate::providers::caps)
+        .collect();
     Ok(settings)
 }
 

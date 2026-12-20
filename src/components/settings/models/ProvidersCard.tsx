@@ -4,6 +4,7 @@ import {
   commands,
   type ModelEntry,
   type PostProcessProvider,
+  type ProviderCaps,
 } from "@/bindings";
 import { SettingsGroup } from "@/components/ui";
 import { Button } from "@/components/ui/Button";
@@ -40,14 +41,13 @@ export function ProvidersCard() {
 
   return (
     <SettingsGroup title={t("settings.providers.title")}>
-      {settings?.post_process_providers?.map((provider) => {
+      {settings?.post_process_providers?.map((provider, index) => {
         const keyed = !!settings.post_process_api_keys?.[provider.id];
         const models = settings.provider_models?.[provider.id] ?? [];
         const open = selected === provider.id;
-        const optional =
-          provider.id === "custom" ||
-          provider.id.startsWith("custom-") ||
-          provider.id === "apple_intelligence";
+        // provider_caps follows post_process_providers, index for index.
+        const caps = settings.provider_caps?.[index];
+        const optional = !caps?.needs_key;
         const state =
           results[provider.id] === "refused"
             ? "refused"
@@ -74,6 +74,7 @@ export function ProvidersCard() {
             {open && (
               <ProviderEditor
                 provider={provider}
+                caps={caps}
                 models={models}
                 keyed={keyed}
                 busy={busy}
@@ -153,6 +154,7 @@ export function ProvidersCard() {
 
 function ProviderEditor({
   provider,
+  caps,
   models,
   keyed,
   busy,
@@ -161,6 +163,7 @@ function ProviderEditor({
   onTest,
 }: {
   provider: PostProcessProvider;
+  caps?: ProviderCaps;
   models: ModelEntry[];
   keyed: boolean;
   busy: boolean;
@@ -173,7 +176,7 @@ function ProviderEditor({
   const [testMessage, setTestMessage] = useState("");
   const [keyVersion, setKeyVersion] = useState(0);
   const id = useId();
-  const apple = provider.id === "apple_intelligence";
+  const apple = !!caps?.fixed_model;
   const persist = async (entries: ModelEntry[]) => {
     const result = await commands.setProviderModels(provider.id, entries);
     if (result.status === "error") {
@@ -270,7 +273,7 @@ function ProviderEditor({
               />
             </div>
           )}
-          {provider.id === "custom" && (
+          {caps?.format_editable && (
             <label className="min-w-0 space-y-1 text-sm">
               <span>{t("settings.postProcessing.api.apiFormat.title")}</span>
               <select
@@ -375,7 +378,7 @@ function ProviderEditor({
             {t("settings.providers.refresh")}
           </Button>
         )}
-        {(provider.id === "custom" || provider.id.startsWith("custom-")) && (
+        {caps?.removable && (
           <Button
             type="button"
             variant="danger-ghost"
@@ -453,27 +456,30 @@ function ProviderEditor({
                   />
                   {t("settings.providers.speech")}
                 </label>
-                <label className="flex items-center gap-1">
-                  <input
-                    type="checkbox"
-                    checked={!!model.decision}
-                    disabled={model.speech}
-                    className="accent-logo-primary"
-                    onChange={(event) => {
-                      const decision = event.target.checked;
-                      void edit(() =>
-                        persist(
-                          models.map((entry) =>
-                            entry.id === model.id
-                              ? { ...entry, decision, reasoning: false }
-                              : entry,
+                {/* Clef needs Chat Completions; a checked box stays to be unchecked. */}
+                {(caps?.decision_models || model.decision) && (
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={!!model.decision}
+                      disabled={model.speech}
+                      className="accent-logo-primary"
+                      onChange={(event) => {
+                        const decision = event.target.checked;
+                        void edit(() =>
+                          persist(
+                            models.map((entry) =>
+                              entry.id === model.id
+                                ? { ...entry, decision, reasoning: false }
+                                : entry,
+                            ),
                           ),
-                        ),
-                      );
-                    }}
-                  />
-                  {t("settings.providers.decision")}
-                </label>
+                        );
+                      }}
+                    />
+                    {t("settings.providers.decision")}
+                  </label>
+                )}
                 <label className="flex items-center gap-1">
                   <input
                     type="checkbox"

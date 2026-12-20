@@ -697,6 +697,16 @@ pub struct AppSettings {
     pub post_process_models: HashMap<String, String>,
     #[serde(default)]
     pub features: crate::features::FeatureModels,
+    /// What each provider can do (plan 17), for the settings page: filled only
+    /// in the copy `get_app_settings` returns, never read nor written to disk.
+    // `default` last: specta reads the attributes in order, and only it
+    // makes the field optional in bindings.ts.
+    #[serde(
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "ignore_provider_caps",
+        default
+    )]
+    pub provider_caps: Vec<crate::providers::ProviderCaps>,
     #[serde(default)]
     pub provider_models: HashMap<String, Vec<crate::features::ModelEntry>>,
     #[serde(default)]
@@ -1019,6 +1029,13 @@ fn default_app_language() -> String {
 
 fn default_show_tray_icon() -> bool {
     true
+}
+
+fn ignore_provider_caps<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<crate::providers::ProviderCaps>, D::Error> {
+    de::IgnoredAny::deserialize(d)?;
+    Ok(Vec::new())
 }
 
 fn default_post_process_provider_id() -> String {
@@ -1432,6 +1449,7 @@ pub fn get_default_settings() -> AppSettings {
         post_process_provider_id: default_post_process_provider_id(),
         post_process_providers: default_post_process_providers(),
         post_process_api_keys: default_post_process_api_keys(),
+        provider_caps: Vec::new(),
         post_process_models: default_post_process_models(),
         features: Default::default(),
         provider_models: Default::default(),

@@ -7,6 +7,7 @@ export function getTranscriptionConfig(
     | "provider_models"
     | "post_process_api_keys"
     | "post_process_providers"
+    | "provider_caps"
   > | null,
   models: Pick<ModelInfo, "id" | "name" | "is_downloaded">[],
   currentModel: string,
@@ -15,20 +16,17 @@ export function getTranscriptionConfig(
   const id = choice?.provider_id ?? "";
   const model = choice?.model ?? "";
   const provider = settings?.post_process_providers?.find((p) => p.id === id);
+  const caps = settings?.provider_caps?.find((c) => c.id === id);
   const api = !!id;
   const issue = !api
     ? null
-    : !provider ||
-        provider.api_format === "anthropic" ||
-        id === "apple_intelligence"
+    : !provider || !caps?.features.includes("TranscriptionApi")
       ? "missingProvider"
       : !settings?.provider_models?.[id]?.some(
             (entry) => entry.id === model && entry.speech,
           )
         ? "missingModel"
-        : id !== "custom" &&
-            !id.startsWith("custom-") &&
-            !settings?.post_process_api_keys?.[id]?.trim()
+        : caps.needs_key && !settings?.post_process_api_keys?.[id]?.trim()
           ? "missingKey"
           : null;
   return {
