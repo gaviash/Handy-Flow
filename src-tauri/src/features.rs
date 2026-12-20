@@ -1036,6 +1036,62 @@ mod tests {
         assert!(s.post_process_provider("custom").is_none());
     }
 
+    /// Plan 17: what each provider may do, frozen before the rules moved.
+    #[test]
+    fn provider_rules_are_frozen() {
+        use Feature::*;
+        let mut s = legacy();
+        migrate(&mut s);
+        for id in ["custom-x", APPLE_INTELLIGENCE_PROVIDER_ID] {
+            s.post_process_providers.push(PostProcessProvider {
+                id: id.into(),
+                ..s.post_process_provider("custom").unwrap().clone()
+            });
+        }
+        s.post_process_api_keys.clear();
+        let all = &Feature::ALL[..];
+        let served: [(&str, &[Feature]); 6] = [
+            ("openai", all),
+            ("groq", all),
+            ("custom", all),
+            ("custom-x", all),
+            ("anthropic", &[Rewrite, RewriteFallback]),
+            (APPLE_INTELLIGENCE_PROVIDER_ID, &[Rewrite]),
+        ];
+        for (id, features) in served {
+            for f in Feature::ALL {
+                let refused = matches!(
+                    validate_choice(&s, f, &choice(id, "x")),
+                    Err(FeatureProblem::UnsupportedProvider)
+                );
+                assert_eq!(!refused, features.contains(&f), "{id} {f:?}");
+            }
+            let keyless = id.starts_with("custom") || id == APPLE_INTELLIGENCE_PROVIDER_ID;
+            assert_eq!(has_key(&s, id), keyless, "{id}");
+        }
+        for id in ["openai", "anthropic", APPLE_INTELLIGENCE_PROVIDER_ID] {
+            assert!(remove_custom_provider_in(&mut s, id).is_err(), "{id}");
+        }
+        for id in ["custom-x", "openai"] {
+            assert_eq!(
+                set_api_format_in(&mut s, id, PostProcessApiFormat::Anthropic),
+                Err("UnsupportedProvider".into())
+            );
+        }
+        // An absent custom still used by the speech API: in use before missing.
+        s.features.transcription_api = choice("custom", "w");
+        s.post_process_providers.retain(|p| p.id != "custom");
+        assert_eq!(
+            set_api_format_in(&mut s, "custom", PostProcessApiFormat::Anthropic),
+            Err("FormatInUse".into())
+        );
+        assert_eq!(
+            set_api_format_in(&mut s, "custom", PostProcessApiFormat::OpenAi),
+            Err("NoProvider".into())
+        );
+        assert_eq!(remove_custom_provider_in(&mut s, "custom-x"), Ok(()));
+    }
+
     #[test]
     fn rejects_format_changes_that_would_break_the_speech_api() {
         let mut s = legacy();
