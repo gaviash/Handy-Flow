@@ -1648,9 +1648,9 @@ spoken_languages?: string[]; overlay_position?: OverlayPosition; debug_mode?: bo
 style_preferences?: StylePreference[]; model_unload_timeout?: ModelUnloadTimeout; word_correction_threshold?: number; history_limit?: number; recording_retention_period?: RecordingRetentionPeriod; paste_method?: PasteMethod; clipboard_handling?: ClipboardHandling; auto_submit?: boolean; auto_submit_key?: AutoSubmitKey; post_process_enabled?: boolean; post_process_provider_id?: string; post_process_providers?: PostProcessProvider[]; post_process_api_keys?: SecretMap; post_process_models?: Partial<{ [key in string]: string }>; features?: FeatureModels; 
 /**
  * What each provider can do (plan 17), for the settings page: filled only
- * in the copy `get_app_settings` returns, so never written to disk.
+ * in the copy `get_app_settings` returns, never read nor written to disk.
  */
-provider_caps: ProviderCaps[]; provider_models?: Partial<{ [key in string]: ModelEntry[] }>; features_migrated?: boolean; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; theme?: Theme; palette?: Palette; heading_style?: HeadingStyle; ui_density?: UiDensity; pill_tone?: PillTone; 
+provider_caps?: ProviderCaps[]; provider_models?: Partial<{ [key in string]: ModelEntry[] }>; features_migrated?: boolean; post_process_prompts?: LLMPrompt[]; post_process_selected_prompt_id?: string | null; mute_while_recording?: boolean; append_trailing_space?: boolean; app_language?: string; theme?: Theme; palette?: Palette; heading_style?: HeadingStyle; ui_density?: UiDensity; pill_tone?: PillTone; 
 /**
  * The dictation pill shows its text label ("Pastille") or only the wave.
  */
@@ -2215,7 +2215,11 @@ format_editable: boolean;
 /**
  * One fixed model, nothing to set up (Apple Intelligence).
  */
-fixed_model: boolean }
+fixed_model: boolean; 
+/**
+ * May hold a decision model (Clef needs Chat Completions).
+ */
+decision_models: boolean }
 export type Reasoning = "Off" | "Low" | "Medium" | "High"
 /**
  * Recording phase events for windows that follow along (onboarding's Try it).

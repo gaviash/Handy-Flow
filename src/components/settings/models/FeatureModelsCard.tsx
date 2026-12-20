@@ -202,17 +202,18 @@ function FeatureChoice({
   const speech =
     feature === "TranscriptionApi" || feature === "TranscriptionFallback";
   // What each provider serves is decided in Rust (providers.rs).
+  // provider_caps follows post_process_providers, index for index.
   const providers = (settings?.post_process_providers ?? []).filter(
-    (provider) =>
-      settings?.provider_caps?.some(
-        (caps) => caps.id === provider.id && caps.features.includes(feature),
-      ),
+    (_, index) => settings?.provider_caps?.[index]?.features.includes(feature),
   );
-  // Only the validator takes a decision model (Clef): the others write text.
+  // Only the validator takes a decision model (Clef), on Chat Completions:
+  // the others write text.
+  const clef =
+    validator &&
+    !!settings?.provider_caps?.find((caps) => caps.id === providerId)
+      ?.decision_models;
   const models = (settings?.provider_models?.[providerId] ?? [])
-    .filter(
-      (model) => model.speech === speech && (validator || !model.decision),
-    )
+    .filter((model) => model.speech === speech && (clef || !model.decision))
     .sort((a, b) => a.id.localeCompare(b.id));
   const selectedModel = providerId === choice.provider_id ? choice.model : "";
   const selected = models.find((model) => model.id === selectedModel);

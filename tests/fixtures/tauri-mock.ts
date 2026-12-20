@@ -169,26 +169,27 @@ export async function mockTauri(page: Page, opts: MockOptions = {}) {
               (p: { id: string; api_format?: string }) => {
                 const custom = p.id === "custom" || p.id.startsWith("custom-");
                 const apple = p.id === "apple_intelligence";
-                const chat = p.api_format !== "anthropic" && !apple;
+                const openAi = p.api_format !== "anthropic";
                 return {
                   id: p.id,
                   features: [
                     "Rewrite",
-                    ...(apple ? [] : ["RewriteFallback"]),
-                    ...(chat
-                      ? [
+                    ...(apple
+                      ? []
+                      : [
+                          "RewriteFallback",
                           "LearningValidator",
-                          "TranscriptionApi",
+                          ...(openAi ? ["TranscriptionApi"] : []),
                           "ValidatorFallback",
-                          "TranscriptionFallback",
+                          ...(openAi ? ["TranscriptionFallback"] : []),
                           "JudgeFallback",
-                        ]
-                      : []),
+                        ]),
                   ],
                   needs_key: !custom && !apple,
                   removable: custom,
                   format_editable: p.id === "custom",
                   fixed_model: apple,
+                  decision_models: openAi,
                 };
               },
             );

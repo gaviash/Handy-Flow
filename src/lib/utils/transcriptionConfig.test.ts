@@ -19,6 +19,7 @@ const caps = (
   removable: false,
   format_editable: false,
   fixed_model: false,
+  decision_models: true,
 });
 const settings: AppSettings = {
   features: {

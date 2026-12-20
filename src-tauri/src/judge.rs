@@ -440,7 +440,7 @@ mod tests {
         let mut s = crate::settings::get_default_settings();
         s.post_process_api_keys.clear();
         s.post_process_enabled = true;
-        // Anthropic speaks its own API: never the judge's /chat/completions.
+        // Claude only rewrites here: learning never reaches it unasked (plan 17).
         s.post_process_provider_id = "anthropic".into();
         s.post_process_api_keys
             .insert("anthropic".into(), "sk-ant".into());

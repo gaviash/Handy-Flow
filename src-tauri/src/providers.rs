@@ -106,7 +106,11 @@ mod tests {
                 decision_models: false,
             }
         );
-        // Filled only in the copy get_app_settings returns.
+        // Filled only in the copy get_app_settings returns: never read back.
+        let mut stored = serde_json::to_value(&s).unwrap();
+        stored["provider_caps"] = serde_json::to_value(vec![anthropic]).unwrap();
+        let read: crate::settings::AppSettings = serde_json::from_value(stored).unwrap();
+        assert!(read.provider_caps.is_empty());
         assert!(serde_json::to_value(&s)
             .unwrap()
             .get("provider_caps")

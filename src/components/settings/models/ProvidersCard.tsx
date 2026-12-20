@@ -41,13 +41,12 @@ export function ProvidersCard() {
 
   return (
     <SettingsGroup title={t("settings.providers.title")}>
-      {settings?.post_process_providers?.map((provider) => {
+      {settings?.post_process_providers?.map((provider, index) => {
         const keyed = !!settings.post_process_api_keys?.[provider.id];
         const models = settings.provider_models?.[provider.id] ?? [];
         const open = selected === provider.id;
-        const caps = settings.provider_caps?.find(
-          (entry) => entry.id === provider.id,
-        );
+        // provider_caps follows post_process_providers, index for index.
+        const caps = settings.provider_caps?.[index];
         const optional = !caps?.needs_key;
         const state =
           results[provider.id] === "refused"
@@ -457,27 +456,30 @@ function ProviderEditor({
                   />
                   {t("settings.providers.speech")}
                 </label>
-                <label className="flex items-center gap-1">
-                  <input
-                    type="checkbox"
-                    checked={!!model.decision}
-                    disabled={model.speech}
-                    className="accent-logo-primary"
-                    onChange={(event) => {
-                      const decision = event.target.checked;
-                      void edit(() =>
-                        persist(
-                          models.map((entry) =>
-                            entry.id === model.id
-                              ? { ...entry, decision, reasoning: false }
-                              : entry,
+                {/* Clef needs Chat Completions; a checked box stays to be unchecked. */}
+                {(caps?.decision_models || model.decision) && (
+                  <label className="flex items-center gap-1">
+                    <input
+                      type="checkbox"
+                      checked={!!model.decision}
+                      disabled={model.speech}
+                      className="accent-logo-primary"
+                      onChange={(event) => {
+                        const decision = event.target.checked;
+                        void edit(() =>
+                          persist(
+                            models.map((entry) =>
+                              entry.id === model.id
+                                ? { ...entry, decision, reasoning: false }
+                                : entry,
+                            ),
                           ),
-                        ),
-                      );
-                    }}
-                  />
-                  {t("settings.providers.decision")}
-                </label>
+                        );
+                      }}
+                    />
+                    {t("settings.providers.decision")}
+                  </label>
+                )}
                 <label className="flex items-center gap-1">
                   <input
                     type="checkbox"
