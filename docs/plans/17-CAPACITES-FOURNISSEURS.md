@@ -147,4 +147,10 @@ Demandée par toi le 20/12. Plusieurs plans sont déjà exécutés (dont le 8) :
 
 ## G. Journal des mises à jour des autres plans
 
-_(À remplir par la tâche D bis.)_
+**20/12, après l'exécution des parties A et B.**
+
+- **État lu** (`00-SUIVI.md`, `git log --all`, branches du fork `git ls-remote --heads origin`) : plans 0 à 6 et 16 exécutés ; 7 abandonné ; **8 exécuté sur la branche `perf/mesure`** (poussée, pas fusionnée ; elle touche `llm_client.rs` et `actions.rs`, pas les fichiers de ce plan) ; **9 à 15 pas encore exécutés**.
+- **Plans 9 à 15 lus** : aucune référence à `compatible_provider`, `keyless`, `openAiOnly`, `getTranscriptionConfig`, aux tests par identifiant ni à une règle « ce fournisseur sert telle fonction ». **Aucun plan modifié.**
+- **Point à surveiller, plan 11 (Weaver)** : son point A10 (« flux SSE à un seul format ») et son secours de fournisseur impliquent une règle de capacité. Elle devra se déclarer dans `providers.rs` (par exemple une `Feature` Weaver dans `serves`), pas dans le moteur ni le panneau. Règle écrite dans `AGENTS.md` (Backend Structure, `providers.rs`), que tout agent lit avant de coder.
+- **`AGENTS.md`** : ligne `providers.rs` ajoutée.
+- Plans exécutés (dont 4 et 16, qui citent `ProvidersCard` et `FeatureModelsCard`) laissés tels quels : archives.
