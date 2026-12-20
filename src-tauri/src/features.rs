@@ -412,7 +412,12 @@ fn validate_choice<'a>(
     match (f.speech(), m.speech) {
         (true, false) => Err(NotSpeechModel),
         (false, true) => Err(NotChatModel),
-        _ if m.decision && f != Feature::LearningValidator => Err(NotChatModel),
+        _ if m.decision
+            && (f != Feature::LearningValidator
+                || !crate::providers::decision_models(p.api_format)) =>
+        {
+            Err(NotChatModel)
+        }
         _ => Ok((p, m)),
     }
 }
@@ -439,6 +444,9 @@ fn resolve(s: &AppSettings, f: Feature) -> Result<Target, FeatureProblem> {
         return Err(RewriteOff);
     }
     let (p, m) = validate_choice(s, f, choice)?;
+    if automatic && !crate::providers::learns_unasked(p.api_format) {
+        return Err(UnsupportedProvider);
+    }
     if !has_key(s, &p.id) {
         return Err(NoKey);
     }
@@ -537,7 +545,10 @@ fn set_feature_model_in(
         {
             let (old, automatic) = resolved_choice(s, Feature::LearningValidator);
             let mut old = old.clone();
-            if validate_choice(s, Feature::ValidatorFallback, &old).is_ok() {
+            let unasked = |p: &PostProcessProvider| {
+                !automatic || crate::providers::learns_unasked(p.api_format)
+            };
+            if validate_choice(s, Feature::ValidatorFallback, &old).is_ok_and(|(p, _)| unasked(p)) {
                 // The automatic validator asked the rewrite model with medium
                 // reasoning; a chosen one keeps its own level.
                 if automatic {
@@ -746,10 +757,11 @@ fn set_api_format_in(
     if !crate::providers::format_editable(provider_id) {
         return Err("UnsupportedProvider".into());
     }
-    if provider_users(s, provider_id)
-        .into_iter()
-        .any(|feature| !crate::providers::serves(api_format, provider_id, feature))
-    {
+    if provider_users(s, provider_id).into_iter().any(|feature| {
+        !crate::providers::serves(api_format, provider_id, feature)
+            || (!crate::providers::decision_models(api_format)
+                && model_entry(s, feature.choice(&s.features)).is_some_and(|m| m.decision))
+    }) {
         return Err("FormatInUse".into());
     }
     let provider = s
@@ -1037,7 +1049,16 @@ mod tests {
             ("groq", all),
             ("custom", all),
             ("custom-x", all),
-            ("anthropic", &[Rewrite, RewriteFallback]),
+            (
+                "anthropic",
+                &[
+                    Rewrite,
+                    RewriteFallback,
+                    LearningValidator,
+                    ValidatorFallback,
+                    JudgeFallback,
+                ],
+            ),
             (APPLE_INTELLIGENCE_PROVIDER_ID, &[Rewrite]),
         ];
         for (id, features) in served {
@@ -1087,6 +1108,64 @@ mod tests {
             Err("FormatInUse".into())
         );
         assert!(feature_target(&s, Feature::TranscriptionApi).is_some());
+    }
+
+    /// Plan 17, part B: Claude learns where the user picked it, never by default.
+    #[test]
+    fn claude_serves_learning_only_where_chosen() {
+        use Feature::*;
+        let claude = choice("anthropic", "claude-haiku-5-5");
+        let clef = choice("cloudflare", "@cf/cloudflare/clef-omni");
+        let mut s = with_clef(legacy());
+        s.post_process_enabled = false;
+        s.post_process_api_keys.remove("groq");
+        migrate(&mut s);
+        s.post_process_enabled = true;
+        s.post_process_api_keys
+            .insert("anthropic".into(), "test-key".into());
+        s.provider_models.insert(
+            "anthropic".into(),
+            vec![guessed_model("anthropic", claude.model.clone())],
+        );
+        for f in [TranscriptionApi, TranscriptionFallback] {
+            assert_eq!(
+                set_feature_model_in(&mut s, f, claude.clone()),
+                Err("UnsupportedProvider".into())
+            );
+        }
+        // Claude rewrites: the automatic validator stays on the PC, and
+        // choosing Clef doesn't hand Claude to the validator's secours.
+        s.features.rewrite = claude.clone();
+        assert_eq!(
+            resolve(&s, LearningValidator).err(),
+            Some(FeatureProblem::UnsupportedProvider)
+        );
+        set_feature_model_in(&mut s, LearningValidator, clef).unwrap();
+        assert_eq!(
+            s.features.learning_validator_fallback,
+            FeatureModel::default()
+        );
+        // Picked: each learning feature calls Claude.
+        for f in [LearningValidator, ValidatorFallback, JudgeFallback] {
+            set_feature_model_in(&mut s, f, claude.clone()).unwrap();
+            assert_eq!(feature_target(&s, f).unwrap().0.id, "anthropic", "{f:?}");
+        }
+        // Clef needs Chat Completions: never a decision model on Claude, and
+        // a custom server holding Clef keeps its format.
+        s.provider_models.get_mut("anthropic").unwrap()[0].decision = true;
+        assert_eq!(
+            validate_choice(&s, LearningValidator, &claude).err(),
+            Some(FeatureProblem::NotChatModel)
+        );
+        s.provider_models.insert(
+            "custom".into(),
+            vec![guessed_model("custom", "@cf/cloudflare/clef-omni".into())],
+        );
+        s.features.learning_validator = choice("custom", "@cf/cloudflare/clef-omni");
+        assert_eq!(
+            set_api_format_in(&mut s, "custom", PostProcessApiFormat::Anthropic),
+            Err("FormatInUse".into())
+        );
     }
 
     fn with_clef(mut s: AppSettings) -> AppSettings {

@@ -18,6 +18,8 @@ pub struct ProviderCaps {
     pub format_editable: bool,
     /// One fixed model, nothing to set up (Apple Intelligence).
     pub fixed_model: bool,
+    /// May hold a decision model (Clef needs Chat Completions).
+    pub decision_models: bool,
 }
 
 fn user_added(id: &str) -> bool {
@@ -41,13 +43,26 @@ pub fn fixed_model(id: &str) -> bool {
 }
 
 /// Whether a provider speaking `format` can serve `feature`. Apple
-/// Intelligence only rewrites; the others need Chat Completions.
+/// Intelligence only rewrites; speech needs an OpenAI-style audio endpoint.
 pub fn serves(format: PostProcessApiFormat, id: &str, feature: Feature) -> bool {
     match feature {
         Feature::Rewrite => true,
-        Feature::RewriteFallback => !fixed_model(id),
-        _ => format == PostProcessApiFormat::OpenAi && !fixed_model(id),
+        Feature::TranscriptionApi | Feature::TranscriptionFallback => {
+            format == PostProcessApiFormat::OpenAi && !fixed_model(id)
+        }
+        _ => !fixed_model(id),
     }
+}
+
+/// Whether learning may reach this provider without the user picking it for
+/// learning (the automatic validator, the secours copied when choosing
+/// Clef): only Chat Completions, as before plan 17, part B.
+pub fn learns_unasked(format: PostProcessApiFormat) -> bool {
+    format == PostProcessApiFormat::OpenAi
+}
+
+pub fn decision_models(format: PostProcessApiFormat) -> bool {
+    format == PostProcessApiFormat::OpenAi
 }
 
 pub fn caps(p: &PostProcessProvider) -> ProviderCaps {
@@ -61,6 +76,7 @@ pub fn caps(p: &PostProcessProvider) -> ProviderCaps {
         removable: removable(&p.id),
         format_editable: format_editable(&p.id),
         fixed_model: fixed_model(&p.id),
+        decision_models: decision_models(p.api_format),
     }
 }
 
@@ -76,11 +92,18 @@ mod tests {
             anthropic,
             ProviderCaps {
                 id: "anthropic".into(),
-                features: vec![Feature::Rewrite, Feature::RewriteFallback],
+                features: vec![
+                    Feature::Rewrite,
+                    Feature::RewriteFallback,
+                    Feature::LearningValidator,
+                    Feature::ValidatorFallback,
+                    Feature::JudgeFallback,
+                ],
                 needs_key: true,
                 removable: false,
                 format_editable: false,
                 fixed_model: false,
+                decision_models: false,
             }
         );
         // Filled only in the copy get_app_settings returns.
