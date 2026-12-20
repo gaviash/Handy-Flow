@@ -1,8 +1,25 @@
 import assert from "node:assert/strict";
-import type { AppSettings, FeatureModel } from "@/bindings";
+import type {
+  AppSettings,
+  Feature,
+  FeatureModel,
+  ProviderCaps,
+} from "@/bindings";
 import { getTranscriptionConfig } from "./transcriptionConfig";
 
 const empty = { provider_id: "", model: "" };
+const caps = (
+  id: string,
+  needs_key: boolean,
+  features: Feature[],
+): ProviderCaps => ({
+  id,
+  features,
+  needs_key,
+  removable: false,
+  format_editable: false,
+  fixed_model: false,
+});
 const settings: AppSettings = {
   features: {
     rewrite: empty,
@@ -21,6 +38,12 @@ const settings: AppSettings = {
   post_process_providers: [
     { id: "groq", label: "Groq", base_url: "https://api.groq.com" },
     { id: "custom", label: "Custom", base_url: "http://localhost" },
+    { id: "anthropic", label: "Anthropic", base_url: "https://x" },
+  ],
+  provider_caps: [
+    caps("groq", true, ["TranscriptionApi"]),
+    caps("custom", false, ["TranscriptionApi"]),
+    caps("anthropic", true, ["Rewrite"]),
   ],
 };
 const models = [{ id: "local", name: "Qwen", is_downloaded: true }];
@@ -49,6 +72,10 @@ assert.equal(
   null,
 );
 assert.equal(config({ post_process_providers: [] }).issue, "missingProvider");
+assert.equal(
+  forChoice({ provider_id: "anthropic", model: "whisper-large-v3" }).issue,
+  "missingProvider",
+);
 assert.equal(
   getTranscriptionConfig(settings, [], "local").localModel,
   undefined,

@@ -159,10 +159,39 @@ export async function mockTauri(page: Page, opts: MockOptions = {}) {
           }
           calls.push({ cmd, args });
           // Rust reads the settings when called; a late answer is stale.
-          const asked =
+          const asked: any =
             cmd === "get_app_settings"
               ? structuredClone(results.get_app_settings)
               : undefined;
+          // As get_app_settings fills them from providers.rs.
+          if (asked)
+            asked.provider_caps = asked.post_process_providers.map(
+              (p: { id: string; api_format?: string }) => {
+                const custom = p.id === "custom" || p.id.startsWith("custom-");
+                const apple = p.id === "apple_intelligence";
+                const chat = p.api_format !== "anthropic" && !apple;
+                return {
+                  id: p.id,
+                  features: [
+                    "Rewrite",
+                    ...(apple ? [] : ["RewriteFallback"]),
+                    ...(chat
+                      ? [
+                          "LearningValidator",
+                          "TranscriptionApi",
+                          "ValidatorFallback",
+                          "TranscriptionFallback",
+                          "JudgeFallback",
+                        ]
+                      : []),
+                  ],
+                  needs_key: !custom && !apple,
+                  removable: custom,
+                  format_editable: p.id === "custom",
+                  fixed_model: apple,
+                };
+              },
+            );
           if (cmd in delays)
             await new Promise((r) => setTimeout(r, delays[cmd]));
           if (cmd in errors) throw errors[cmd];

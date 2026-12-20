@@ -201,13 +201,12 @@ function FeatureChoice({
     validator || feature === "ValidatorFallback" || feature === "JudgeFallback";
   const speech =
     feature === "TranscriptionApi" || feature === "TranscriptionFallback";
-  // Only the rewrite and its secours speak Anthropic's format.
-  const openAiOnly = feature !== "Rewrite" && feature !== "RewriteFallback";
+  // What each provider serves is decided in Rust (providers.rs).
   const providers = (settings?.post_process_providers ?? []).filter(
     (provider) =>
-      feature === "Rewrite" ||
-      (provider.id !== "apple_intelligence" &&
-        (!openAiOnly || provider.api_format !== "anthropic")),
+      settings?.provider_caps?.some(
+        (caps) => caps.id === provider.id && caps.features.includes(feature),
+      ),
   );
   // Only the validator takes a decision model (Clef): the others write text.
   const models = (settings?.provider_models?.[providerId] ?? [])
