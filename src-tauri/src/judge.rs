@@ -433,6 +433,22 @@ mod tests {
         );
         assert_eq!(judge_target(&s).unwrap().3, Reasoning::Off);
         assert_eq!(secours_target(&s).unwrap().3, Reasoning::Off);
+        // Claude as the judge's secours (plan 17): asked, without reasoning.
+        s.post_process_api_keys
+            .insert("anthropic".into(), "test-key".into());
+        s.provider_models.insert(
+            "anthropic".into(),
+            vec![entry("claude-sonnet-5-5", true, false)],
+        );
+        s.features.judge_fallback = FeatureModel {
+            provider_id: "anthropic".into(),
+            ..model("claude-sonnet-5-5", Reasoning::High)
+        };
+        let secours = secours_target(&s).unwrap();
+        assert_eq!(
+            (secours.0.id.as_str(), secours.3),
+            ("anthropic", Reasoning::Off)
+        );
     }
 
     #[test]

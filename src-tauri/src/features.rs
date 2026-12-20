@@ -443,10 +443,14 @@ fn resolve(s: &AppSettings, f: Feature) -> Result<Target, FeatureProblem> {
     if automatic && !s.post_process_enabled {
         return Err(RewriteOff);
     }
-    let (p, m) = validate_choice(s, f, choice)?;
-    if automatic && !crate::providers::learns_unasked(p.api_format) {
+    // The automatic validator never reaches a provider it couldn't before.
+    if automatic
+        && s.post_process_provider(&choice.provider_id)
+            .is_some_and(|p| !crate::providers::learns_unasked(p.api_format))
+    {
         return Err(UnsupportedProvider);
     }
+    let (p, m) = validate_choice(s, f, choice)?;
     if !has_key(s, &p.id) {
         return Err(NoKey);
     }
@@ -545,10 +549,10 @@ fn set_feature_model_in(
         {
             let (old, automatic) = resolved_choice(s, Feature::LearningValidator);
             let mut old = old.clone();
-            let unasked = |p: &PostProcessProvider| {
-                !automatic || crate::providers::learns_unasked(p.api_format)
-            };
-            if validate_choice(s, Feature::ValidatorFallback, &old).is_ok_and(|(p, _)| unasked(p)) {
+            // A copy nobody asked for: never to a provider learning can't reach unasked.
+            if validate_choice(s, Feature::ValidatorFallback, &old)
+                .is_ok_and(|(p, _)| crate::providers::learns_unasked(p.api_format))
+            {
                 // The automatic validator asked the rewrite model with medium
                 // reasoning; a chosen one keeps its own level.
                 if automatic {
@@ -1140,7 +1144,7 @@ mod tests {
             resolve(&s, LearningValidator).err(),
             Some(FeatureProblem::UnsupportedProvider)
         );
-        set_feature_model_in(&mut s, LearningValidator, clef).unwrap();
+        set_feature_model_in(&mut s, LearningValidator, clef.clone()).unwrap();
         assert_eq!(
             s.features.learning_validator_fallback,
             FeatureModel::default()
@@ -1150,6 +1154,13 @@ mod tests {
             set_feature_model_in(&mut s, f, claude.clone()).unwrap();
             assert_eq!(feature_target(&s, f).unwrap().0.id, "anthropic", "{f:?}");
         }
+        // Clef replacing a chosen Claude doesn't keep it as the secours either.
+        s.features.learning_validator_fallback = FeatureModel::default();
+        set_feature_model_in(&mut s, LearningValidator, clef).unwrap();
+        assert_eq!(
+            s.features.learning_validator_fallback,
+            FeatureModel::default()
+        );
         // Clef needs Chat Completions: never a decision model on Claude, and
         // a custom server holding Clef keeps its format.
         s.provider_models.get_mut("anthropic").unwrap()[0].decision = true;
