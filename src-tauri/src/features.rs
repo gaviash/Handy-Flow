@@ -62,7 +62,7 @@ pub enum Feature {
 }
 
 impl Feature {
-    const ALL: [Self; 7] = [
+    pub(crate) const ALL: [Self; 7] = [
         Self::Rewrite,
         Self::RewriteFallback,
         Self::LearningValidator,
@@ -176,6 +176,8 @@ pub fn migrate(s: &mut AppSettings) -> bool {
     let rewrite = choice(&s.post_process_provider_id, &s.post_process_models);
     let rewrite_fallback = choice(&s.post_process_fallback_provider_id, &s.post_process_models);
     let transcription_api = choice(&s.cloud_asr.provider_id, &s.cloud_asr.models);
+    // Frozen rule of this one-time migration: not crate::providers, which
+    // may open more features to a provider later (plan 17).
     let legacy_judge = |id: &str| {
         let provider = s.post_process_provider(id)?;
         let model = if id == "groq" {
@@ -260,12 +262,8 @@ fn validator_default(model: &str) -> Reasoning {
     }
 }
 
-fn keyless(id: &str) -> bool {
-    id == "custom" || id.starts_with("custom-") || id == APPLE_INTELLIGENCE_PROVIDER_ID
-}
-
 fn has_key(s: &AppSettings, id: &str) -> bool {
-    keyless(id)
+    !crate::providers::needs_key(id)
         || s.post_process_api_keys
             .get(id)
             .is_some_and(|key| !key.trim().is_empty())
@@ -388,20 +386,6 @@ pub struct FeatureStatus {
     pub at_quota: bool,
 }
 
-fn compatible_provider(p: &PostProcessProvider, feature: Feature) -> bool {
-    match feature {
-        Feature::LearningValidator
-        | Feature::TranscriptionApi
-        | Feature::ValidatorFallback
-        | Feature::TranscriptionFallback
-        | Feature::JudgeFallback => {
-            p.api_format == PostProcessApiFormat::OpenAi && p.id != APPLE_INTELLIGENCE_PROVIDER_ID
-        }
-        Feature::Rewrite => true,
-        Feature::RewriteFallback => p.id != APPLE_INTELLIGENCE_PROVIDER_ID,
-    }
-}
-
 fn model_entry<'a>(s: &'a AppSettings, choice: &FeatureModel) -> Option<&'a ModelEntry> {
     s.provider_models
         .get(&choice.provider_id)?
@@ -421,7 +405,7 @@ fn validate_choice<'a>(
     let p = s
         .post_process_provider(&choice.provider_id)
         .ok_or(NoProvider)?;
-    if !compatible_provider(p, f) {
+    if !crate::providers::serves(p.api_format, &p.id, f) {
         return Err(UnsupportedProvider);
     }
     let m = model_entry(s, choice).ok_or(NoModel)?;
@@ -600,7 +584,7 @@ fn provider_users(s: &AppSettings, provider_id: &str) -> Vec<Feature> {
 
 fn remove_custom_provider_in(s: &mut AppSettings, provider_id: &str) -> Result<(), Vec<Feature>> {
     let used = provider_users(s, provider_id);
-    if !used.is_empty() || !(provider_id == "custom" || provider_id.starts_with("custom-")) {
+    if !used.is_empty() || !crate::providers::removable(provider_id) {
         return Err(used);
     }
     s.post_process_providers
@@ -759,14 +743,12 @@ fn set_api_format_in(
     provider_id: &str,
     api_format: PostProcessApiFormat,
 ) -> Result<(), String> {
-    if provider_id != "custom" {
+    if !crate::providers::format_editable(provider_id) {
         return Err("UnsupportedProvider".into());
     }
-    if api_format == PostProcessApiFormat::Anthropic
-        && provider_users(s, provider_id).iter().any(|feature| {
-            // Only the rewrite and its secours speak Anthropic's format.
-            !matches!(feature, Feature::Rewrite | Feature::RewriteFallback)
-        })
+    if provider_users(s, provider_id)
+        .into_iter()
+        .any(|feature| !crate::providers::serves(api_format, provider_id, feature))
     {
         return Err("FormatInUse".into());
     }
@@ -831,7 +813,7 @@ pub async fn refresh_provider_models(
 ) -> Result<Vec<ModelEntry>, String> {
     let settings = get_settings(&app);
     let (provider, key) = provider_connection(&settings, &provider_id)?;
-    let ids = if provider_id == APPLE_INTELLIGENCE_PROVIDER_ID {
+    let ids = if crate::providers::fixed_model(&provider_id) {
         vec![crate::settings::APPLE_INTELLIGENCE_DEFAULT_MODEL_ID.to_owned()]
     } else {
         crate::llm_client::fetch_models(&provider, key).await?
@@ -847,7 +829,7 @@ pub async fn refresh_provider_models(
 pub async fn test_provider(app: AppHandle, provider_id: String) -> Result<String, String> {
     let settings = get_settings(&app);
     let (provider, key) = provider_connection(&settings, &provider_id)?;
-    if provider_id == APPLE_INTELLIGENCE_PROVIDER_ID {
+    if crate::providers::fixed_model(&provider_id) {
         return Ok("ok".into());
     }
     if provider.models_endpoint.is_some() {

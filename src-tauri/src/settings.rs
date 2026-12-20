@@ -697,6 +697,10 @@ pub struct AppSettings {
     pub post_process_models: HashMap<String, String>,
     #[serde(default)]
     pub features: crate::features::FeatureModels,
+    /// What each provider can do (plan 17), for the settings page: filled only
+    /// in the copy `get_app_settings` returns, so never written to disk.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provider_caps: Vec<crate::providers::ProviderCaps>,
     #[serde(default)]
     pub provider_models: HashMap<String, Vec<crate::features::ModelEntry>>,
     #[serde(default)]
@@ -1432,6 +1436,7 @@ pub fn get_default_settings() -> AppSettings {
         post_process_provider_id: default_post_process_provider_id(),
         post_process_providers: default_post_process_providers(),
         post_process_api_keys: default_post_process_api_keys(),
+        provider_caps: Vec::new(),
         post_process_models: default_post_process_models(),
         features: Default::default(),
         provider_models: Default::default(),
