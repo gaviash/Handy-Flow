@@ -612,7 +612,7 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
       : entry.transcription_text;
   const hasTranscription = displayedText.trim().length > 0;
   // A Weaver draft, as history.rs names it, has no recording.
-  const hasAudio = entry.source_name !== "Weaver";
+  const hasAudio = !entry.file_name.startsWith("weaver-");
   // What the rewrite removed and added; null when too reworded to compare.
   const changes = useMemo(
     () =>

@@ -338,7 +338,7 @@ impl HistoryManager {
     /// dictation"; but it leaves with the retention, unlike a file.
     pub fn save_weaver(&self, request: String, draft: String, app: String) -> Result<HistoryEntry> {
         let now = Utc::now();
-        self.insert_entry(
+        let entry = self.insert_entry(
             HistoryEntry {
                 id: 0,
                 // No audio is kept: a name no recording has.
@@ -357,7 +357,9 @@ impl HistoryManager {
                 learning_end: None,
             },
             false,
-        )
+        )?;
+        self.cleanup_old_entries()?;
+        Ok(entry)
     }
 
     /// Save the entry for a file whose audio is already at `file_name`.
@@ -514,6 +516,8 @@ impl HistoryManager {
 }
 
 /// The source of Weaver's entries.
+/// To tell a draft from a file, which may bear any name, look at `file_name`:
+/// only drafts have "weaver-".
 const WEAVER: &str = "Weaver";
 
 fn insert_on(conn: &Connection, entry: &HistoryEntry, private: bool) -> Result<i64> {
@@ -562,10 +566,11 @@ fn beyond_limit(conn: &Connection, limit: usize) -> Result<Vec<(i64, String)>> {
                 PARTITION BY source_name ORDER BY timestamp DESC, id DESC
             ) AS rank
             FROM transcription_history
-            WHERE saved = 0 AND (source_name IS NULL OR source_name = 'Weaver')
+            WHERE saved = 0 AND (source_name IS NULL OR file_name LIKE 'weaver-%')
         ) WHERE rank > ?1",
     )?;
-    let rows = stmt.query_map(params![limit as i64], |row| {
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let rows = stmt.query_map(params![limit], |row| {
         Ok((row.get("id")?, row.get("file_name")?))
     })?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
@@ -772,7 +777,7 @@ impl HistoryManager {
         // Unsaved dictations older than the cutoff; transcribed files are only
         // ever deleted explicitly.
         let mut stmt = conn.prepare(
-            "SELECT id, file_name FROM transcription_history WHERE saved = 0 AND (source_name IS NULL OR source_name = 'Weaver') AND timestamp < ?1",
+            "SELECT id, file_name FROM transcription_history WHERE saved = 0 AND (source_name IS NULL OR file_name LIKE 'weaver-%') AND timestamp < ?1",
         )?;
 
         let rows = stmt.query_map(params![cutoff_timestamp], |row| {
@@ -1271,10 +1276,10 @@ mod tests {
     fn a_weaver_draft_keeps_its_app_and_leaves_with_the_limit() {
         let mut conn = Connection::open_in_memory().expect("open in-memory db");
         HistoryManager::apply_migrations(&mut conn).expect("migrate");
-        let add = |timestamp: i64, source: Option<&str>, saved: bool| {
+        let add = |name: &str, timestamp: i64, source: Option<&str>, saved: bool| {
             let entry = HistoryEntry {
                 id: 0,
-                file_name: format!("{}-{timestamp}", source.unwrap_or("handy")),
+                file_name: format!("{name}-{timestamp}"),
                 timestamp,
                 saved,
                 title: String::new(),
@@ -1290,12 +1295,13 @@ mod tests {
             };
             insert_on(&conn, &entry, false).unwrap()
         };
-        let old_draft = add(1, Some(WEAVER), false);
-        let old_dictation = add(2, None, false);
-        let new_dictation = add(3, None, false);
-        let starred = add(4, Some(WEAVER), true);
-        let file = add(5, Some("talk.mp3"), false);
-        let new_draft = add(6, Some(WEAVER), false);
+        let old_draft = add("weaver", 1, Some(WEAVER), false);
+        let old_dictation = add("handy", 2, None, false);
+        let new_dictation = add("handy", 3, None, false);
+        let starred = add("weaver", 4, Some(WEAVER), true);
+        // Codex: a recording dropped in, whose name happens to be "Weaver".
+        let file = add("handy-file", 5, Some(WEAVER), false);
+        let new_draft = add("weaver", 6, Some(WEAVER), false);
 
         let app = |id: i64| -> Option<String> {
             conn.query_row(
@@ -1316,10 +1322,10 @@ mod tests {
             (gone, app(new_draft).as_deref(), app(new_dictation)),
             (vec![old_draft, old_dictation], Some("Gmail"), None)
         );
-        assert!(
-            beyond_limit(&conn, 2).unwrap().is_empty(),
-            "{starred} {file}"
-        );
+        for limit in [2, usize::MAX] {
+            let gone = beyond_limit(&conn, limit).unwrap();
+            assert!(gone.is_empty(), "{limit}: {starred} {file}");
+        }
     }
 
     #[test]
