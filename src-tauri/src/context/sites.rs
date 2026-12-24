@@ -59,13 +59,13 @@ impl Sites {
             && self.asking.insert(key.to_string())
     }
 
-    /// `Some(None)`: the model couldn't tell. `None`: no usable answer; the
-    /// key stays reserved, so a broken provider is asked once per run.
-    pub fn record(&mut self, key: &str, answer: Option<Option<Content>>, now: i64) {
-        let Some(content) = answer else {
+    /// What the model replied; `None`: it couldn't tell, or made no sense. A
+    /// call that failed records nothing: the key stays reserved, so a broken
+    /// provider is asked once per run. A site removed meanwhile stays removed.
+    pub fn record(&mut self, key: &str, content: Option<Content>, now: i64) {
+        if !self.asking.remove(key) {
             return;
-        };
-        self.asking.remove(key);
+        }
         let before = self.known.get(key);
         if before.is_some_and(|s| s.by == By::User) {
             return;
@@ -125,23 +125,24 @@ pub fn question(c: &Capture, field_label: &str, zone: &str) -> String {
     let field = c.field.as_ref().map_or(String::new(), |f| {
         format!("{}{}{}", f.before, f.selection, f.after)
     });
+    // Masked before it is cut, and the field with its label: a code is only
+    // known as one by the words before it.
     [
-        ("app", c.process.as_str()),
-        ("site", c.host.as_deref().unwrap_or_default()),
-        ("window title", &c.title),
-        ("field label", field_label),
-        ("typed in the field", &super::tail(&field, FIELD_CHARS)),
-        ("shown around the field", &super::tail(zone, ZONE_CHARS)),
+        ("app", c.process.clone(), 200),
+        ("site", c.host.clone().unwrap_or_default(), 200),
+        ("window title", c.title.clone(), 500),
+        ("field", format!("{field_label}: {field}"), FIELD_CHARS),
+        ("shown around the field", zone.to_string(), ZONE_CHARS),
     ]
     .iter()
-    .filter(|(_, text)| !text.trim().is_empty())
-    .map(|(name, text)| format!("{name}: {}", redact_thread(text)))
+    .filter(|(_, text, _)| text.chars().any(char::is_alphanumeric))
+    .map(|(name, text, max)| format!("{name}: {}", super::tail(&redact_thread(text), *max)))
     .collect::<Vec<_>>()
     .join("\n")
 }
 
-/// The kind in a reply, as JSON or alone; anything else is no answer.
-pub fn answer(reply: &str) -> Option<Option<Content>> {
+/// The kind in a reply, as JSON or alone; `None` for anything else.
+pub fn answer(reply: &str) -> Option<Content> {
     let json = reply
         .find('{')
         .zip(reply.rfind('}'))
@@ -150,22 +151,21 @@ pub fn answer(reply: &str) -> Option<Option<Content>> {
         Some(v) => v["kind"].as_str()?,
         None => reply.trim(),
     };
-    Some(Some(match kind {
-        "email" => Content::Email,
-        "work_chat" => Content::WorkChat,
-        "personal_chat" => Content::PersonalChat,
-        "ai" => Content::Ai,
-        "other" => Content::Other,
-        "unknown" => return Some(None),
-        _ => return None,
-    }))
+    match kind {
+        "email" => Some(Content::Email),
+        "work_chat" => Some(Content::WorkChat),
+        "personal_chat" => Some(Content::PersonalChat),
+        "ai" => Some(Content::Ai),
+        "other" => Some(Content::Other),
+        _ => None,
+    }
 }
 
 fn load(path: &std::path::Path) -> Sites {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return Sites::default();
     };
-    serde_json::from_str(&text).unwrap_or_else(|e| {
+    serde_json::from_slice(&bytes).unwrap_or_else(|e| {
         log::warn!("Recognized sites unreadable, set aside: {e}");
         let _ = std::fs::rename(path, path.with_extension("bad"));
         Sites::default()
@@ -227,7 +227,7 @@ mod tests {
     fn a_known_site_is_never_asked_again() {
         let mut s = Sites::default();
         assert!(s.reserve("a", &chat(), true));
-        s.record("a", Some(Some(Content::WorkChat)), 1);
+        s.record("a", Some(Content::WorkChat), 1);
         assert_eq!(s.content("a"), Some(Content::WorkChat));
         assert!(!s.reserve("a", &chat(), true));
     }
@@ -257,7 +257,7 @@ mod tests {
         for n in 1..=3 {
             assert_eq!(s.content("a"), None);
             assert!(s.reserve("a", &chat(), true), "try {n}");
-            s.record("a", Some(None), n);
+            s.record("a", None, n);
         }
         assert_eq!(s.content("a"), Some(Content::Other));
         assert!(!s.reserve("a", &chat(), true));
@@ -267,7 +267,7 @@ mod tests {
     fn a_failed_call_is_not_an_answer() {
         let mut s = Sites::default();
         assert!(s.reserve("a", &chat(), true));
-        s.record("a", None, 1);
+        // The caller records nothing.
         assert!(s.known.is_empty());
         // Not again before the next launch.
         assert!(!s.reserve("a", &chat(), true));
@@ -278,7 +278,7 @@ mod tests {
         let mut s = Sites::default();
         assert!(s.reserve("a", &chat(), true));
         s.set_by_user("a", Content::Document, 1);
-        s.record("a", Some(Some(Content::WorkChat)), 2);
+        s.record("a", Some(Content::WorkChat), 2);
         assert_eq!(s.content("a"), Some(Content::Document));
         s.forget("a");
         assert_eq!(s.content("a"), None);
@@ -290,7 +290,8 @@ mod tests {
         let mut s = Sites::default();
         s.set_by_user("mine", Content::Email, 0);
         for i in 0..MAX as i64 {
-            s.record(&format!("s{i}"), Some(Some(Content::Other)), i + 1);
+            assert!(s.reserve(&format!("s{i}"), &chat(), true));
+            s.record(&format!("s{i}"), Some(Content::Other), i + 1);
         }
         assert_eq!(s.known.len(), MAX);
         assert!(s.known.contains_key("mine"));
@@ -321,21 +322,15 @@ mod tests {
 
     #[test]
     fn only_a_listed_kind_is_an_answer() {
-        assert_eq!(
-            answer(r#"{"kind":"work_chat"}"#),
-            Some(Some(Content::WorkChat))
-        );
+        assert_eq!(answer(r#"{"kind":"work_chat"}"#), Some(Content::WorkChat));
         assert_eq!(
             answer("```json\n{ \"kind\": \"email\" }\n```"),
-            Some(Some(Content::Email))
+            Some(Content::Email)
         );
-        assert_eq!(
-            answer(" personal_chat\n"),
-            Some(Some(Content::PersonalChat))
-        );
-        assert_eq!(answer(r#"{"kind":"ai"}"#), Some(Some(Content::Ai)));
-        assert_eq!(answer(r#"{"kind":"other"}"#), Some(Some(Content::Other)));
-        assert_eq!(answer(r#"{"kind":"unknown"}"#), Some(None));
+        assert_eq!(answer(" personal_chat\n"), Some(Content::PersonalChat));
+        assert_eq!(answer(r#"{"kind":"ai"}"#), Some(Content::Ai));
+        assert_eq!(answer(r#"{"kind":"other"}"#), Some(Content::Other));
+        assert_eq!(answer(r#"{"kind":"unknown"}"#), None);
         for bad in [
             "",
             "{}",
@@ -355,10 +350,42 @@ mod tests {
         let path = dir.join("site_kinds.json");
         assert!(load(&path).known.is_empty());
         let mut s = Sites::default();
-        s.record("a", Some(Some(Content::WorkChat)), 7);
+        assert!(s.reserve("a", &chat(), true));
+        s.record("a", Some(Content::WorkChat), 7);
         save(&path, &s).unwrap();
         assert_eq!(load(&path).known, s.known);
         std::fs::write(&path, "{broken").unwrap();
+        assert!(load(&path).known.is_empty());
+        assert!(path.with_extension("bad").exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Codex, lot 2.
+
+    #[test]
+    fn a_code_is_masked_before_the_text_is_cut() {
+        let zone = format!("Code OTP : 654321{}", " x".repeat(2_996));
+        assert!(!question(&chat(), "", &zone).contains("654321"));
+        let mut c = chat();
+        c.field.as_mut().unwrap().before = "654321".into();
+        assert!(!question(&c, "Code OTP", "").contains("654321"));
+    }
+
+    #[test]
+    fn a_late_answer_never_brings_back_a_removed_site() {
+        let mut s = Sites::default();
+        assert!(s.reserve("a", &chat(), true));
+        s.forget("a");
+        s.record("a", Some(Content::WorkChat), 1);
+        assert_eq!(s.content("a"), None);
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_is_set_aside_too() {
+        let dir = std::env::temp_dir().join(format!("handy-sites-bytes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("site_kinds.json");
+        std::fs::write(&path, [0xff, 0xfe, 0x00]).unwrap();
         assert!(load(&path).known.is_empty());
         assert!(path.with_extension("bad").exists());
         std::fs::remove_dir_all(&dir).unwrap();
