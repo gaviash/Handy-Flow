@@ -694,9 +694,9 @@ pub fn redact_thread(s: &str) -> String {
     static CODE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(
             r"(?ix)
-            (\b(?:code|otp|pin|mot\ de\ passe|password)\b(?:\ (?:de\ |d')\w+|\ à\ usage\ unique){0,2}\s*(?:est|is)?\s*[:=]?\s*
+            (\b(?:code|otp|pin|mot\ de\ passe|password)\b(?:\ (?:de\ |d')\w+|\ à\ usage\ unique){0,2}\s*(?:est\ le|est|is)?\s*[:=]?\s*
             |\bv[ée]rification\s*[:=]\s*)
-            \b\d{4,8}\b
+            \b(?:\d{4,8}|\d{3}\ \d{3})\b
             |\b\d{4,8}\b(\ (?:est|is)\ (?:votre|ton|le|your|the)\b.{0,20}?\b(?:code|password)\b)",
         )
         .expect("valid regex")
@@ -1647,6 +1647,18 @@ mod tests {
                 "Votre code de connexion à usage unique est [code]",
             ),
             ("Verification: 654321", "Verification: [code]"),
+            (
+                "Votre code de vérification est le 654321.",
+                "Votre code de vérification est le [code].",
+            ),
+            (
+                "Votre code de vérification : 654 321",
+                "Votre code de vérification : [code]",
+            ),
+            (
+                "Le code est prêt pour 12 000 lignes",
+                "Le code est prêt pour 12 000 lignes",
+            ),
             ("code postal 75011", "code postal 75011"),
             ("fr76 3000 6000 0112 3456 7890 189", "[iban]"),
             (
