@@ -224,6 +224,13 @@ pub fn change_binding(
         }
     }
 
+    // Two shortcuts on the same keys: only one would work, and not always the
+    // same. The recorder reads the owner's id.
+    if let Some(owner) = settings::binding_in_use(&settings, &id, &binding) {
+        warn!("change_binding: '{binding}' refused to '{id}': '{owner}' has it");
+        return Err(format!("in_use:{owner}"));
+    }
+
     // Unregister the existing binding
     if let Err(e) = unregister_shortcut(&app, binding_to_modify.clone()) {
         let error_msg = format!("Failed to unregister shortcut: {}", e);

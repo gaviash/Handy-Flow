@@ -527,7 +527,8 @@
           }
         },
         "errors": {
-          "set": "No s'ha pogut definir la drecera: {{error}}"
+          "set": "No s'ha pogut definir la drecera: {{error}}",
+          "inUse": "These keys already belong to \"{{name}}\". Choose others."
         }
       },
       "language": {

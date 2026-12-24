@@ -33,6 +33,7 @@ impl Node for Element {
             UIA_TextControlTypeId => Kind::Text,
             UIA_HyperlinkControlTypeId => Kind::Link,
             UIA_ListItemControlTypeId => Kind::ListItem,
+            UIA_DataItemControlTypeId | UIA_HeaderItemControlTypeId => Kind::Cell,
             UIA_EditControlTypeId | UIA_ComboBoxControlTypeId => Kind::Edit,
             UIA_DocumentControlTypeId => return Kind::Document,
             UIA_ButtonControlTypeId

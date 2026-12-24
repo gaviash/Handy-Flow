@@ -527,7 +527,8 @@
           }
         },
         "errors": {
-          "set": "Неуспешно задаване на бързия клавиш: {{error}}"
+          "set": "Неуспешно задаване на бързия клавиш: {{error}}",
+          "inUse": "These keys already belong to \"{{name}}\". Choose others."
         }
       },
       "language": {

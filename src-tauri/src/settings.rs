@@ -1804,6 +1804,34 @@ fn same_keys(binding: &str) -> Vec<String> {
     keys
 }
 
+/// What already answers to `keys`, other than `id`. The left and the right key
+/// are two keys; one without a side is both.
+pub fn binding_in_use(settings: &AppSettings, id: &str, keys: &str) -> Option<String> {
+    let sides = |keys: &str| {
+        let keys = keys.to_lowercase();
+        ["_left", "_right"].map(|side| {
+            let mut held: Vec<String> = keys
+                .split('+')
+                .filter_map(|k| k.trim().strip_suffix(side))
+                .flat_map(same_keys)
+                .collect();
+            held.sort();
+            held
+        })
+    };
+    let ([left, right], wanted) = (sides(keys), same_keys(keys));
+    let apart = |one: &[String], other: &[String]| one.iter().any(|k| other.contains(k));
+    settings
+        .bindings
+        .values()
+        .filter(|b| b.id != id && !b.current_binding.trim().is_empty())
+        .find(|b| {
+            let [l, r] = sides(&b.current_binding);
+            same_keys(&b.current_binding) == wanted && !apart(&left, &r) && !apart(&right, &l)
+        })
+        .map(|b| b.id.clone())
+}
+
 /// Shortcuts newer than these settings. One whose keys the user already gave
 /// to something else comes without any: theirs must not stop working.
 fn add_missing_bindings(settings: &mut AppSettings) -> bool {
@@ -3189,6 +3217,31 @@ mod tests {
         let out = format!("{:?}", map);
         assert!(!out.contains("secret"));
         assert!(out.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn keys_given_to_one_shortcut_are_refused_to_another() {
+        let mut s = get_default_settings();
+        s.bindings.get_mut("transcribe").unwrap().current_binding =
+            "ctrl_left+shift_left+space".into();
+        let taken = |id: &str, keys: &str| binding_in_use(&s, id, keys);
+        for keys in [
+            "ctrl_left+shift_left+space",
+            "Shift+Ctrl+Space",
+            "shift_left+control+space",
+        ] {
+            assert_eq!(
+                taken("weaver", keys).as_deref(),
+                Some("transcribe"),
+                "{keys}"
+            );
+        }
+        // Its own keys, the other side's, others, and those of nobody.
+        assert_eq!(taken("transcribe", "ctrl_left+shift_left+space"), None);
+        assert_eq!(taken("weaver", "ctrl_right+shift_left+space"), None);
+        assert_eq!(taken("weaver", "ctrl_left+shift_left+w"), None);
+        assert_eq!(taken("weaver", "ctrl_left+shift_left+alt+space"), None);
+        assert_eq!(taken("weaver", ""), None);
     }
 
     #[test]

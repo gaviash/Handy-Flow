@@ -527,7 +527,8 @@
           }
         },
         "errors": {
-          "set": "सर्टकट सेट गर्न सकिएन: {{error}}"
+          "set": "सर्टकट सेट गर्न सकिएन: {{error}}",
+          "inUse": "These keys already belong to \"{{name}}\". Choose others."
         }
       },
       "language": {

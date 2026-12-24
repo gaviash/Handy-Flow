@@ -527,7 +527,8 @@
           }
         },
         "errors": {
-          "set": "Kunne ikke indstille genvej: {{error}}"
+          "set": "Kunne ikke indstille genvej: {{error}}",
+          "inUse": "These keys already belong to \"{{name}}\". Choose others."
         }
       },
       "language": {

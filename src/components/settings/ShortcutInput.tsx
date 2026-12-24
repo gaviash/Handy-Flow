@@ -5,7 +5,10 @@ import { ResetButton } from "../ui/ResetButton";
 import { SettingContainer } from "../ui/SettingContainer";
 import { useSettings } from "../../hooks/useSettings";
 import { useOsType } from "../../hooks/useOsType";
-import { useShortcutCapture } from "../../hooks/useShortcutCapture";
+import {
+  notifyRefusal,
+  useShortcutCapture,
+} from "../../hooks/useShortcutCapture";
 import { usePressAway } from "../../hooks/usePressAway";
 
 interface ShortcutInputProps {
@@ -130,7 +133,10 @@ export const ShortcutInput: React.FC<ShortcutInputProps> = ({
         )}
         <ResetButton
           ariaLabel={t("common.resetSetting", { setting: translatedName })}
-          onClick={() => resetBinding(shortcutId)}
+          onClick={async () => {
+            const refused = await resetBinding(shortcutId);
+            if (refused) notifyRefusal(t, refused);
+          }}
           disabled={isUpdating(`binding_${shortcutId}`)}
         />
       </div>
