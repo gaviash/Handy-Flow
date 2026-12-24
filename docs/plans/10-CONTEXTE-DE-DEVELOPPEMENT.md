@@ -57,7 +57,7 @@ reformulation termes (inchangé) + noms entendus : asr_context.rs (heard as "asr
 
 ## D. Quand un nom est-il « entendu » ?
 
-On compare des clés collées (B1) : lettres et chiffres en minuscules, accents retirés. Une fenêtre va de 1 à 6 mots de la dictée, sans traverser une fin de phrase. Les mots « point », « dot », « slash », « tiret » et « underscore » dits à l'intérieur sont ignorés. Écart accepté : une lettre sur cinq.
+On compare des clés collées (B1) : lettres et chiffres en minuscules, accents retirés. Une fenêtre va de 1 à 6 mots de la dictée, sans traverser une ponctuation. Au-delà de 50 ms de recherche, aucun nom. Les mots « point », « dot », « slash », « tiret » et « underscore » dits à l'intérieur sont ignorés. Écart accepté : une lettre sur cinq.
 
 | Cas | Règle |
 |---|---|
@@ -118,10 +118,10 @@ pub fn common_root(dirs: &[PathBuf], home: &Path) -> Option<PathBuf>;      // le
 pub fn allowed(root: &Path, home: &Path) -> Option<PathBuf>;               // chemin résolu, ou refus
 #[cfg(windows)] pub fn working_dirs(pid: u32) -> Vec<PathBuf>;             // ce processus et ses descendants
 ```
-- [ ] Tests `vscode_root` : `the_window_title_picks_its_folder` (onglet fichier, conversation, `●`), `two_folders_with_one_name_give_none`, `a_profile_name_is_skipped`, `a_remote_folder_gives_none`, `an_unknown_folder_gives_none`, `broken_storage_gives_none`, `accents_and_spaces_in_the_path_are_decoded`, `a_tab_named_like_another_project_is_not_it`.
-- [ ] Tests terminal : `the_last_prompt_wins` (PowerShell, cmd, Git Bash `~/…` et `/c/…`), `no_prompt_gives_none`, `nested_folders_share_a_root`, `two_projects_give_none`, `folders_outside_home_do_not_count`, `a_child_process_shows_its_folder` (vrai processus lancé dans un dossier temporaire).
-- [ ] Tests `allowed` : `home_itself_and_appdata_are_refused`, `a_junction_out_of_home_is_refused`.
-- [ ] Commit `feat(dev): which project is open`.
+- [x] Tests `vscode_root` : `the_window_title_picks_its_folder` (onglet fichier, conversation, `●`), `two_folders_with_one_name_give_none`, `a_profile_name_is_skipped`, `a_remote_folder_gives_none`, `an_unknown_folder_gives_none`, `broken_storage_gives_none`, `accents_and_spaces_in_the_path_are_decoded`, `a_tab_named_like_another_project_is_not_it`.
+- [x] Tests terminal : `the_last_prompt_wins` (PowerShell, cmd, Git Bash `~/…` et `/c/…`), `no_prompt_gives_none`, `nested_folders_share_a_root`, `two_projects_give_none`, `folders_outside_home_do_not_count`, `a_child_process_shows_its_folder` (vrai processus lancé dans un dossier temporaire).
+- [x] Tests `allowed` : `home_itself_and_appdata_are_refused`, `a_junction_out_of_home_is_refused`.
+- [x] Commit `feat(dev): which project is open`.
 
 ### Tâche 2 : les noms du projet
 **Files :** Create `src-tauri/src/project/index.rs` ; Modify `context/mod.rs` (`is_opaque` en `pub(crate)`).
@@ -134,40 +134,40 @@ pub fn build(root: &Path, limits: &Limits) -> Index;        // Limits { time: 2 
 pub fn ready(root: &Path) -> Option<Arc<Index>>;            // cache seulement
 pub fn refresh(root: PathBuf, home: PathBuf);               // rend la main tout de suite
 ```
-- [ ] Tests dans des dossiers temporaires : `tracked_and_new_files_are_listed_ignored_ones_are_not`, `accented_names_are_whole`, `a_repository_inside_the_folder_is_found`, `a_folder_inside_a_repository_works`, `a_worktree_works` (`.git` est un fichier), `a_repository_without_commit_has_files_and_no_branch`, `without_git_the_folders_are_walked`, `a_repository_git_refuses_gives_nothing`, `links_are_never_followed` (dans git et hors git), `secrets_and_noise_are_left_out`, `limits_give_a_partial_index`, `a_missing_folder_gives_an_empty_index`.
-- [ ] Tests du cache : `an_index_only_serves_its_own_root`, `a_fresh_index_is_kept_and_a_slow_one_waits_ten_minutes`, `one_build_at_a_time`.
-- [ ] Commit `feat(dev): file and branch names of the project`.
+- [x] Tests dans des dossiers temporaires : `tracked_and_new_files_are_listed_ignored_ones_are_not`, `accented_names_are_whole`, `a_repository_inside_the_folder_is_found`, `a_folder_inside_a_repository_works`, `a_worktree_works` (`.git` est un fichier), `a_repository_without_commit_has_files_and_no_branch`, `without_git_the_folders_are_walked`, `a_repository_git_refuses_gives_nothing`, `links_are_never_followed` (dans git et hors git), `secrets_and_noise_are_left_out`, `limits_give_a_partial_index`, `a_missing_folder_gives_an_empty_index`.
+- [x] Tests du cache : `an_index_only_serves_its_own_root`, `a_fresh_index_is_kept_and_a_slow_one_waits_ten_minutes`, `one_build_at_a_time`.
+- [x] Commit `feat(dev): file and branch names of the project`.
 
 ### Tâche 3 : ce qui a été entendu
 **Files :** Create `src-tauri/src/project/heard.rs`.
 **Produit :** `pub struct Heard { pub name: String, pub said: String }` ; `pub fn heard(ix: &Index, transcription: &str) -> Vec<Heard>` (partie D).
-- [ ] Tests, avec les formes mesurées en B : `announced_names_are_found`, `a_said_extension_is_enough`, `several_names_in_one_dictation`, `a_cue_only_gives_its_kind`, `ordinary_words_are_left_alone`, `a_name_already_right_gives_nothing`, `twins_give_nothing`, `a_long_dictation_stays_fast` (20 000 noms).
-- [ ] Mesure sur la prose française du dépôt (`docs/`) avec les noms du dépôt : lire toutes les propositions, corriger les règles si une est fausse. Résultat en partie K.
-- [ ] Commit `feat(dev): names heard in a dictation`.
+- [x] Tests, avec les formes mesurées en B : `announced_names_are_found`, `a_said_extension_is_enough`, `several_names_in_one_dictation`, `a_cue_only_gives_its_kind`, `ordinary_words_are_left_alone`, `a_name_already_right_gives_nothing`, `twins_give_nothing`, `a_long_dictation_stays_fast` (20 000 noms).
+- [x] Mesure sur la prose française du dépôt (`docs/`) avec les noms du dépôt : lire toutes les propositions, corriger les règles si une est fausse. Résultat en partie K.
+- [x] Commit `feat(dev): names heard in a dictation`.
 
 ### Tâche 4 : brancher
 **Files :** Modify `project.rs`, `actions.rs` (`start`, `stop`), `context/mod.rs` et `context/windows.rs` (`window_title`), `settings.rs` (`project_names`), `tests/fixtures/app-settings.json`.
 **Produit :** `project::prepare(settings: &AppSettings)` (à l'appui, rend la main tout de suite) ; `project::hints(settings: &AppSettings, capture: &Capture, transcription: &str) -> Vec<String>` (`asr_context.rs (heard as "asr context")`).
-- [ ] Tests : `a_heard_name_becomes_a_hint`, `nothing_when_a_setting_or_the_field_forbids_it`, `another_window_forgets_the_terminal_folders`, `the_release_title_picks_the_project` (stockage lu à l'appui, titre du relâchement), `a_hint_reaches_the_rewrite_message`.
-- [ ] Indices ajoutés à `llm_context.terms` de la dictée seulement, et seulement si elle est reformulée : ni Polish, ni transformation, ni instruction vocale.
-- [ ] Journal : `project: 812 names in 140 ms, slow=false` ; `project: 2 names heard in 1 ms`.
-- [ ] Commit `feat(dev): project names reach the rewrite`.
+- [x] Tests : `a_heard_name_becomes_a_hint`, `nothing_when_a_setting_or_the_field_forbids_it`, `another_window_forgets_the_terminal_folders`, `the_release_title_picks_the_project` (stockage lu à l'appui, titre du relâchement), `a_hint_reaches_the_rewrite_message`.
+- [x] Indices ajoutés à `llm_context.terms` de la dictée seulement, et seulement si elle est reformulée : ni Polish, ni transformation, ni instruction vocale.
+- [x] Journal : `project: 812 names in 140 ms, slow=false` ; `project: 2 names heard in 1 ms`.
+- [x] Commit `feat(dev): project names reach the rewrite`.
 
 ### Tâche 5 : moins de bruit
 **Files :** Modify `context/mod.rs` (`extract_terms`), `context/windows.rs` (son appel), `learning_e2e_tests.rs` (appels).
-- [ ] Figer d'abord ce qui ne doit pas changer : les termes d'un éditeur et d'une page web restent les mêmes hors titre.
-- [ ] Tests : `a_terminal_gives_only_identifiers` (barre d'état inventée : `GPT-9.9-Sol`, `PM`, `Localiser` absents ; `asr_context.rs`, `compute_total` présents), `a_conversation_title_is_not_a_term`, `the_file_and_project_come_first` (page avec 30 libellés répétés), `the_app_name_is_not_a_term` (Cursor, Windsurf).
-- [ ] Commit `fix(context): terminal chrome and conversation titles are not vocabulary`.
+- [x] Figer d'abord ce qui ne doit pas changer : les termes d'un éditeur et d'une page web restent les mêmes hors titre.
+- [x] Tests : `a_terminal_gives_only_identifiers` (barre d'état inventée : `GPT-9.9-Sol`, `PM`, `Localiser` absents ; `asr_context.rs`, `compute_total` présents), `a_conversation_title_is_not_a_term`, `the_file_and_project_come_first` (page avec 30 libellés répétés), `the_app_name_is_not_a_term` (Cursor, Windsurf).
+- [x] Commit `fix(context): terminal chrome and conversation titles are not vocabulary`.
 
 ### Tâche 6 : réglage
 **Files :** Modify `project.rs` (commande `change_project_names_setting`), `lib.rs`, `src/bindings.ts`, `src/stores/settingsStore.ts`, `ContextPage.tsx`, traductions. Test Playwright.
-- [ ] Interrupteur « Noms du projet ouvert » sous « Envoyer le contexte », Windows seulement. Texte : « Dans VS Code et le terminal, lit les noms de fichiers et de branches du projet pour bien les écrire. Quelques noms partent avec la dictée ; jamais le contenu des fichiers. » Skill Impeccable.
-- [ ] Playwright : visible, bascule, commande envoyée, clavier seul.
-- [ ] Commit `feat(settings): project names can be turned off`.
+- [x] Interrupteur « Noms du projet ouvert » sous « Envoyer le contexte », Windows seulement. Texte : « Dans VS Code et le terminal, lit les noms de fichiers et de branches du projet pour bien les écrire. Quelques noms partent avec la dictée ; jamais le contenu des fichiers. » Skill Impeccable.
+- [x] Playwright : visible, bascule, commande envoyée, clavier seul.
+- [x] Commit `feat(settings): project names can be turned off`.
 
 ### Tâche 7 : revue et fusion
-- [ ] Revue Codex de chaque lot (1 et 2 ; 3 et 4 ; 5 et 6), puis de la branche entière. Chaque constat vérifié dans le code, corrigé avec un test ou écarté avec sa raison (partie K).
-- [ ] Essai réel sans rien toucher au bureau : `cargo test --lib project::live -- --ignored --nocapture` affiche des nombres (projet trouvé ou non, noms, durée) pour la fenêtre VS Code ouverte.
+- [x] Revue Codex de chaque lot (1 et 2 ; 3 et 4 ; 5 et 6), puis de la branche entière. Chaque constat vérifié dans le code, corrigé avec un test ou écarté avec sa raison (partie K).
+- [x] Essai réel sans rien toucher au bureau : `cargo test --lib project::live -- --ignored --nocapture` affiche des nombres (projet trouvé ou non, noms, durée) pour la fenêtre VS Code ouverte.
 - [ ] Tests complets, accord de l'orchestrateur, fusion dans `main`.
 
 ## I. Écarté
@@ -196,3 +196,20 @@ L'effet des indices sur la reformulation en ligne : la forme `(heard as "…")` 
 - *« Retirer le nettoyage des titres et du terminal »* : un titre de conversation part aujourd'hui comme vocabulaire à chaque dictée. Les tests figent tout le reste.
 - *« Retirer la lecture du répertoire des processus du terminal »* : sans elle, un agent lancé dans un terminal n'a jamais de projet. Une erreur y coûte peu, puisqu'un nom doit être annoncé.
 - *« Éteint par défaut »* et *« rien dans `context_terms` »* : seuls des noms que l'utilisateur vient de dire partent ou sont gardés.
+
+**Exécuté le 24/12.** Tests Rust : 905 réussis, 0 échec, 25 ignorés. Écran Contexte : 30 tests Playwright réussis. 16 comparaisons d'images de l'écran Apparence échouent, à l'identique sur `main` avant ce plan (images du 30/11 plus à jour).
+
+- **Essai sur le vrai projet ouvert dans VS Code** (nombres seulement) : projet trouvé, 978 fichiers et 4 branches en 0,17 s.
+- **Prose du dépôt** (2 003 lignes, 9 documents) : 3 propositions, dont 2 justes et 1 fausse (`test.rs` rapproché de `tests.rs`).
+- **Durée de la recherche**, compilée avec optimisation, 20 000 noms très proches : 13 ms par nom annoncé ; coupée à 50 ms.
+
+**Revues Codex du code** : lot 1, branche entière, dernières corrections. Corrigé, chaque fois avec un test : dossier portant le nom d'un profil VS Code ; « le fichier audio a disparu » ; extension `md` prise pour un mot ; fin de phrase et virgule ; dépôt refusé redemandé toutes les 30 s ; branche qui cachait un fichier du même nom ; verrou de construction rendu par un refus ; `Dockerfile` et `Notes.txt` perdus du titre ; recherche sans limite de temps ; index préparé pour une dictée sans reformulation. Écarté :
+
+| Constat | Pourquoi |
+|---|---|
+| git énumère le contenu d'une jonction avant que Handy le jette | Rien n'est gardé, 2 s au plus ; l'éviter demande de refaire les règles d'ignorance de git |
+| Ancienne invite après `cd B; claude`, onglet ouvert pendant la dictée, onglet d'administrateur illisible | Rare, et sans effet tant qu'aucun nom n'est annoncé |
+| Indice noté dans l'historique avec une consigne à l'ancien format `${output}` | L'écart existe déjà pour tous les termes ; le nom vient d'être dit |
+| Deux écritures de réglages au même instant | Vrai pour tous les réglages, avant ce plan |
+| Un dernier balayage peut dépasser les 50 ms | De 2 ms environ, avec 20 000 noms |
+| `vendor` suivi par git, « c sharp parser », tube git non borné | Niche |

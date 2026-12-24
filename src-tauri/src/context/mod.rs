@@ -711,8 +711,9 @@ fn editor_title(title: &str) -> Option<Vec<String>> {
     // A title said in words is a conversation's.
     let is_file = |t: &str| {
         !t.contains(' ')
-            || t.rsplit_once('.')
-                .is_some_and(|(_, ext)| CODE_EXTENSIONS.contains(&ext))
+            || t.rsplit_once('.').is_some_and(|(_, ext)| {
+                ext.starts_with(char::is_alphabetic) && ext.chars().all(char::is_alphanumeric)
+            })
     };
     let kept = parts.iter().enumerate().filter(|(i, t)| match i {
         0 => parts.len() == 1 || is_file(t),
@@ -1503,6 +1504,10 @@ mod tests {
             (
                 "build.gradle - quintavex - Cursor",
                 vec!["build.gradle", "quintavex"],
+            ),
+            (
+                "Notes Zorblax.txt - quintavex - Cursor",
+                vec!["Notes Zorblax.txt", "quintavex"],
             ),
             (
                 "Plan Zorblax.md - quintavex - Cursor",

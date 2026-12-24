@@ -205,9 +205,9 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str, budget: Duration) -> Vec<He
             }
             // "Le fichier audio": one everyday word says nothing, and keeps
             // "audio a…" from being the closest.
-            let ordinary = to == from + 1 && crate::lexicon::is_common(words[from].text);
+            let ordinary = || to == from + 1 && crate::lexicon::is_common(words[from].text);
             let name = closest(ix, &words[from..to], |n| n.kind == kind);
-            spans.extend(name.map(|(d, n)| (from, to, d, n.filter(|_| !ordinary))));
+            spans.extend(name.map(|(d, n)| (from, to, d, n.filter(|_| !ordinary()))));
         }
         keep(spans);
     }
