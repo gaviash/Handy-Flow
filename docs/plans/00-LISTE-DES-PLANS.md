@@ -23,7 +23,7 @@ Ordre d’implémentation proposé. Voir [le suivi](00-SUIVI.md) pour l’état 
 | 11 | Weaver : l'essentiel — **codé le 24/12, releases 0.3.11 et 0.3.12, voir `00-SUIVI.md`** (import et exemples écartés) | A3, W13 (brouillon, Tab, « déjà collé »), W28 à W31, W9, W39, V21 | 6, 8, 9 | 3,5 j |
 | 12 | Weaver : fil et panneau complet — **en pause le 24/12**, finition facultative, en dernier | W13 (propositions, résumé), W32 | 11 | 1,5 j |
 | 13 | Alerte « aucun son » pendant la dictée — **réduit le 24/12** (W15, W16, W34, W38, W26 et V2 écartés, raisons dans le plan) | V1 | — | quelques heures |
-| 14 | Gestes, insertion et reprise (plan rédigé) | A5, W14, W25, W41, W42, V3 (W17, W35 et W18 second essai écartés) | 8, 13 | 1 j |
+| 14 | Gestes, insertion et reprise — **en pause le 24/12**, raisons en haut du plan | A5, W14, W25, W41, W42, V3 (W17, W35 et W18 second essai écartés) | 8, 13 | 1 j |
 | 15 | Confort et interface (plan rédigé) | A6, W20, W22, W26 (recherche), W36 (W19, W21, W37, V12 écartés) | 11 | 1,5 j |
 
 ## Idées V : Wispr, absentes de la version 1

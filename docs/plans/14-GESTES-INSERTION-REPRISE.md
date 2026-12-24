@@ -1,5 +1,10 @@
 # Plan 14 : gestes, insertion et reprise (2026-11-25)
 
+> **En pause (décision du 24/12) : peu de gain pour un risque sur toutes les dictées.**
+> « Rétablir » après Échap servirait peu : sur 158 dictées en deux jours, 9 annulations, dont 8 de 2 à 7 s, aussi vite redites. Il faudrait toucher à l'annulation, commune à toutes les dictées, et garder un son que l'on a voulu jeter.
+> Le raccourci réactivé après une veille ou un verrouillage, et la touche restée enfoncée, sont déjà gérés par `handy-keys` 0.3.5. « Collé en partie » est sans objet. Le collage plus rapide passe au plan 8 (partie H).
+> À rouvrir si une longue dictée est perdue par un Échap involontaire ; le plan est alors à réécrire (partie J).
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Branchement (plan 16).** Collage dans `paste_tx`, un propriétaire unique pour l'audio annulé. Les points d'annulation sont ceux de `stop()`, de `transcribe_take` et du fil de collage (plan 16, lot 2). `transcribe_take` prend `samples` par valeur : pour rétablir une dictée annulée pendant l'appel API, rendre ce tampon dans `Take` (pas de copie en plus, un seul propriétaire), sous les contrôles de confidentialité de ce plan.

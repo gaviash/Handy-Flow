@@ -132,4 +132,6 @@ Un appel abandonné à l'échéance ou sans réponse a aussi sa ligne : `→ - a
 2. Écrire ici les chiffres et le diagnostic (décision 3). La reformulation passe maintenant par Claude Haiku 5.5, plus par Gemma : l'analyse porte sur le modèle utilisé.
 3. Classer les pistes et les décider avec Gavri. **Aucune n'est appliquée avant.**
 
+**Piste ajoutée le 24/12 (venue du plan 14) : raccourcir l'appui sur Ctrl+V.** `CHORD_HOLD_MS` (`paste_tx/mod.rs`) garde les touches enfoncées 100 ms. Le collage prend 118 ms sur un total de 2,0 s (médianes de 120 dictées), et le journal montre des lectures du presse-papiers 3 ms après l'appui : jusqu'à 0,1 s à gagner. Risque : certaines applications ratent un appui trop court, raison du réglage actuel. À essayer application par application avant tout changement.
+
 Premier indice avant la mesure (7 dictées des 23 et 24/12, reformulation à la seconde près) : ASR 0,65 s, reformulation environ 2 s, 3 s au plus.

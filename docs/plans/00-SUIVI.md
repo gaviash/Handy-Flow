@@ -32,7 +32,8 @@
 | **11 — Weaver, l'essentiel** | **Codé le 24/12, release 0.3.11, complété en 0.3.12 le même jour** après tes deux essais : page à part dans le menu, lecture dès l'appui, écran lu par l'OCR de Windows, tableaux, longs mails, journal complet. Ton mail avec un tableau est lu en entier (journal du 24/12, 19 h 37). **À essayer par toi** : Outlook, Teams, Slack. Voir les parties J, K et L du plan. |
 | **12 — Weaver complet** | **En pause (décision du 24/12).** Finition facultative, en tout dernier : peu de gain pour beaucoup de code, l'essentiel est déjà livré par le plan 11. |
 | **13 — Alerte « Micro muet »** | **Codé le 24/12 sur `feat/micro-sans-son`, pas encore publié.** Plan réduit à une seule partie : la pastille prévient pendant la dictée quand aucun son n'arrive. « Dernier mot » vérifié et écarté (aucune perte mesurée). **Essai réel à faire** (partie F du plan). |
-| 14 et 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
+| **14 — Gestes, insertion et reprise** | **En pause (décision du 24/12).** Peu d'annulations longues à l'usage, et le reste est déjà géré ou sans objet. Le collage plus rapide est à étudier avec le plan 8. |
+| 15 | **À faire.** Lire d'abord sa section **J** (26/11). |
 
 Prochain : **analyse du plan 8** à partir du 31/12 (assez de mesures), puis décision sur les gains de vitesse. Les plans suivants n'attendent pas cette analyse ; leurs passages sur `CleanGate.must_rewrite` ne valent plus (saut de reformulation abandonné, plan 8 partie G).
 
