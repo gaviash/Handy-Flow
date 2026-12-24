@@ -156,6 +156,18 @@ test("a long draft scrolls inside the card, and follows the writing", async ({
     await page.locator(".weaver-body").evaluate((el) => el.scrollTop),
   ).toBe(0);
   await expect(page.getByRole("button", { name: /close/ })).toBeInViewport();
+
+  // Back at the end, the writing is followed again.
+  await page
+    .locator(".weaver-body")
+    .evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await w.show({
+    ...READY,
+    phase: "writing",
+    text: `${text}\nsuite\n${text}\nfin du texte`,
+    tab: false,
+  });
+  await expect(page.getByText("fin du texte")).toBeInViewport();
 });
 
 test("everything stays reachable at 200 % zoom", async ({ page }) => {

@@ -52,7 +52,8 @@ export const WeaverPanel: React.FC = () => {
   const [shownTurn, setShownTurn] = useState<number | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
+  /** The body's height before the text that just came. */
+  const height = useRef(0);
 
   useEffect(() => {
     const stop = listen<WeaverState | null>("weaver-state", (e) =>
@@ -64,15 +65,17 @@ export const WeaverPanel: React.FC = () => {
   }, []);
 
   const phase = state?.phase;
-  useEffect(() => {
-    if (phase === "listening") follow.current = true;
-  }, [phase]);
-
-  // The text is followed as it comes, until the user scrolls up to read.
+  // The text is followed as it comes, until the user scrolls up to read. The
+  // position is read here: a scroll event comes a frame late.
   useEffect(() => {
     const el = body.current;
-    if (el && phase === "writing" && follow.current)
+    if (
+      el &&
+      phase === "writing" &&
+      height.current - el.scrollTop - el.clientHeight < 24
+    )
       el.scrollTop = el.scrollHeight;
+    height.current = el?.scrollHeight ?? 0;
   }, [state?.text, phase]);
 
   if (!state) return null;
@@ -144,15 +147,7 @@ export const WeaverPanel: React.FC = () => {
       )}
 
       {(showSent || text || state.remark) && (
-        <div
-          className="weaver-body"
-          ref={body}
-          onScroll={(e) => {
-            const el = e.currentTarget;
-            follow.current =
-              el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-          }}
-        >
+        <div className="weaver-body" ref={body}>
           {showSent ? (
             <pre className="weaver-sent">{state.sent}</pre>
           ) : (
