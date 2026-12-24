@@ -631,21 +631,23 @@ impl<'a> ChatCall<'a> {
         &mut self,
         response: reqwest::Response,
     ) -> Result<T, String> {
-        let bytes = response.bytes().await;
-        self.read("unreadable");
-        let bytes = bytes.map_err(|e| report_reqwest_error("Failed to parse API response", &e))?;
-        // serde_json's own words may quote the reply.
-        let reply = serde_json::from_slice(&bytes).map_err(|_| {
-            let details =
-                "Failed to parse API response (kind: decode): error decoding response body";
-            error!("{details}");
-            details.to_string()
-        })?;
-        self.ended = "";
-        if let Ok(all) = serde_json::from_slice::<Value>(&bytes) {
-            self.usage = usage_of(&all["usage"]);
-        }
-        Ok(reply)
+        let reply = match response.bytes().await {
+            Ok(bytes) => {
+                if let Ok(all) = serde_json::from_slice::<Value>(&bytes) {
+                    self.usage = usage_of(&all["usage"]);
+                }
+                // serde_json's own words may quote the reply.
+                serde_json::from_slice(&bytes).map_err(|_| {
+                    let details =
+                        "Failed to parse API response (kind: decode): error decoding response body";
+                    error!("{details}");
+                    details.to_string()
+                })
+            }
+            Err(e) => Err(report_reqwest_error("Failed to parse API response", &e)),
+        };
+        self.read(if reply.is_ok() { "" } else { "unreadable" });
+        reply
     }
 
     fn line(&self) -> String {
@@ -924,6 +926,8 @@ async fn send_anthropic_message(
     };
     let client = create_client(provider, &api_key)?;
     let request = |body: &AnthropicMessagesRequest| client.post(&url).json(body);
+    // Off sends no field.
+    let sent_level = sent_level.filter(|_| body.thinking.is_some());
     let mut call = ChatCall::new(provider, model, sent_level, sizes.0, sizes.1);
     let mut response = call
         .send(request(&body))
@@ -1501,6 +1505,14 @@ mod tests {
                 ]
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_level_that_sends_no_field_is_a_dash() {
+        lines();
+        let url = serve_one_response("200 OK", r#"{"content":[]}"#).await;
+        let _ = ask(&anthropic_format_provider(&url), Some(Reasoning::Off)).await;
+        assert!(lines()[0].contains(" reasoning=- "));
     }
 
     /// The slowest calls are the ones dropped at their deadline.

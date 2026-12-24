@@ -807,8 +807,8 @@ enum PostProcessOutcome {
     Rejected,
 }
 
-/// `by_fallback` is set when another model than the main one was asked last
-/// (timings only).
+/// `by_fallback` is set when the last call wasn't the main one: the secours
+/// (even set to the same model) or Groq's spare model. Timings only.
 async fn post_process_transcription(
     settings: &AppSettings,
     transcription: &str,
