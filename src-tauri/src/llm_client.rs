@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::collections::HashSet;
 use std::error::Error as StdError;
 use std::sync::{Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Serialize)]
 struct ChatMessage {
@@ -540,6 +540,159 @@ pub async fn send_chat_completion_with_schema(
     reply
 }
 
+/// The tokens a reply says it used; `None` when it doesn't say, or oddly.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Usage {
+    input: Option<u64>,
+    output: Option<u64>,
+    reasoning: Option<u64>,
+}
+
+/// Reads OpenAI's names, then Anthropic's.
+fn usage_of(usage: &Value) -> Usage {
+    let count = |names: [&str; 2]| names.iter().find_map(|n| usage.get(n)?.as_u64());
+    Usage {
+        input: count(["prompt_tokens", "input_tokens"]),
+        output: count(["completion_tokens", "output_tokens"]),
+        reasoning: usage
+            .pointer("/completion_tokens_details/reasoning_tokens")
+            .and_then(Value::as_u64),
+    }
+}
+
+/// One request to a chat model, timed (plan 8). Its line is written when it is
+/// dropped, so a call given up at its deadline has one too. Never any text.
+struct ChatCall<'a> {
+    provider: &'a str,
+    model: &'a str,
+    /// The level sent, if any.
+    reasoning: Option<Reasoning>,
+    system_bytes: usize,
+    user_bytes: usize,
+    started: Instant,
+    headers: Option<Duration>,
+    body: Option<Duration>,
+    usage: Usage,
+    status: Option<u16>,
+    /// How it ended, when the status doesn't say.
+    ended: &'static str,
+}
+
+impl<'a> ChatCall<'a> {
+    fn new(
+        provider: &'a PostProcessProvider,
+        model: &'a str,
+        reasoning: Option<Reasoning>,
+        system_bytes: usize,
+        user_bytes: usize,
+    ) -> Self {
+        Self {
+            provider: &provider.id,
+            model,
+            reasoning,
+            system_bytes,
+            user_bytes,
+            started: Instant::now(),
+            headers: None,
+            body: None,
+            usage: Usage::default(),
+            status: None,
+            ended: "abandoned",
+        }
+    }
+
+    async fn send(
+        &mut self,
+        request: reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, reqwest::Error> {
+        self.started = Instant::now();
+        let reply = request.send().await;
+        match &reply {
+            Ok(response) => {
+                self.headers = Some(self.started.elapsed());
+                self.status = Some(response.status().as_u16());
+            }
+            Err(_) => self.ended = "no_response",
+        }
+        reply
+    }
+
+    /// The body has been read, or couldn't be.
+    fn read(&mut self, ended: &'static str) {
+        self.body = self
+            .headers
+            .map(|h| self.started.elapsed().saturating_sub(h));
+        self.ended = ended;
+    }
+
+    /// Reads a success as `T`. The tokens are read apart, so nothing odd in
+    /// `usage` can fail a reply.
+    async fn reply<T: serde::de::DeserializeOwned>(
+        &mut self,
+        response: reqwest::Response,
+    ) -> Result<T, String> {
+        let reply = match response.bytes().await {
+            Ok(bytes) => {
+                if let Ok(all) = serde_json::from_slice::<Value>(&bytes) {
+                    self.usage = usage_of(&all["usage"]);
+                }
+                // serde_json's own words may quote the reply.
+                serde_json::from_slice(&bytes).map_err(|_| {
+                    let details =
+                        "Failed to parse API response (kind: decode): error decoding response body";
+                    error!("{details}");
+                    details.to_string()
+                })
+            }
+            Err(e) => Err(report_reqwest_error("Failed to parse API response", &e)),
+        };
+        self.read(if reply.is_ok() { "" } else { "unreadable" });
+        reply
+    }
+
+    fn line(&self) -> String {
+        let ms = |d: Option<Duration>| d.map_or("-".into(), |d| format!("{} ms", d.as_millis()));
+        let count = |n: Option<u64>| n.map_or("-".into(), |n| n.to_string());
+        let reasoning = self
+            .reasoning
+            .map_or("-".into(), |r| format!("{r:?}").to_lowercase());
+        let mut line = format!(
+            "chat call: {} {} reasoning={reasoning} sent system {} B, user {} B; headers {}, body {}; tokens in {} out {} reasoning {} → {}",
+            self.provider,
+            self.model,
+            self.system_bytes,
+            self.user_bytes,
+            ms(self.headers),
+            ms(self.body),
+            count(self.usage.input),
+            count(self.usage.output),
+            count(self.usage.reasoning),
+            count(self.status.map(u64::from)),
+        );
+        if !self.ended.is_empty() {
+            line += &format!(" {}", self.ended);
+        }
+        if matches!(self.ended, "abandoned" | "no_response") {
+            line += &format!(" after {} ms", self.started.elapsed().as_millis());
+        }
+        line
+    }
+}
+
+impl Drop for ChatCall<'_> {
+    fn drop(&mut self) {
+        let line = self.line();
+        info!("{line}");
+        #[cfg(test)]
+        CHAT_CALL_LINES.with_borrow_mut(|lines| lines.push(line));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static CHAT_CALL_LINES: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 async fn chat_with_schema(
     provider: &PostProcessProvider,
     api_key: String,
@@ -570,6 +723,11 @@ async fn chat_with_schema(
 
     let client = create_client(provider, &api_key)?;
 
+    let sizes = (
+        system_prompt.as_ref().map_or(0, String::len),
+        user_content.len(),
+    );
+
     // Build messages vector
     let mut messages = Vec::new();
 
@@ -599,8 +757,8 @@ async fn chat_with_schema(
 
     // An endpoint may reject "none" and accept a positive level, or vice versa.
     let key = format!("{}|{reasoning_level:?}", endpoint_key(provider, model));
-    let reasoning = reasoning_level
-        .filter(|_| !is_known_rejected(&key))
+    let sent_level = reasoning_level.filter(|_| !is_known_rejected(&key));
+    let reasoning = sent_level
         .map(|level| reasoning_params(provider, level, true))
         .unwrap_or_default();
 
@@ -612,10 +770,9 @@ async fn chat_with_schema(
         reasoning,
     };
 
-    let mut response = client
-        .post(&url)
-        .json(&request_body)
-        .send()
+    let mut call = ChatCall::new(provider, model, sent_level, sizes.0, sizes.1);
+    let mut response = call
+        .send(client.post(&url).json(&request_body))
         .await
         .map_err(|e| report_reqwest_error("HTTP request failed", &e))?;
     let mut status = response.status();
@@ -640,10 +797,10 @@ async fn chat_with_schema(
         );
 
         request_body.reasoning = ReasoningParams::default();
-        response = client
-            .post(&url)
-            .json(&request_body)
-            .send()
+        call.ended = "retry_without_reasoning";
+        call = ChatCall::new(provider, model, None, sizes.0, sizes.1);
+        response = call
+            .send(client.post(&url).json(&request_body))
             .await
             .map_err(|e| report_reqwest_error("HTTP retry failed", &e))?;
         status = response.status();
@@ -668,6 +825,7 @@ async fn chat_with_schema(
             .text()
             .await
             .unwrap_or_else(|e| report_reqwest_error("Failed to read API error response", &e));
+        call.read("");
         return Err(format!(
             "API request failed with status {}: {}",
             status,
@@ -675,10 +833,7 @@ async fn chat_with_schema(
         ));
     }
 
-    let completion: ChatCompletionResponse = response
-        .json()
-        .await
-        .map_err(|e| report_reqwest_error("Failed to parse API response", &e))?;
+    let completion: ChatCompletionResponse = call.reply(response).await?;
 
     let Some(choice) = completion.choices.into_iter().next() else {
         return Ok(None);
@@ -688,6 +843,7 @@ async fn chat_with_schema(
     // it would silently drop the end of the dictation (or, for structured
     // output, paste unparseable JSON).
     if choice.finish_reason.as_deref() == Some("length") {
+        call.ended = "truncated";
         return Err("Response was truncated at the provider's output token limit".to_string());
     }
 
@@ -754,10 +910,9 @@ async fn send_anthropic_message(
     );
 
     let cache_key = format!("{}|{reasoning_level:?}", endpoint_key(provider, model));
-    let (thinking, output_config, max_tokens) = anthropic_reasoning(
-        model,
-        reasoning_level.filter(|_| !is_known_rejected(&cache_key)),
-    );
+    let sent_level = reasoning_level.filter(|_| !is_known_rejected(&cache_key));
+    let (thinking, output_config, max_tokens) = anthropic_reasoning(model, sent_level);
+    let sizes = (system.as_ref().map_or(0, String::len), prompt.len());
     let mut body = AnthropicMessagesRequest {
         model: model.to_string(),
         max_tokens,
@@ -770,15 +925,22 @@ async fn send_anthropic_message(
         output_config,
     };
     let client = create_client(provider, &api_key)?;
-    let request = |body: &AnthropicMessagesRequest| client.post(&url).json(body).send();
-    let mut response = request(&body)
+    let request = |body: &AnthropicMessagesRequest| client.post(&url).json(body);
+    // Off sends no field.
+    let sent_level = sent_level.filter(|_| body.thinking.is_some());
+    let mut call = ChatCall::new(provider, model, sent_level, sizes.0, sizes.1);
+    let mut response = call
+        .send(request(&body))
         .await
         .map_err(|e| report_reqwest_error("HTTP request failed", &e))?;
     if matches!(response.status().as_u16(), 400 | 422) && body.thinking.is_some() {
         body.thinking = None;
         body.output_config = None;
         body.max_tokens = ANTHROPIC_MAX_TOKENS;
-        response = request(&body)
+        call.ended = "retry_without_reasoning";
+        call = ChatCall::new(provider, model, None, sizes.0, sizes.1);
+        response = call
+            .send(request(&body))
             .await
             .map_err(|e| report_reqwest_error("HTTP retry failed", &e))?;
         if response.status().is_success() {
@@ -798,6 +960,7 @@ async fn send_anthropic_message(
             .text()
             .await
             .unwrap_or_else(|e| report_reqwest_error("Failed to read API error response", &e));
+        call.read("");
         return Err(format!(
             "API request failed with status {}: {}",
             status,
@@ -805,14 +968,12 @@ async fn send_anthropic_message(
         ));
     }
 
-    let message: AnthropicMessagesResponse = response
-        .json()
-        .await
-        .map_err(|e| report_reqwest_error("Failed to parse API response", &e))?;
+    let message: AnthropicMessagesResponse = call.reply(response).await?;
 
     // A response cut off at the token budget is incomplete; pasting it would
     // silently drop the end of the dictation.
     if message.stop_reason.as_deref() == Some("max_tokens") {
+        call.ended = "truncated";
         return Err(format!(
             "Response was truncated at the {} token limit",
             ANTHROPIC_MAX_TOKENS
@@ -946,18 +1107,30 @@ mod tests {
     }
 
     async fn serve_one_response(status: &str, body: &str) -> String {
+        serve_responses(&[(status, body)]).await
+    }
+
+    /// Answers one request per response, in order.
+    async fn serve_responses(responses: &[(&str, &str)]) -> String {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        let response = format!(
-            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            body.len()
-        );
+        let responses: Vec<String> = responses
+            .iter()
+            .map(|(status, body)| {
+                format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            })
+            .collect();
 
         tokio::spawn(async move {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut request = [0_u8; 2048];
-            let _ = stream.read(&mut request).await.unwrap();
-            stream.write_all(response.as_bytes()).await.unwrap();
+            for response in responses {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0_u8; 2048];
+                let _ = stream.read(&mut request).await.unwrap();
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
         });
 
         format!("http://{address}")
@@ -1180,6 +1353,187 @@ mod tests {
                 reasoning_disable_params(&endpoint)
             );
         }
+    }
+
+    /// The chat call lines written since the last look, durations as `N`.
+    fn lines() -> Vec<String> {
+        let ms = regex::Regex::new(r"\d+ ms").unwrap();
+        CHAT_CALL_LINES
+            .take()
+            .iter()
+            .map(|l| ms.replace_all(l, "N ms").into_owned())
+            .collect()
+    }
+
+    async fn ask(
+        provider: &PostProcessProvider,
+        level: Option<Reasoning>,
+    ) -> Result<Option<String>, String> {
+        send_chat_completion_with_schema(
+            provider,
+            "secret-key".into(),
+            "test-model",
+            "my dictation".into(),
+            Some("my prompt".into()),
+            None,
+            level,
+        )
+        .await
+    }
+
+    #[test]
+    fn usage_is_read_for_openai_and_anthropic() {
+        let usage = |v: Value| usage_of(&v);
+        assert_eq!(
+            usage(serde_json::json!({
+                "prompt_tokens": 1200, "completion_tokens": 60,
+                "completion_tokens_details": {"reasoning_tokens": 40}
+            })),
+            Usage {
+                input: Some(1200),
+                output: Some(60),
+                reasoning: Some(40)
+            }
+        );
+        assert_eq!(
+            usage(serde_json::json!({"input_tokens": 900, "output_tokens": 50})),
+            Usage {
+                input: Some(900),
+                output: Some(50),
+                reasoning: None
+            }
+        );
+        // Anything else is unknown, never an error.
+        for odd in [
+            Value::Null,
+            serde_json::json!("none"),
+            serde_json::json!([1, 2]),
+            serde_json::json!({"prompt_tokens": "1200", "completion_tokens": -1,
+                               "completion_tokens_details": 3}),
+        ] {
+            assert_eq!(usage(odd), Usage::default());
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reply_parses_the_same_with_or_without_usage() {
+        for usage in [
+            "",
+            r#","usage":null"#,
+            r#","usage":"free""#,
+            r#","usage":{"prompt_tokens":"12","input_tokens":[]}"#,
+            r#","usage":{"prompt_tokens":12,"input_tokens":12}"#,
+            r#","usage":{"prompt_tokens":12},"usage":1"#,
+        ] {
+            let openai = format!(r#"{{"choices":[{{"message":{{"content":"Hi"}}}}]{usage}}}"#);
+            let url = serve_one_response("200 OK", &openai).await;
+            assert_eq!(
+                ask(&provider("custom", &url), None).await,
+                Ok(Some("Hi".into()))
+            );
+            let anthropic = format!(r#"{{"content":[{{"type":"text","text":"Hi"}}]{usage}}}"#);
+            let url = serve_one_response("200 OK", &anthropic).await;
+            assert_eq!(
+                ask(&anthropic_format_provider(&url), None).await,
+                Ok(Some("Hi".into()))
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_reply_fails_with_the_same_words() {
+        let url = serve_responses(&[("200 OK", "nope"); 3]).await;
+        let error = reqwest::get(&url)
+            .await
+            .unwrap()
+            .json::<ChatCompletionResponse>()
+            .await
+            .unwrap_err();
+        let words = Err(report_reqwest_error("Failed to parse API response", &error));
+        assert_eq!(ask(&provider("custom", &url), None).await, words);
+        assert_eq!(ask(&anthropic_format_provider(&url), None).await, words);
+    }
+
+    #[tokio::test]
+    async fn chat_call_line_holds_no_text() {
+        lines();
+        let body = r#"{"choices":[{"message":{"content":"the reply"}}],"usage":{"prompt_tokens":7,"completion_tokens":2}}"#;
+        let url = serve_one_response("200 OK", body).await;
+        ask(&provider("custom", &url), None).await.unwrap();
+        let url = serve_one_response("500 Oops", "my dictation, quoted").await;
+        ask(&provider("custom", &url), None).await.unwrap_err();
+        let url = serve_one_response("200 OK", "not json: my dictation").await;
+        ask(&provider("custom", &url), None).await.unwrap_err();
+        let sent = "chat call: custom test-model reasoning=- sent system 9 B, user 12 B;";
+        assert_eq!(
+            lines(),
+            [
+                format!("{sent} headers N ms, body N ms; tokens in 7 out 2 reasoning - → 200"),
+                format!("{sent} headers N ms, body N ms; tokens in - out - reasoning - → 500"),
+                format!(
+                    "{sent} headers N ms, body N ms; tokens in - out - reasoning - → 200 unreadable"
+                ),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_rejected_reasoning_retry_writes_two_lines() {
+        let rejected = ("400 Bad Request", r#"{"error":"no such field"}"#);
+        let openai = r#"{"choices":[{"message":{"content":"Hi"}}]}"#;
+        let anthropic = r#"{"content":[{"type":"text","text":"Hi"}],"usage":{"input_tokens":7,"output_tokens":2}}"#;
+        for (reply, tokens, format) in [
+            (openai, "in - out -", PostProcessApiFormat::OpenAi),
+            (anthropic, "in 7 out 2", PostProcessApiFormat::Anthropic),
+        ] {
+            lines();
+            let url = serve_responses(&[rejected, ("200 OK", reply)]).await;
+            let provider = PostProcessProvider {
+                api_format: format,
+                ..provider("custom", &url)
+            };
+            assert_eq!(
+                ask(&provider, Some(Reasoning::High)).await,
+                Ok(Some("Hi".into()))
+            );
+            let sent = "sent system 9 B, user 12 B; headers N ms";
+            assert_eq!(
+                lines(),
+                [
+                    format!("chat call: custom test-model reasoning=high {sent}, body -; tokens in - out - reasoning - → 400 retry_without_reasoning"),
+                    format!("chat call: custom test-model reasoning=- {sent}, body N ms; tokens {tokens} reasoning - → 200"),
+                ]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_level_that_sends_no_field_is_a_dash() {
+        lines();
+        let url = serve_one_response("200 OK", r#"{"content":[]}"#).await;
+        let _ = ask(&anthropic_format_provider(&url), Some(Reasoning::Off)).await;
+        assert!(lines()[0].contains(" reasoning=- "));
+    }
+
+    /// The slowest calls are the ones dropped at their deadline.
+    #[tokio::test]
+    async fn an_abandoned_or_unanswered_call_still_writes_its_line() {
+        lines();
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", silent.local_addr().unwrap());
+        let provider = provider("custom", &url);
+        let late = tokio::time::timeout(Duration::from_millis(200), ask(&provider, None)).await;
+        assert!(late.is_err());
+        drop(silent);
+        ask(&provider, None).await.unwrap_err();
+        let sent = "chat call: custom test-model reasoning=- sent system 9 B, user 12 B; headers -, body -; tokens in - out - reasoning -";
+        assert_eq!(
+            lines(),
+            [
+                format!("{sent} → - abandoned after N ms"),
+                format!("{sent} → - no_response after N ms"),
+            ]
+        );
     }
 
     #[tokio::test]
