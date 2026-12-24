@@ -1,17 +1,40 @@
 import { test, expect, type Page } from "@playwright/test";
 import { mockTauri } from "./fixtures/tauri-mock";
 
-/** Plan 11: Weaver's settings, on the Transformations page. */
+/** Plan 11: Weaver's own page, in the menu. */
 const open = async (page: Page, options = {}) => {
   const mock = await mockTauri(page, options);
   await page.goto("/");
-  await page
-    .getByRole("button", { name: "Transformations", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Weaver", exact: true }).click();
   return async (cmd: string) =>
     (await mock.calls()).filter((c) => c.cmd === cmd).map((c) => c.args);
 };
 const ADA = { about: "Ada, project manager", signature: "Ada" };
+
+test("Weaver has a page of its own, no longer among the transformations", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(
+    page.getByRole("heading", { name: "Weaver", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByText("Ctrl + Alt + W")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Transformations", exact: true })
+    .click();
+  await expect(
+    page.getByRole("heading", { name: "Transformations", level: 1 }),
+  ).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /^About me/ })).toHaveCount(0);
+});
+
+test("without a model, the page leads to Models", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Open Models" }).click();
+  await expect(
+    page.getByRole("heading", { name: "Models", level: 1 }),
+  ).toBeVisible();
+});
 
 test("who I am is saved, and shown again", async ({ page }) => {
   const sent = await open(page, {

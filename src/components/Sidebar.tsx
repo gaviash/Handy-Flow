@@ -7,6 +7,7 @@ import {
   History,
   House,
   Info,
+  PenLine,
   SlidersHorizontal,
   Sparkles,
   BookOpen,
@@ -27,6 +28,7 @@ import {
   VocabularySettings,
   ContextPage,
   TransformsPage,
+  WeaverPage,
 } from "./settings";
 
 export type SidebarSection = keyof typeof SECTIONS_CONFIG;
@@ -68,6 +70,13 @@ export const SECTIONS_CONFIG = {
     component: PostProcessingSettings,
     // Always shown: the page itself offers to turn the rewrite back on.
     enabled: () => true,
+  },
+  weaver: {
+    labelKey: "sidebar.weaver",
+    icon: PenLine,
+    component: WeaverPage,
+    // As its shortcut: only in the Windows build (settings.rs).
+    enabled: () => type() === "windows",
   },
   transforms: {
     labelKey: "sidebar.transforms",

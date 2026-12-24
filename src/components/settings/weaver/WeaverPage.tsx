@@ -5,6 +5,7 @@ import { SettingsGroup, ToggleSwitch } from "@/components/ui";
 import { Button } from "@/components/ui/Button";
 import { Textarea } from "@/components/ui/Textarea";
 import { useSettings } from "@/hooks/useSettings";
+import { RewriteStatus } from "../post-processing/RewriteStatus";
 import { ShortcutInput } from "../ShortcutInput";
 
 const k = (key: string) => `settings.weaver.${key}`;
@@ -12,23 +13,34 @@ const k = (key: string) => `settings.weaver.${key}`;
 const MAX = { about: 2000, signature: 500 };
 
 /** Weaver: its shortcut, what it may read, and who the user is. */
-export const WeaverSettings: React.FC = () => {
+export const WeaverPage: React.FC<{ onShowModels?: () => void }> = ({
+  onShowModels,
+}) => {
   const { t } = useTranslation();
   const { getSetting, updateSetting, isUpdating } = useSettings();
   return (
-    <SettingsGroup title={t(k("title"))}>
-      <ShortcutInput shortcutId="weaver" descriptionMode="inline" grouped />
-      <ToggleSwitch
-        checked={getSetting("weave_conversation") ?? false}
-        onChange={(on) => updateSetting("weave_conversation", on)}
-        isUpdating={isUpdating("weave_conversation")}
-        label={t(k("conversation"))}
-        description={t(k("conversationHelp"))}
-        descriptionMode="inline"
-        grouped
-      />
-      <AboutMe />
-    </SettingsGroup>
+    <div className="mx-auto w-full max-w-3xl space-y-5 pb-4">
+      <div className="space-y-2">
+        <h1 className="page-title">{t("sidebar.weaver")}</h1>
+        <p className="text-sm text-ink-2">{t(k("subtitle"))}</p>
+      </div>
+      <RewriteStatus onShowModels={onShowModels} />
+      <SettingsGroup>
+        <ShortcutInput shortcutId="weaver" descriptionMode="inline" grouped />
+        <ToggleSwitch
+          checked={getSetting("weave_conversation") ?? false}
+          onChange={(on) => updateSetting("weave_conversation", on)}
+          isUpdating={isUpdating("weave_conversation")}
+          label={t(k("conversation"))}
+          description={t(k("conversationHelp"))}
+          descriptionMode="inline"
+          grouped
+        />
+      </SettingsGroup>
+      <SettingsGroup>
+        <AboutMe />
+      </SettingsGroup>
+    </div>
   );
 };
 

@@ -10,6 +10,7 @@ export { AppearanceSettings } from "./appearance/AppearanceSettings";
 export { VocabularySettings } from "./vocabulary/VocabularySettings";
 export { ContextPage } from "./context/ContextPage";
 export { TransformsPage } from "./transforms/TransformsPage";
+export { WeaverPage } from "./weaver/WeaverPage";
 
 // Individual setting components
 export { MicrophoneSelector } from "./MicrophoneSelector";

@@ -24,6 +24,7 @@
     "label": "Sections",
     "vocabulary": "Vocabulary",
     "context": "Context",
+    "weaver": "Weaver",
     "transforms": "Transformations"
   },
   "onboarding": {
@@ -1625,7 +1626,7 @@
       "delete": "Delete this transformation"
     },
     "weaver": {
-      "title": "Weaver",
+      "subtitle": "Say what to write: Weaver drafts the whole text, and you read it before pasting.",
       "conversation": "Read the conversation you are answering",
       "conversationHelp": "Weaver sends it to your rewrite provider to write the answer. Excluded apps and sites are never read.",
       "aboutHelp": "Who you are, for Weaver only: your dictations never get it. Encrypted on this PC.",
@@ -1802,7 +1803,7 @@
       "none": "No context"
     },
     "unread": "I couldn't read the conversation. Select it and ask again for a closer answer.",
-    "consent": "May Weaver send the conversation you are answering to {{provider}}, now and from now on? You can change it in Context. Excluded apps and sites are never read.",
+    "consent": "May Weaver send the conversation you are answering to {{provider}}, now and from now on? You can change it on the Weaver page. Excluded apps and sites are never read.",
     "consentYes": "Allow",
     "consentNo": "Never",
     "clickField": "Draft ready. Click where to paste it.",

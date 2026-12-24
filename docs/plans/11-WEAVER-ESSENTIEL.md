@@ -225,3 +225,5 @@ Le brouillon est écrit **dans tous ces cas**. Seuls un champ mot de passe et un
 - Une salutation déjà tapée sans espace garde le saut de ligne du brouillon.
 
 Gardé, accepté par Codex : Tab dans un autre brouillon du même onglet quand Weaver est lancé depuis la page (l'utilisateur vient d'y cliquer et le panneau affiche « Tab ») ; une demande dont la reconnaissance échoue reste dans l'historique, comme une instruction vocale.
+
+**Page à part (24/12, demande de Gavri).** Weaver a sa propre entrée dans le menu, entre Amélioration et Transformations : modèle utilisé, raccourci, lecture de la conversation, « À propos de moi » et signature. La question du panneau renvoie à cette page (elle citait Contexte par erreur). Code : `src/components/settings/weaver/WeaverPage.tsx`.

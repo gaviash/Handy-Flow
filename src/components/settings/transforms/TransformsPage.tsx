@@ -1,9 +1,9 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
-import { StatusHeader, SubPage, useSubPage } from "@/components/ui";
+import { SubPage, useSubPage } from "@/components/ui";
 import { Button } from "../../ui/Button";
-import { useFeatureStatuses } from "../models/FeatureModelsCard";
+import { RewriteStatus } from "../post-processing/RewriteStatus";
 import {
   TransformCards,
   TransformEditor,
@@ -11,7 +11,6 @@ import {
   useTransformTitle,
   type TransformId,
 } from "../post-processing/TransformCards";
-import { WeaverSettings } from "./WeaverSettings";
 
 const k = (key: string) => `settings.transformsPage.${key}`;
 
@@ -23,11 +22,6 @@ export const TransformsPage: React.FC<{ onShowModels?: () => void }> = ({
   const { t } = useTranslation();
   const sub = useSubPage<TransformId>();
   const editing = useTransformTitle(sub.open ?? "polish");
-  // They use the rewrite's model, whether or not dictation is enhanced.
-  const rewrite = useFeatureStatuses().find((s) => s.feature === "Rewrite");
-  const ready =
-    !!rewrite?.provider_label &&
-    (!rewrite.problem || rewrite.problem === "RewriteOff");
   const title = t("sidebar.transforms");
   const free = useFreeSlot();
 
@@ -55,25 +49,8 @@ export const TransformsPage: React.FC<{ onShowModels?: () => void }> = ({
           {t(k("create"))}
         </Button>
       </div>
-      <StatusHeader
-        tone={ready ? "ok" : "warn"}
-        title={
-          ready
-            ? t(k("ready"), {
-                provider: rewrite?.provider_label,
-                model: rewrite?.model,
-              })
-            : t(k("setup"))
-        }
-      >
-        {!ready && (
-          <Button size="sm" variant="outline" onClick={onShowModels}>
-            {t("settings.enhancement.openModels")}
-          </Button>
-        )}
-      </StatusHeader>
+      <RewriteStatus onShowModels={onShowModels} />
       <TransformCards open={sub.show} cardRef={sub.cardRef} />
-      <WeaverSettings />
     </div>
   );
 };

@@ -32,6 +32,7 @@ import {
   ModelsSettings,
   VocabularySettings,
   TransformsPage,
+  WeaverPage,
 } from "./components/settings";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FileDropOverlay } from "./components/FileDropOverlay";
@@ -61,6 +62,7 @@ const PAGES_WITH_OWN_TITLE: SidebarSection[] = [
   "about",
   "models",
   "postprocessing",
+  "weaver",
   "transforms",
   "vocabulary",
   "context",
@@ -88,6 +90,8 @@ const renderSettingsContent = (
       <PostProcessingSettings onShowModels={() => onSectionChange("models")} />
     );
   }
+  if (section === "weaver")
+    return <WeaverPage onShowModels={() => onSectionChange("models")} />;
   if (section === "transforms")
     return <TransformsPage onShowModels={() => onSectionChange("models")} />;
   if (section === "vocabulary") {

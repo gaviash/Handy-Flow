@@ -24,6 +24,7 @@
     "label": "Sections",
     "vocabulary": "Vocabulaire",
     "context": "Contexte",
+    "weaver": "Weaver",
     "transforms": "Transformations"
   },
   "onboarding": {
@@ -1625,7 +1626,7 @@
       "delete": "Supprimer cette transformation"
     },
     "weaver": {
-      "title": "Weaver",
+      "subtitle": "Dites ce qu'il faut écrire : Weaver rédige le texte entier, que vous relisez avant de le coller.",
       "conversation": "Lire la conversation à laquelle vous répondez",
       "conversationHelp": "Weaver l'envoie à votre fournisseur de reformulation pour écrire la réponse. Les applications et sites exclus ne sont jamais lus.",
       "aboutHelp": "Qui vous êtes, pour Weaver seulement : vos dictées ne le reçoivent jamais. Chiffré sur ce PC.",
@@ -1802,7 +1803,7 @@
       "none": "Sans contexte"
     },
     "unread": "Je n'ai pas pu lire la conversation. Sélectionnez-la et recommencez pour une réponse plus juste.",
-    "consent": "Weaver peut-il envoyer à {{provider}} la conversation à laquelle vous répondez, maintenant et les prochaines fois ? Modifiable dans Contexte. Les applications et sites exclus ne sont jamais lus.",
+    "consent": "Weaver peut-il envoyer à {{provider}} la conversation à laquelle vous répondez, maintenant et les prochaines fois ? Modifiable dans la page Weaver. Les applications et sites exclus ne sont jamais lus.",
     "consentYes": "Autoriser",
     "consentNo": "Jamais",
     "clickField": "Brouillon prêt. Cliquez où le coller.",
