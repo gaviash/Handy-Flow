@@ -286,8 +286,8 @@ pub fn capture_with(
 
 /// Plan 11: Weaver's own look at the place, on the slow lane: a dictation's
 /// privacy check never waits behind it.
-pub fn capture_apart(apps: &[String], domains: &[String]) -> Capture {
-    capture_on(Lane::Thread, true, apps, domains, None).0
+pub fn capture_apart(read_context: bool, apps: &[String], domains: &[String]) -> Capture {
+    capture_on(Lane::Thread, read_context, apps, domains, None).0
 }
 
 /// Plan 2: the page walk at key press, on its own lane.

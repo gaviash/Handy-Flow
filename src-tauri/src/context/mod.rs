@@ -1273,7 +1273,7 @@ pub fn capture_with(
 }
 
 #[cfg(not(windows))]
-pub fn capture_apart(_apps: &[String], _domains: &[String]) -> Capture {
+pub fn capture_apart(_read_context: bool, _apps: &[String], _domains: &[String]) -> Capture {
     Capture::default()
 }
 

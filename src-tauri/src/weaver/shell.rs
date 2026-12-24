@@ -491,6 +491,17 @@ fn look(settings: &AppSettings, capture: Capture, turn: u32) -> Look {
             ..Default::default()
         };
     }
+    // Another tab of this window may come up at any time, an excluded one.
+    let still = || Place::of(&place_apart(settings)).same(&Place::of(&capture));
+    if !still() {
+        let refused = Some("the place changed before it was read");
+        note(turn, "read", || json!({ "not_read_because": refused }));
+        return Look {
+            capture,
+            refused,
+            ..Default::default()
+        };
+    }
     let (_, area) = crate::context::read_around(&capture, 1);
     let window = capture.window;
     let (tx, shown) = mpsc::channel();
@@ -506,9 +517,7 @@ fn look(settings: &AppSettings, capture: Capture, turn: u32) -> Look {
         Ok((read, took)) => (read, took.as_millis() as u64),
         Err(_) => (Err("too slow".to_string()), PATIENCE.as_millis() as u64),
     };
-    // Another tab of this window may have come up meanwhile, an excluded one.
-    let still = Place::of(&place_apart(settings)).same(&Place::of(&capture));
-    let screen = screen.and_then(|text| match still {
+    let screen = screen.and_then(|text| match still() {
         true => Ok(text),
         false => Err("the place changed while it was read".into()),
     });
@@ -561,7 +570,12 @@ pub fn look_now(app: &AppHandle) {
 }
 
 fn place_apart(settings: &AppSettings) -> Capture {
+    // Which place it is, no more, until reading is allowed.
+    let open = settings.context_enabled
+        && settings.context_send_enabled
+        && settings.weave_conversation == Some(true);
     crate::context::capture_apart(
+        open,
         &settings.context_excluded_apps,
         &settings.context_excluded_domains,
     )
