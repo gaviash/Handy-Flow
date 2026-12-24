@@ -1502,16 +1502,27 @@ impl ShortcutAction for TranscribeAction {
                 if self.weave {
                     crate::weaver::shell::look_now(app);
                 }
-                // Plan 2 (W3): the pill shows the destination's icon, and
-                // follows the foreground window until recording stops.
+                // While recording, the pill says when no sound comes in, and
+                // (Plan 2, W3) shows the foreground window's icon.
                 // Stop and Escape both change the capture generation: the
                 // follower ends with its dictation, and never speaks for the next.
-                if cfg!(windows) {
+                {
                     let (app_t, rm_t) = (app.clone(), Arc::clone(&rm));
-                    let generation = readiness.generation();
+                    let (generation, sound) = (readiness.generation(), readiness.sound());
                     std::thread::spawn(move || {
+                        let started = Instant::now();
+                        let mut silent = false;
                         let mut last = 0isize;
                         while rm_t.is_recording_readiness_current(generation) {
+                            let missing = sound.missing(started.elapsed());
+                            if missing != silent {
+                                silent = missing;
+                                debug!("No sound from the microphone: {missing}");
+                                let rm_e = Arc::clone(&rm_t);
+                                crate::overlay::emit_no_sound(&app_t, missing, move || {
+                                    rm_e.is_recording_readiness_current(generation)
+                                });
+                            }
                             if let Some(t) = crate::context::icon::target_if_changed(&mut last) {
                                 let rm_e = Arc::clone(&rm_t);
                                 crate::overlay::emit_dictation_target(&app_t, t, move || {

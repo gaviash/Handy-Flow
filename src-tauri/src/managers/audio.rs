@@ -450,11 +450,32 @@ fn open_microphone_on_channel(
 
 /* ──────────────────────────────────────────────────────────────── */
 
+/// How long a recording may go without any sound before the user is told.
+const NO_SOUND_AFTER: Duration = Duration::from_secs(5);
+
+/// Tells, while recording, whether the microphone sends anything.
+#[derive(Clone)]
+pub struct SoundCheck {
+    heard: Arc<AtomicBool>,
+    failed: Arc<AtomicBool>,
+}
+
+impl SoundCheck {
+    /// Nothing but exact zeros since the start, or a microphone that failed.
+    /// A pause after a first sound is never missing sound: noise-gated
+    /// microphones send zeros between words.
+    pub fn missing(&self, elapsed: Duration) -> bool {
+        self.failed.load(Ordering::Acquire)
+            || (elapsed >= NO_SOUND_AFTER && !self.heard.load(Ordering::Relaxed))
+    }
+}
+
 /// One recording session's first-sample notification. Waiting on this never
 /// blocks the shortcut coordinator: callers hand it to a dedicated worker.
 pub struct RecordingReadiness {
     receiver: mpsc::Receiver<()>,
     generation: u64,
+    sound: SoundCheck,
 }
 
 impl RecordingReadiness {
@@ -464,6 +485,10 @@ impl RecordingReadiness {
 
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+
+    pub fn sound(&self) -> SoundCheck {
+        self.sound.clone()
     }
 }
 
@@ -950,6 +975,9 @@ impl AudioRecordingManager {
         let mut is_recording = self.is_recording.lock().unwrap();
         if *is_recording {
             let _ = self.collect_recording(&microphone);
+            // Another microphone was picked mid-recording: this one's sound
+            // stops here, which `SoundCheck` tells the user.
+            microphone.failed.store(true, Ordering::Release);
             *is_recording = false;
         }
         if let Err(e) = microphone.recorder.close() {
@@ -992,8 +1020,8 @@ impl AudioRecordingManager {
                 // The recording and its detector are lost with the sink.
                 error!("Failed to stop recording: {e}");
                 self.last_input_silent.store(false, Ordering::Release);
-                self.last_recorder_failed
-                    .store(e.kind() != ErrorKind::NotRecording, Ordering::Release);
+                // `NotRecording` too: the microphone was changed mid-recording.
+                self.last_recorder_failed.store(true, Ordering::Release);
                 if e.kind() != ErrorKind::NotRecording {
                     microphone.failed.store(true, Ordering::Release);
                 }
@@ -1071,12 +1099,14 @@ impl AudioRecordingManager {
             }
 
             let (ready_tx, receiver) = mpsc::channel();
+            let heard = Arc::new(AtomicBool::new(false));
             let sink = CaptureSink::new(
                 self.lend_vad()?,
                 vad_policy,
                 Arc::clone(&self.on_levels),
                 Arc::clone(&self.on_audio),
                 ready_tx,
+                Arc::clone(&heard),
             );
 
             let recorder = self.recorder.lock().unwrap();
@@ -1098,6 +1128,10 @@ impl AudioRecordingManager {
                     return Ok(RecordingReadiness {
                         receiver,
                         generation,
+                        sound: SoundCheck {
+                            heard,
+                            failed: Arc::clone(&microphone.failed),
+                        },
                     });
                 }
                 Err(StartError { error, sink }) => {
@@ -1411,6 +1445,28 @@ mod tests {
             recording_notice_code(&anyhow::anyhow!("Already recording")),
             NoticeCode::RecordingFailed
         );
+    }
+
+    fn sound(heard: bool, failed: bool) -> SoundCheck {
+        SoundCheck {
+            heard: Arc::new(AtomicBool::new(heard)),
+            failed: Arc::new(AtomicBool::new(failed)),
+        }
+    }
+
+    #[test]
+    fn no_sound_is_missing_only_after_five_seconds() {
+        let ms = Duration::from_millis;
+        assert!(!sound(false, false).missing(ms(4_999)));
+        assert!(sound(false, false).missing(ms(5_000)));
+        // Once something was heard, a pause is only a pause.
+        assert!(!sound(true, false).missing(ms(60_000)));
+    }
+
+    #[test]
+    fn a_failed_microphone_is_missing_at_once() {
+        assert!(sound(false, true).missing(Duration::ZERO));
+        assert!(sound(true, true).missing(Duration::from_secs(60)));
     }
 
     #[test]

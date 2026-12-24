@@ -652,13 +652,13 @@ pub fn emit_recording_ready(app_handle: &AppHandle) {
     });
 }
 
-/// Plan 2 (W3): tells the overlay which app the dictation goes to. Queued on
-/// the main thread like show-overlay, so it never arrives before it.
-/// `current` is checked again on the main thread: a dictation stopped or
-/// cancelled meanwhile sends nothing.
-pub fn emit_dictation_target(
+/// Queued on the main thread like show-overlay, so it never arrives before it.
+/// `current` is checked again there: a dictation stopped or cancelled
+/// meanwhile sends nothing.
+fn emit_if_current<P: serde::Serialize + Clone + Send + 'static>(
     app_handle: &AppHandle,
-    target: crate::context::icon::DictationTarget,
+    event: &'static str,
+    payload: P,
     current: impl Fn() -> bool + Send + 'static,
 ) {
     if !OVERLAY_ENABLED.load(Ordering::Relaxed) {
@@ -667,9 +667,28 @@ pub fn emit_dictation_target(
     let handle = app_handle.clone();
     let _ = app_handle.run_on_main_thread(move || {
         if current() {
-            let _ = handle.emit_to("recording_overlay", "dictation-target", target);
+            let _ = handle.emit_to("recording_overlay", event, payload);
         }
     });
+}
+
+/// Plan 2 (W3): tells the overlay which app the dictation goes to.
+pub fn emit_dictation_target(
+    app_handle: &AppHandle,
+    target: crate::context::icon::DictationTarget,
+    current: impl Fn() -> bool + Send + 'static,
+) {
+    emit_if_current(app_handle, "dictation-target", target, current);
+}
+
+/// Tells the overlay that no sound comes in, or that it does again. Not a
+/// notice: the dictation goes on.
+pub fn emit_no_sound(
+    app_handle: &AppHandle,
+    missing: bool,
+    current: impl Fn() -> bool + Send + 'static,
+) {
+    emit_if_current(app_handle, "no-sound", missing, current);
 }
 
 /// Shows the recording overlay window with fade-in animation
