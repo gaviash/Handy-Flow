@@ -2,5 +2,6 @@
 //! conversation on screen when there is one. `prompt` builds the request,
 //! `reply` reads the answer as it streams.
 
+pub mod engine;
 pub mod prompt;
 pub mod reply;

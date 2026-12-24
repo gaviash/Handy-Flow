@@ -1,5 +1,8 @@
 //! The model's answer: `<texte titre="…">…</texte>`, then one remark at most.
 
+use once_cell::sync::Lazy;
+use regex::Regex;
+
 /// What can be shown of an answer, finished or not.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reply {
@@ -14,40 +17,52 @@ const OPEN: &str = "<texte";
 const CLOSE: &str = "</texte>";
 
 pub fn parse(stream_so_far: &str) -> Reply {
+    static TAG: Lazy<Regex> =
+        Lazy::new(|| Regex::new(r#"<texte(?:\s+titre="([^"]*)")?\s*>"#).expect("valid regex"));
+    // The start of a tag still coming, its title maybe open.
+    static COMING: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r#"<texte(?:\s+(?:t[a-z]*(?:=(?:"[^"]*"?)?)?)?)?\s*$"#).expect("valid regex")
+    });
     let s = stream_so_far.trim_start();
+    let s = match s {
+        _ if s.starts_with("<think>") => crate::actions::strip_think_block(s),
+        _ => s,
+    };
     if "<think>".starts_with(s) {
         return Reply::default();
     }
-    let s = crate::actions::strip_think_block(s);
-    let Some((before, rest)) = s.split_once(OPEN) else {
+    let hidden = |s: &str| {
+        let s = COMING.find(s).map_or(s, |m| &s[..m.start()]);
+        without_partial(s, OPEN).trim().to_string()
+    };
+    let Some(tag) = TAG.captures(s) else {
         return Reply {
-            remark: without_partial(s, OPEN).trim().to_string(),
+            remark: hidden(s),
             ..Default::default()
         };
     };
-    let Some((attributes, body)) = rest.split_once('>') else {
-        return Reply::default();
-    };
-    let title = attributes
-        .split_once("titre=\"")
-        .and_then(|(_, t)| t.split('"').next())
-        .map(|t| t.trim().to_string())
-        .filter(|t| !t.is_empty());
+    let whole = tag.get(0).expect("the match itself").range();
+    let body = &s[whole.end..];
     let (text, after) = match body.split_once(CLOSE) {
         Some((text, after)) => (text, Some(after)),
         None => (without_partial(body, CLOSE), None),
     };
-    let text = Some(text.trim().to_string()).filter(|t| !t.is_empty());
+    // The first line keeps its indent: it may be code.
+    let text = text.trim_start_matches(['\r', '\n']).trim_end();
+    let text = (!text.trim().is_empty()).then(|| text.to_string());
+    let complete = text.is_some() && after.is_some();
     let after = after.unwrap_or_default();
-    let after = after.split(OPEN).next().unwrap_or_default();
+    let after = TAG.find(after).map_or(after, |m| &after[..m.start()]);
     Reply {
-        complete: text.is_some() && body.contains(CLOSE),
-        title,
+        title: tag
+            .get(1)
+            .map(|t| t.as_str().trim().to_string())
+            .filter(|t| !t.is_empty()),
         text,
-        remark: [before.trim(), without_partial(after, OPEN).trim()]
-            .join(" ")
+        remark: format!("{} {}", s[..whole.start].trim(), hidden(after))
             .trim()
             .to_string(),
+        complete,
     }
 }
 
@@ -129,5 +144,33 @@ mod tests {
         let r = parse("<think>hmm</think><texte>Oui.</texte>");
         assert_eq!(r.text.as_deref(), Some("Oui."));
         assert_eq!(parse("<thi"), Reply::default());
+    }
+
+    // Codex, lot 1.
+
+    #[test]
+    fn only_our_tag_opens_a_text() {
+        assert!(!parse("<texte-exemple>Brouillon</texte>").complete);
+        let r = parse("<texte titre=\"A > B\">Bonjour</texte>");
+        assert_eq!(
+            (r.title.as_deref(), r.text.as_deref()),
+            (Some("A > B"), Some("Bonjour"))
+        );
+        assert_eq!(parse("<texte titre=\"A > B"), Reply::default());
+    }
+
+    #[test]
+    fn code_keeps_its_first_indent() {
+        assert_eq!(
+            parse("<texte>\n    if x:\n        y\n</texte>")
+                .text
+                .as_deref(),
+            Some("    if x:\n        y")
+        );
+    }
+
+    #[test]
+    fn a_second_thought_is_hidden_from_its_first_letter() {
+        assert_eq!(parse("<think>ok</think><thi"), Reply::default());
     }
 }
