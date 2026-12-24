@@ -86,7 +86,8 @@ Détail : `willow/12-v2.md`. Bugs déplacés au plan 0 : 1.1, 2.1, 3.3.
 **À corriger dans ce plan**
 - Marqueur « résumé jusqu'au tour N » : sans lui, le résumé se relance à chaque tour (B1, Willow).
 - Budget incohérent : 8 000 jetons ici contre ~4 000 au plan 11 (C1).
-- `thread_id` vient d'une recette du plan 9 qui ne le produit pas (C2) ; clé par titre fusionne des conversations (C3).
+- `thread_id` vient d'une recette du plan 9 qui ne le produit pas (C2) : confirmé le 24/12, utiliser le sujet et les auteurs de `Conversation` ; clé par titre fusionne des conversations (C3).
+- « Tout effacer » et l'interrupteur « Garder les fils » doivent dire et traiter aussi les lignes `kind = 'weaver'` de l'historique (plan 11), qui gardent consigne et brouillon.
 - Le collage reprendrait `auto_submit`, l'espace final et `Direct` (A3, plan 11).
 - `redact` fuit dans le brouillon (A5) ; aucun délai global sans flux (A7).
 **Améliorations retenues**
