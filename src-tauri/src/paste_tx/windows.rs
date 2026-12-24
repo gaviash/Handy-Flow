@@ -75,15 +75,20 @@ impl Kept {
     /// `None`: another app holds the clipboard.
     pub(crate) fn take() -> Option<Self> {
         let kept = Self::default();
-        let done = (0..5).any(|i| {
-            thread::sleep(Duration::from_millis(10 * i));
-            unsafe { snapshot_clipboard(None, &kept) }.is_ok()
-        });
+        let done = Self::insist(|| unsafe { snapshot_clipboard(None, &kept) }.is_ok());
         done.then_some(kept)
     }
 
     pub(crate) fn give_back(&self) {
-        unsafe { restore_snapshot(self) }
+        Self::insist(|| unsafe { restore_snapshot(self) });
+    }
+
+    /// Another app (the clipboard's history) holds it for a moment only.
+    fn insist(done: impl Fn() -> bool) -> bool {
+        (0..5).any(|i| {
+            thread::sleep(Duration::from_millis(10 * i));
+            done()
+        })
     }
 }
 
@@ -300,10 +305,10 @@ unsafe fn settle_clipboard(shared: &WinTxShared, keep_transcript: bool) {
 }
 
 /// Restores the snapshotted clipboard contents. Safe to call from any thread.
-unsafe fn restore_snapshot(kept: &Kept) {
+unsafe fn restore_snapshot(kept: &Kept) -> bool {
     if OpenClipboard(None).is_err() {
         warn!("[reliable-paste] could not open clipboard to restore");
-        return;
+        return false;
     }
     let _ = EmptyClipboard();
     if let Ok(formats) = kept.formats.lock() {
@@ -334,6 +339,7 @@ unsafe fn restore_snapshot(kept: &Kept) {
     }
     let _ = CloseClipboard();
     info!("[reliable-paste] restored previous clipboard");
+    true
 }
 
 unsafe fn snapshot_clipboard(hwnd: Option<HWND>, kept: &Kept) -> Result<(), String> {
@@ -686,7 +692,7 @@ pub(super) fn run(
     // Asked now: copying a heavy clipboard aside took a while.
     if !check() {
         // Losing the clipboard ends the worker, which then says nothing.
-        unsafe { restore_snapshot(&shared.kept) };
+        shared.kept.give_back();
         shared.state.lock().unwrap().injection_failed = true;
         return Err(crate::clipboard::MOVED.to_string());
     }
@@ -740,7 +746,33 @@ mod tests {
             CloseClipboard().unwrap();
         }
         assert!(Kept::take().unwrap().formats.lock().unwrap().is_empty());
+        // Held by another for a moment, as the clipboard's history does.
+        let (held, holds) = std::sync::mpsc::channel();
+        let other = thread::spawn(move || unsafe {
+            let (ex, style) = (WINDOW_EX_STYLE::default(), WINDOW_STYLE::default());
+            let message_only = Some(HWND_MESSAGE);
+            let window = CreateWindowExW(
+                ex,
+                w!("STATIC"),
+                w!(""),
+                style,
+                0,
+                0,
+                0,
+                0,
+                message_only,
+                None,
+                None,
+                None,
+            );
+            OpenClipboard(Some(window.unwrap())).unwrap();
+            held.send(()).unwrap();
+            thread::sleep(Duration::from_millis(25));
+            CloseClipboard().unwrap();
+        });
+        holds.recv().unwrap();
         kept.give_back();
+        other.join().unwrap();
         let back = Kept::take().unwrap();
         let back = back.formats.lock().unwrap();
         for (format, data) in formats {
