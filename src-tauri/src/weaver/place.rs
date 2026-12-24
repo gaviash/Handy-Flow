@@ -95,9 +95,10 @@ pub fn draft_settings(mut s: AppSettings, terminal: bool) -> AppSettings {
     s.clipboard_handling = ClipboardHandling::DontModify;
     s.paste_method = match s.paste_method {
         _ if terminal => PasteMethod::CtrlShiftV,
-        // Typing would send at each line break; no paste would lose the draft.
-        PasteMethod::Direct | PasteMethod::None => PasteMethod::CtrlV,
-        method => method,
+        method @ (PasteMethod::CtrlShiftV | PasteMethod::ShiftInsert) => method,
+        // Typing would send at each line break, a script may press Enter, and
+        // no paste would lose the draft.
+        _ => PasteMethod::CtrlV,
     };
     s
 }
@@ -254,7 +255,12 @@ mod tests {
 
     #[test]
     fn a_draft_paste_never_submits() {
-        for method in [PasteMethod::Direct, PasteMethod::None, PasteMethod::CtrlV] {
+        for method in [
+            PasteMethod::Direct,
+            PasteMethod::None,
+            PasteMethod::ExternalScript,
+            PasteMethod::CtrlV,
+        ] {
             let mut s = crate::settings::get_default_settings();
             s.paste_method = method;
             s.auto_submit = true;

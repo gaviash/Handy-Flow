@@ -12,7 +12,9 @@ mod uia;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{focused, foreground_window, read_thread, window_process, window_title};
+pub use windows::{
+    focused, foreground_window, read_thread, window_process, window_title, Focused,
+};
 
 /// The foreground window, its process and its title.
 #[cfg(windows)]
@@ -26,6 +28,7 @@ pub fn foreground() -> (isize, String, String) {
 pub struct Focused {
     pub window: isize,
     pub element: Vec<i32>,
+    pub writable: bool,
 }
 #[cfg(not(windows))]
 pub fn focused() -> Option<Focused> {

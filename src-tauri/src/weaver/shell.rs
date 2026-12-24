@@ -5,7 +5,7 @@ use super::engine::{Call, Effect, Engine, Event, Model, Phase, Reason};
 use super::place::{can_paste, draft_settings, mark, not_yet_typed, previous_for, Draft, Place};
 use super::prompt::{message, Ask, Target, PROMPT};
 use crate::context::conversation::{Conversation, Origin};
-use crate::context::{Capture, Content};
+use crate::context::{Capture, Content, Focused};
 use crate::features::{at_quota, feature_target, Feature, Reasoning};
 use crate::settings::{get_settings, AppSettings, ShortcutBinding};
 use once_cell::sync::Lazy;
@@ -51,6 +51,10 @@ struct State {
     replaces: String,
     request: String,
     question: String,
+    /// What the question is made from, made again for each call: the settings
+    /// may have changed.
+    conversation: Option<Conversation>,
+    previous: Option<String>,
     seen: Option<&'static str>,
     unread_reply: bool,
     ask_consent: Option<String>,
@@ -73,6 +77,8 @@ static STATE: Lazy<Mutex<State>> = Lazy::new(|| {
         replaces: String::new(),
         request: String::new(),
         question: String::new(),
+        conversation: None,
+        previous: None,
         seen: None,
         unread_reply: false,
         ask_consent: None,
@@ -92,6 +98,17 @@ fn lock() -> MutexGuard<'static, State> {
 }
 
 impl State {
+    /// Is this the draft's own field? Asked from the page itself, any field
+    /// to write in that was clicked since.
+    fn at(&self, f: &Focused) -> bool {
+        f.window == self.place.window
+            && if self.capture.on_page {
+                f.writable
+            } else {
+                f.element == self.place.element
+            }
+    }
+
     fn shown(&self) -> Option<Shown> {
         let (phase, reason) = match self.engine.phase {
             Phase::Closed => return None,
@@ -151,15 +168,16 @@ fn apply(app: &AppHandle, event: Event) {
                     call.abort();
                 }
             }
-            Effect::Ask(call) => s.call = Some(ask(app, call, s.question.clone())),
+            Effect::Ask(call) => s.call = Some(ask(app, call)),
             Effect::Paste(text) => paste = Some(text),
         }
     }
     let phase = s.engine.phase;
+    let mut kept = None;
     if phase != before {
         s.since = Instant::now();
         if phase == Phase::Ready {
-            finish(app, &mut s);
+            kept = finish(&mut s);
         }
     } else if streaming && s.emitted.elapsed() < Duration::from_millis(33) {
         return;
@@ -171,16 +189,24 @@ fn apply(app: &AppHandle, event: Event) {
     if phase != before {
         keys(app);
     }
+    if let Some((request, text, label)) = kept {
+        // On its own: the disk may be slow, and a dictation reads the state.
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let history = app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>();
+            if let Err(e) = history.save_weaver(request, text, label) {
+                log::error!("Failed to save the draft to history: {e}");
+            }
+        });
+    }
     if let Some(text) = paste {
         paste_draft(app, text);
     }
 }
 
 /// The text is whole: the last touches, and what is kept of it.
-fn finish(app: &AppHandle, s: &mut State) {
-    let Some(text) = s.engine.reply.text.clone() else {
-        return;
-    };
+fn finish(s: &mut State) -> Option<(String, String, String)> {
+    let text = s.engine.reply.text.clone()?;
     let text = crate::actions::strip_invisible_chars(&text);
     let code = s.capture.content == Some(Content::Code);
     let text = if code || !s.replaces.is_empty() {
@@ -195,11 +221,8 @@ fn finish(app: &AppHandle, s: &mut State) {
         mark: s.mark,
         at: chrono::Utc::now().timestamp(),
     });
-    let history = app.state::<std::sync::Arc<crate::managers::history::HistoryManager>>();
     let label = crate::context::app_label(&s.capture);
-    if let Err(e) = history.save_weaver(s.request.clone(), text, label) {
-        log::error!("Failed to save the draft to history: {e}");
-    }
+    Some((s.request.clone(), text, label))
 }
 
 fn target(settings: &AppSettings, model: Model) -> Option<crate::features::Target> {
@@ -214,10 +237,46 @@ fn target(settings: &AppSettings, model: Model) -> Option<crate::features::Targe
     }
 }
 
-fn ask(app: &AppHandle, call: Call, question: String) -> tauri::async_runtime::JoinHandle<()> {
+fn ask(app: &AppHandle, call: Call) -> tauri::async_runtime::JoinHandle<()> {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let settings = get_settings(&app);
+        let (capture, request, selection, conversation, previous) = {
+            let s = lock();
+            (
+                s.capture.clone(),
+                s.request.clone(),
+                s.replaces.clone(),
+                s.conversation.clone(),
+                s.previous.clone(),
+            )
+        };
+        if crate::context::is_excluded(
+            &capture.process,
+            capture.host.as_deref(),
+            &settings.context_excluded_apps,
+            &settings.context_excluded_domains,
+        ) {
+            return apply(&app, Event::Broken(call, Reason::Private));
+        }
+        let question = question(
+            &app,
+            &settings,
+            &capture,
+            &request,
+            &selection,
+            conversation
+                .as_ref()
+                .filter(|_| wants_thread(&settings, &capture)),
+            previous.as_deref(),
+        );
+        {
+            let mut s = lock();
+            if s.engine.turn_now() != call.turn {
+                return;
+            }
+            s.question = question.clone();
+        }
         let Some((provider, key, model, _)) = target(&settings, call.model) else {
             return apply(&app, Event::Broken(call, Reason::Provider));
         };
@@ -265,6 +324,7 @@ pub fn press(app: &AppHandle) {
         s.place = Place::of(&s.capture);
         (s.request, s.question, s.replaces) = Default::default();
         (s.seen, s.ask_consent, s.pasted_at) = Default::default();
+        (s.conversation, s.previous) = Default::default();
         s.unread_reply = false;
         s.here = false;
     }
@@ -363,11 +423,10 @@ impl Hearing {
             let (app, capture) = (app.clone(), capture.clone());
             let here = Place::of(&capture);
             tauri::async_runtime::spawn_blocking(move || {
-                let still = crate::context::focused()
-                    .is_some_and(|f| f.window == here.window && f.element == here.element);
-                still
-                    .then(|| crate::actions::transformable_selection(&app, &capture))
-                    .flatten()
+                crate::actions::transformable_selection(&app, &capture, || {
+                    crate::context::focused()
+                        .is_some_and(|f| f.window == here.window && f.element == here.element)
+                })
             })
             .await
             .ok()
@@ -383,15 +442,7 @@ impl Hearing {
             let place = Place::of(&capture);
             let known = mark(conversation.as_ref());
             let now = chrono::Utc::now().timestamp();
-            let question = question(
-                &app,
-                &settings,
-                &capture,
-                &request,
-                &selection,
-                conversation.as_ref(),
-                previous_for(s.draft.as_ref(), &place, known, now),
-            );
+            let previous = previous_for(s.draft.as_ref(), &place, known, now).map(str::to_string);
             let field_read = settings.context_enabled
                 && settings.context_send_enabled
                 && capture
@@ -419,7 +470,8 @@ impl Hearing {
             s.mark = known;
             s.place = place;
             s.capture = capture;
-            s.question = question;
+            s.conversation = conversation;
+            s.previous = previous;
         }
         apply(&app, Event::Heard(turn));
     }
@@ -501,27 +553,23 @@ fn watch(app: &AppHandle) {
                 }
                 lock().watched = true;
             }
-            Phase::Writing => {
-                apply(&app, Event::Tick);
-                // The recorder may have let Escape go since.
-                keys(&app);
-            }
             Phase::Pasted if lock().since.elapsed() > Duration::from_millis(2_500) => escape(&app),
-            Phase::Ready | Phase::Failed(_) => {
+            Phase::Writing | Phase::Ready | Phase::Failed(_) => {
+                if phase == Phase::Writing {
+                    apply(&app, Event::Tick);
+                }
                 let focused = crate::context::focused();
                 let mut s = lock();
-                let here = s.since.elapsed() < HELD
-                    && focused.is_some_and(|f| {
-                        f.window == s.place.window
-                            && (s.capture.on_page || f.element == s.place.element)
-                    });
-                if here != s.here {
-                    s.here = here;
-                    let shown = s.shown();
-                    drop(s);
+                let here = s.since.elapsed() < HELD && focused.is_some_and(|f| s.at(&f));
+                let changed = here != s.here;
+                s.here = here;
+                let shown = changed.then(|| s.shown());
+                drop(s);
+                if let Some(shown) = shown {
                     show(&app, shown);
-                    keys(&app);
                 }
+                // Even unchanged: the recorder may have let Escape go since.
+                keys(&app);
             }
             _ => {}
         }
@@ -538,10 +586,11 @@ fn keys(app: &AppHandle) {
         let want = {
             let s = lock();
             let close = match s.engine.phase {
-                // The recorder has its own Escape while it listens.
-                Phase::Closed | Phase::Listening | Phase::Pasted => false,
-                Phase::Reading | Phase::Writing => !crate::shortcut::is_cancel_requested(),
-                Phase::Ready | Phase::Failed(_) => s.here,
+                // The recorder has its own Escape until the speech is known.
+                Phase::Closed | Phase::Listening | Phase::Reading | Phase::Pasted => false,
+                Phase::Writing | Phase::Ready | Phase::Failed(_) => {
+                    s.here && !crate::shortcut::is_cancel_requested()
+                }
             };
             [s.engine.wants_tab(s.here), close]
         };
@@ -585,15 +634,13 @@ pub fn key(app: &AppHandle, id: &str, pressed: bool) -> bool {
         let (app, close) = (app.clone(), id == CLOSE_KEY);
         std::thread::spawn(move || {
             if close {
+                // Pressed just as a dictation took the floor: it is for it.
+                if crate::shortcut::is_cancel_requested() {
+                    return crate::utils::cancel_current_operation(&app);
+                }
                 return escape(&app);
             }
-            let here = {
-                let place = lock().place.clone();
-                let page = lock().capture.on_page;
-                crate::context::focused().is_some_and(|f| {
-                    f.window == place.window && (page || f.element == place.element)
-                })
-            };
+            let here = crate::context::focused().is_some_and(|f| lock().at(&f));
             apply(&app, Event::Tab { here });
             if !here {
                 // Caught between two looks at the focus: it was the app's.
@@ -610,9 +657,10 @@ pub fn key(app: &AppHandle, id: &str, pressed: bool) -> bool {
 fn paste_draft(app: &AppHandle, text: String) {
     let app = app.clone();
     std::thread::spawn(move || {
-        let (mut place, on_page, replaces, terminal, before) = {
+        let (turn, mut place, on_page, replaces, terminal, before) = {
             let s = lock();
             (
+                s.engine.turn_now(),
                 s.place.clone(),
                 s.capture.on_page,
                 s.replaces.clone(),
@@ -638,7 +686,11 @@ fn paste_draft(app: &AppHandle, text: String) {
         let selected = match seen {
             Some(s) if !s.is_empty() || replaces.is_empty() => s,
             _ if replaces.is_empty() => String::new(),
-            _ => crate::actions::transformable_selection(&app, &now).unwrap_or_default(),
+            _ => crate::actions::transformable_selection(&app, &now, || {
+                crate::context::focused()
+                    .is_some_and(|f| f.window == now.window && f.element == now.element)
+            })
+            .unwrap_or_default(),
         };
         let allowed = can_paste(&place, &replaces, &now, &selected);
         let typed = now.field.as_ref().filter(|f| f.caret_known);
@@ -650,8 +702,9 @@ fn paste_draft(app: &AppHandle, text: String) {
             let still = {
                 let (window, element) = (now.window, now.element.clone());
                 move || {
-                    crate::context::focused()
-                        .is_some_and(|f| f.window == window && f.element == element)
+                    lock().engine.turn_now() == turn
+                        && crate::context::focused()
+                            .is_some_and(|f| f.window == window && f.element == element)
                 }
             };
             crate::clipboard::paste_draft(
@@ -757,10 +810,11 @@ pub fn weaver_ready(app: AppHandle) {
 
 #[tauri::command]
 #[specta::specta]
-pub fn weaver_copy(app: AppHandle) {
+pub async fn weaver_copy(app: AppHandle) {
     let text = lock().engine.reply.text.clone();
     if let Some(text) = text {
-        crate::clipboard::copy_private(&app, &text);
+        let copy = move || crate::clipboard::copy_private(&app, &text);
+        let _ = tauri::async_runtime::spawn_blocking(copy).await;
     }
 }
 

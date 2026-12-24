@@ -21,7 +21,7 @@ use crate::utils::{is_gnome_wayland, is_kde_wayland, is_wayland};
 // shortcut: VS Code copies the whole line when nothing is selected, so Polish
 // without a selection there polishes that line; detect it if users hit it.
 #[cfg(windows)]
-pub fn copy_selection(app_handle: &AppHandle) -> Option<String> {
+pub fn copy_selection(app_handle: &AppHandle, check: impl Fn() -> bool) -> Option<String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     // The shortcut's own Alt/Shift would turn Ctrl+C into another chord.
     let held = || {
@@ -36,6 +36,10 @@ pub fn copy_selection(app_handle: &AppHandle) -> Option<String> {
         std::thread::sleep(Duration::from_millis(20));
     }
     let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    // After both waits: the window may have changed.
+    if !check() {
+        return None;
+    }
     let clipboard = app_handle.clipboard();
     let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
     let saved_image = if saved_text.is_none() {
@@ -991,14 +995,14 @@ fn sends_keys(paste_method: PasteMethod) -> bool {
 /// thread: it sleeps between steps (input injection hops via `with_enigo`).
 pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
     let settings = get_settings(&app_handle);
-    paste_with(text, app_handle, settings)
+    paste_with(text, app_handle, settings, || true)
 }
 
 /// The junction rules already chose the spaces: no extra trailing one.
 pub fn paste_spaced(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
     let mut settings = get_settings(&app_handle);
     settings.append_trailing_space = false;
-    paste_with(text, app_handle, settings)
+    paste_with(text, app_handle, settings, || true)
 }
 
 /// Plan 11: pastes a draft, if `check` still holds once it is its turn.
@@ -1008,17 +1012,13 @@ pub fn paste_draft(
     settings: AppSettings,
     check: impl FnOnce() -> bool,
 ) -> Result<PasteOutcome, String> {
-    {
-        let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
-    }
-    if !check() {
-        return Err("The focus has moved".to_string());
-    }
-    paste_with(text, app_handle, settings)
+    paste_with(text, app_handle, settings, check)
 }
 
-/// Copies a text and keeps it out of the clipboard's history.
+/// Copies a text and keeps it out of the clipboard's history. Waits for a
+/// paste in progress, so never on the main thread.
 pub fn copy_private(app_handle: &AppHandle, text: &str) {
+    let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     match write_text_to_clipboard(app_handle, text) {
         Ok(()) => {
             #[cfg(target_os = "windows")]
@@ -1044,7 +1044,7 @@ pub fn press_tab(app_handle: &AppHandle) {
 /// clipboard, whatever the clipboard setting.
 pub fn paste_secret(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
     let settings = secret_settings(get_settings(&app_handle));
-    paste_with(text, app_handle, settings)
+    paste_with(text, app_handle, settings, || true)
 }
 
 fn secret_settings(mut settings: AppSettings) -> AppSettings {
@@ -1058,8 +1058,12 @@ fn paste_with(
     text: String,
     app_handle: AppHandle,
     settings: AppSettings,
+    check: impl FnOnce() -> bool,
 ) -> Result<PasteOutcome, String> {
     let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    if !check() {
+        return Err("The focus has moved".to_string());
+    }
 
     // Windows drops the keystrokes Handy sends to an elevated window and may
     // not say so, so ask before pasting instead of trusting the result. The

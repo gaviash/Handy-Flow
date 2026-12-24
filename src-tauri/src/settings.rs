@@ -1713,13 +1713,7 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
 
     if let Some(value) = &stored {
         updated |= apply_settings_migrations(&mut settings, value);
-        for (key, value) in get_default_settings().bindings {
-            if let std::collections::hash_map::Entry::Vacant(entry) = settings.bindings.entry(key) {
-                debug!("Adding missing binding: {}", entry.key());
-                entry.insert(value);
-                updated = true;
-            }
-        }
+        updated |= add_missing_bindings(&mut settings);
     }
     updated |= ensure_post_process_defaults(&mut settings);
     // A vault read failure must not freeze an incorrect automatic choice.
@@ -1784,6 +1778,30 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
         );
         get_default_settings()
     })
+}
+
+/// Shortcuts newer than these settings. One whose keys the user already gave
+/// to something else comes without any: theirs must not stop working.
+fn add_missing_bindings(settings: &mut AppSettings) -> bool {
+    let taken: std::collections::HashSet<String> = settings
+        .bindings
+        .values()
+        .map(|b| b.current_binding.to_lowercase())
+        .collect();
+    let mut added = false;
+    for (key, value) in get_default_settings().bindings {
+        if settings.bindings.contains_key(&key) {
+            continue;
+        }
+        debug!("Adding missing binding: {key}");
+        let mut value = value;
+        if taken.contains(&value.current_binding.to_lowercase()) {
+            value.current_binding.clear();
+        }
+        settings.bindings.insert(key, value);
+        added = true;
+    }
+    added
 }
 
 fn apply_settings_migrations(
@@ -3147,6 +3165,21 @@ mod tests {
         let out = format!("{:?}", map);
         assert!(!out.contains("secret"));
         assert!(out.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn a_new_shortcut_never_takes_keys_in_use() {
+        let mut s = get_default_settings();
+        s.bindings.remove("weaver");
+        s.bindings.get_mut("transcribe").unwrap().current_binding = "Ctrl+Alt+W".into();
+        assert!(add_missing_bindings(&mut s));
+        assert_eq!(s.bindings["weaver"].current_binding, "");
+        assert_eq!(s.bindings["transcribe"].current_binding, "Ctrl+Alt+W");
+        assert!(!add_missing_bindings(&mut s));
+        let mut free = get_default_settings();
+        free.bindings.remove("weaver");
+        add_missing_bindings(&mut free);
+        assert_eq!(free.bindings["weaver"].current_binding, "ctrl+alt+w");
     }
 
     #[test]

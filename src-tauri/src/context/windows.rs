@@ -377,6 +377,15 @@ fn read(
             cap.terminal = terminal;
             cap.excluded = is_excluded(&cap.process, cap.host.as_deref(), apps, domains);
         }
+        // Which field it is, even when nothing in it may be read: Weaver pastes
+        // back there.
+        if let Some(f) = focused.as_ref().filter(|_| here && !cap.sensitive) {
+            cap.element = runtime_id(f);
+            cap.field_label = bstr(f.CurrentName());
+            cap.on_page = f
+                .CurrentControlType()
+                .is_ok_and(|t| t == UIA_DocumentControlTypeId);
+        }
         if cap.sensitive || cap.excluded || !read_context {
             return (cap, None);
         }
@@ -386,12 +395,7 @@ fn read(
             return (cap, None);
         };
         cap.field = read_field(&focused);
-        let element = runtime_id(&focused);
-        cap.element = element.clone();
-        cap.field_label = bstr(focused.CurrentName());
-        cap.on_page = focused
-            .CurrentControlType()
-            .is_ok_and(|t| t == UIA_DocumentControlTypeId);
+        let element = cap.element.clone();
         let mut texts = match reuse {
             Some(p) if p.holds_for(hwnd, &element) => {
                 log::debug!("Context: page read at key press reused");
@@ -468,14 +472,27 @@ const THREAD_LIMITS: super::conversation::Limits = super::conversation::Limits {
 pub struct Focused {
     pub window: isize,
     pub element: Vec<i32>,
+    /// A field to write a text in: no search box, no password.
+    pub writable: bool,
 }
 
 pub fn focused() -> Option<Focused> {
     let window = foreground_window()?;
     run_on(Lane::Thread, Duration::from_millis(400), move |a| {
         // SAFETY: plain queries on live COM interfaces, on the worker thread.
-        let element = unsafe { runtime_id(&a.GetFocusedElement().ok()?) };
-        Some(Focused { window, element })
+        unsafe {
+            let el = a.GetFocusedElement().ok()?;
+            let edit = el
+                .CurrentControlType()
+                .is_ok_and(|t| t == UIA_EditControlTypeId);
+            let search = ["searchbox", "combobox"].contains(&bstr(el.CurrentAriaRole()).as_str());
+            let password = !el.CurrentIsPassword().is_ok_and(|b| !b.as_bool());
+            Some(Focused {
+                window,
+                element: runtime_id(&el),
+                writable: edit && !search && !password,
+            })
+        }
     })
     .flatten()
 }
