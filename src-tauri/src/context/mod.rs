@@ -5,6 +5,7 @@
 pub mod conversation;
 pub mod icon;
 pub mod session;
+pub mod sites;
 #[cfg(windows)]
 mod windows;
 
