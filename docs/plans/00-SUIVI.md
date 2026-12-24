@@ -27,12 +27,22 @@
 | **17 — Capacités des fournisseurs, puis Claude** | **Exécuté le 20/12, fusionné dans `main`, release 0.3.9 installée.** Règles des fournisseurs réunies dans `providers.rs` (aucun changement de comportement, figé par un test écrit avant), puis Claude (format Anthropic) ouvert au validateur, à son secours et au secours du juge, jamais sans choix explicite. 848 tests Rust, chaque partie relue par Codex Sol. Reste, avec ton accord (coût API) : mesurer le juge et le validateur sur Claude Haiku 5.5 et Sonnet 5.5. Voir `17-CAPACITES-FOURNISSEURS.md`. |
 | **7 — Retouche vocale** | **Abandonné le 04/12 (ta décision).** Seul apport : retoucher la dernière dictée sans la sélectionner ; l'instruction vocale, Polish et les transformations existent déjà avec une sélection. Gain d'un geste pour 1,5 à 2 j de code fragile (sélection UI Automation, Windows seulement) : règle valeur/coût. Fichier du plan supprimé le 04/12 ; ses versions restent dans l'historique git. |
 | **8 — Vitesse : la mesure** | **Codé, fusionné dans `main` et installé le 24/12 (release 0.3.10). En attente d'assez de mesures pour agir** (une semaine de dictées, donc à partir du 31/12). Une ligne de durées par dictée, une ligne par appel au modèle de chat, sans texte ; journal agrandi à 10 Mo. Rien ne change dans les dictées. 858 tests Rust, relu par Codex Sol. Ensuite : `python -I bench-speed\timings.py`, diagnostic, puis pistes à décider avec toi. Voir `08-VITESSE-ET-QUOTA.md`, partie H. |
-| **10 — Contexte de développement** | **Codé le 24/12**, chaque lot puis la branche relus par Codex. Dans VS Code et le terminal, « le fichier… » et « la branche… » suivis d'un nom du projet ouvert sont écrits juste. 905 tests Rust. Pas encore publié ni essayé en vraie dictée. |
-| **9 — Lecture des conversations** | **Codé le 24/12**, chaque lot puis la branche relus par Codex. Si l'utilisateur l'autorise (question dans Contexte), le dernier message reçu aide la dictée dans les mails et les chats ; un site inconnu est classé une fois par l'IA. Aucune dictée n'attend. Laboratoire : 12 dictées avec et sans message, 11 identiques, 1 meilleure. **À essayer par toi** : Gmail, Outlook, Teams, Slack (les repères de lecture ne sont pas confirmés sur de vraies pages). |
-| **11 — Weaver, l'essentiel** | **Codé le 24/12.** Ctrl+Alt+W, on dit ce qu'il faut écrire, un brouillon apparaît, Tab le colle. Profil et signature dans Transformations. **À essayer par toi** : l'enchaînement réel et Google Docs. Voir la partie J du plan. |
+| **10 — Contexte de développement** | **Codé le 24/12**, chaque lot puis la branche relus par Codex. Dans VS Code et le terminal, « le fichier… » et « la branche… » suivis d'un nom du projet ouvert sont écrits juste. Essai en ligne : 6 noms justes sur 6, contre 1 sans l'aide. Publié dans la **0.3.11**. Pas encore essayé en vraie dictée. |
+| **9 — Lecture des conversations** | **Codé le 24/12, release 0.3.11**, chaque lot puis la branche relus par Codex. Si l'utilisateur l'autorise (question dans Contexte), le dernier message reçu aide la dictée dans les mails et les chats ; un site inconnu est classé une fois par l'IA. Aucune dictée n'attend. Laboratoire : 12 dictées avec et sans message, 11 identiques, 1 meilleure. **À essayer par toi** : Gmail, Outlook, Teams, Slack (les repères de lecture ne sont pas confirmés sur de vraies pages). |
+| **11 — Weaver, l'essentiel** | **Codé le 24/12, release 0.3.11.** Ctrl+Alt+W, on dit ce qu'il faut écrire, un brouillon apparaît, Tab le colle. Profil et signature dans Transformations. **À essayer par toi** : l'enchaînement réel et Google Docs. Voir la partie J du plan. |
 | 12 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
 
 Prochain : **analyse du plan 8** à partir du 31/12 (assez de mesures), puis décision sur les gains de vitesse. Les plans suivants n'attendent pas cette analyse ; leurs passages sur `CleanGate.must_rewrite` ne valent plus (saut de reformulation abandonné, plan 8 partie G).
+
+## Plans 9, 10 et 11 : relecture finale et release 0.3.11 (24/12)
+
+**Double validation.** Codex Sol a relu tout le changement en quatre tours et conclut « fusionnable ». Le second agent a relu à part ; il a trouvé deux défauts que Codex n'avait pas vus (30 ms perdues par dictée dans VS Code, presse-papiers rendu en un seul essai). Le détail est à la fin de chaque plan. 1 043 tests Rust, 167 tests d'écran, plus les 16 captures de la page Apparence déjà en échec avant (images du 30/11).
+
+**Laissé (rare)** : un collage jamais lu, suivi de Polish dans les 8 s, perd la copie d'origine ; environ 30 ms de plus par dictée dans une application web absente des listes.
+
+**Installation** : 0.3.11 installée dans `Desktop\Handy Flow` le 24/12 à 16 h 02, démarrée sans erreur ; réglages, raccourcis, clés, mots appris et historique intacts. Sauvegarde avant : `backups/handy-flow-20261224-160219/`. **Retour à la 0.3.10** : fermer Handy Flow, recopier l'exe depuis cette sauvegarde.
+
+**À essayer par toi** : Weaver de bout en bout, Gmail, Outlook, Teams, Slack, Google Docs, et un nom de fichier dicté dans VS Code.
 
 ## Plan 6 : ce qui a été fait (03/12)
 

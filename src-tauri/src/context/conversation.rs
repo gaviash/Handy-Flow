@@ -1447,7 +1447,10 @@ mod tests {
             ),
             ("Commande 4821937 prête", "Commande 4821937 prête"),
             ("FR76 3000 6000 0112 3456 7890 189", "[iban]"),
-            (concat!("clé sk_live_", "abcdefghijklmnop1234567890"), "clé [token]"),
+            (
+                concat!("clé sk_live_", "abcdefghijklmnop1234567890"),
+                "clé [token]",
+            ),
             ("écris à a@b.fr", "écris à [email]"),
             ("rappelle le 06 12 34 56 78", "rappelle le 06 12 34 56 78"),
         ] {
