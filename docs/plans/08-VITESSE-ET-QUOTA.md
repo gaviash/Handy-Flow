@@ -5,6 +5,8 @@
 Idées : H6 (mesure). **Durée : ¾ de jour** (environ 6 h de code, tests et revue, puis 1 à 2 h d'analyse après une semaine).
 **Goal :** savoir, pour chaque dictée, où passe le temps entre le relâchement et le collage, succès et replis séparés ; et **comprendre pourquoi la reformulation est longue** (réflexion du modèle, taille du message, attente du serveur, second essai, secours). Les prochains gains de vitesse se décident sur ces chiffres, pas sur des hypothèses. **Aucun changement de comportement.**
 
+> **État au 24/12 : mesure codée, publiée et installée (0.3.10). En attente d'assez de mesures pour agir** : au moins une semaine de dictées normales (environ 240 à ton rythme), donc à partir du 31/12. Rien d'autre à faire d'ici là. Voir la partie H : ce qui a été fait, et comment lire les chiffres.
+
 La version du 25/11 et celle adaptée le matin du 04/12 sont dans l'historique git.
 
 ## Règle de décision (Gavri, 04/12)
@@ -52,19 +54,19 @@ Proportionnalité effort / apport : essentiel ou rapide → oui ; niche et coût
 ### Tâche 1 : la ligne par dictée
 **Files :** `actions.rs` (`stop`, `transcribe_take` : source de l'ASR, fil de collage).
 **Produit :** `struct Timings { context, asr, rewrite: Option<(Duration, String)>, paste: Option<Duration>, total: Duration }` (issue ou source en texte contrôlé) et `fn timings_line(&Timings) -> String`.
-- [ ] Tests : `timings_line_has_every_step` ; `a_missing_step_is_a_dash`.
-- [ ] Branchement : chronos autour de la préparation du contexte et de `process_transcription_output` ; source de l'ASR rendue par `transcribe_take` (`Take`) ; une ligne `info!` dans le fil de collage, à côté de `emit_transcription_complete` (collée, bloquée, en échec).
-- [ ] Commit `chore(perf): one timings line per dictation`.
+- [x] Tests : `timings_line_has_every_step` ; `a_missing_step_is_a_dash`.
+- [x] Branchement : chronos autour de la préparation du contexte et de `process_transcription_output` ; source de l'ASR rendue par `transcribe_take` (`Take`) ; une ligne `info!` dans le fil de collage, à côté de `emit_transcription_complete` (collée, bloquée, en échec).
+- [x] Commit `chore(perf): one timings line per dictation`.
 
 ### Tâche 2 : une ligne par envoi au modèle de chat
 **Files :** `llm_client.rs` (`chat_with_schema` et le chemin Anthropic : chronos, `usage` lu en `serde_json::Value` puis extrait, ligne).
 **Produit :** `struct Usage { input, output, reasoning: Option<u64> }`, `fn usage_of(&Value) -> Usage` (tolérant), `fn chat_call_line(...) -> String`.
-- [ ] Tests (d'abord) : `a_reply_parses_the_same_with_or_without_usage` (y compris des compteurs en chaîne) ; `usage_is_read_for_openai_and_anthropic` ; `chat_call_line_holds_no_text` ; `a_rejected_reasoning_retry_writes_two_lines` (serveur local de test existant).
-- [ ] Commit `chore(perf): one line per chat call`.
+- [x] Tests (d'abord) : `a_reply_parses_the_same_with_or_without_usage` (y compris des compteurs en chaîne) ; `usage_is_read_for_openai_and_anthropic` ; `chat_call_line_holds_no_text` ; `a_rejected_reasoning_retry_writes_two_lines` (serveur local de test existant).
+- [x] Commit `chore(perf): one line per chat call`.
 
 ### Tâche 3 : revue, référence et analyse
-- [ ] Revue Codex Sol (élevé, fast) de la branche ; corrections retenues, chacune avec un test rouge puis vert ; tests complets ; push de la branche.
-- [ ] Après installation, une semaine de dictées normales : script hors dépôt (`bench-speed/timings.py`, Python `-I`, sur une copie du journal) ; écrire ici la répartition réelle (ASR, reformulation, collage), succès et replis séparés, et le diagnostic de la décision 3 avec ses pistes classées. Les prochains gains de vitesse se décident sur ces chiffres.
+- [x] Revue Codex Sol (élevé, fast) de la branche ; corrections retenues, chacune avec un test rouge puis vert ; tests complets ; push de la branche.
+- [ ] **En attente des mesures.** Après installation, une semaine de dictées normales : script hors dépôt (`bench-speed/timings.py`, Python `-I`, sur une copie du journal) ; écrire ici la répartition réelle (ASR, reformulation, collage), succès et replis séparés, et le diagnostic de la décision 3 avec ses pistes classées. Les prochains gains de vitesse se décident sur ces chiffres.
 
 ## F. Acceptation
 
@@ -93,3 +95,41 @@ Proportionnalité effort / apport : essentiel ou rapide → oui ; niche et coût
 | Identifiant de session sur l'appel ASR, veille, course cloud / local, réessai sur un modèle frère | Niche ou coûteux ; l'annulation par génération et le secours ASR existent déjà |
 
 Si un saut de reformulation revient un jour (sur la base des mesures), il devra rétablir `must_rewrite` (prévu par les plans 9 et 10) et garder le rappel et la relance de l'historique.
+
+## H. Exécution (24/12) et suite
+
+**Fait** : tâches 1 et 2, tests écrits avant le code, 858 tests Rust (848 avant). Trois passages de Codex Sol, le dernier « fusionnable ». Fusionné dans `main` (`46ca4397`), release `flow-v0.3.10`, installée dans `Desktop\Handy Flow` le 24/12 à 13 h 21. Démarrage sans nouvelle erreur, première ligne `chat call` réelle écrite. Sauvegarde avant : `backups/handy-flow-20261224-132137/`. **Retour à la 0.3.9** : fermer Handy Flow, recopier l'exe depuis cette sauvegarde.
+
+**Une première version existait déjà** : codée le 04/12 et poussée sur la branche distante `perf/mesure`, jamais fusionnée ni installée, donc aucune mesure n'a été prise entre le 04 et le 24/12. Trouvée seulement après avoir recodé (le dépôt local ne récupère que `main`). Comparée ligne à ligne : même mesure. Version du 24/12 gardée, car elle distingue les secours, donne la durée parlée et agrandit le journal ; l'ancienne écrivait une empreinte à la place du nom du modèle, que le journal donnait déjà en clair ailleurs. L'ancienne branche distante est intacte.
+
+**Les deux lignes, telles qu'écrites** (journal `Data\logs\handy.log`) :
+
+```
+dictation timings: audio 12.3 s, start 140 ms, context 40 ms (ok), asr 430 ms (groq whisper-large-v3), rewrite 1100 ms (ok), paste 118 ms (ok), total 1842 ms
+chat call: anthropic claude-haiku-5-5 reasoning=- sent system 2100 B, user 1500 B; headers 950 ms, body 40 ms; tokens in 1200 out 60 reasoning - → 200
+```
+
+| Champ | Sens |
+|---|---|
+| `audio` | durée envoyée à l'ASR (une prise de moins d'une seconde est complétée à 1,25 s) |
+| `start` | du relâchement à l'appel ASR : fin de la capture, vérification de confidentialité, attente de l'écran |
+| `context` | attente de la lecture du champ et contexte de la reformulation ; `unused` : aucun contexte |
+| `asr` | modèle qui a transcrit ; `, fallback` : le secours, ou le modèle local après un échec de l'API (l'échec est compté dans la durée) |
+| `rewrite` | `ok`, `fallback`, `failed`, `rejected`, `skipped`, `instruction` ; `-` : pas demandée |
+| `paste` | `ok`, `blocked`, `failed` ; `-` : app exclue |
+| total moins la somme | vérification du WAV, historique, script de sortie (`other` dans le script d'analyse) |
+
+Un appel abandonné à l'échéance ou sans réponse a aussi sa ligne : `→ - abandoned after 5000 ms`, `→ - no_response after 80 ms`.
+
+**Écarts au plan, décidés en codant**
+- `audio` et `start` ajoutés : sans eux, les étapes ne font pas le total et on ne compare pas par durée parlée. Le collage dit aussi son issue.
+- Journal agrandi de 500 Ko à **10 Mo** : il s'efface en entier quand il est plein, soit toutes les 40 dictées environ ; une dictée y prend environ 12 Ko, donc 10 Mo en gardent environ 800.
+- Trouvé en revue et corrigé avant publication : un champ `usage` en double dans une réponse aurait fait échouer la reformulation. La réponse est lue comme avant, les jetons à part.
+- Laissé (niche) : une relance depuis l'historique pendant une dictée peut mêler ses lignes ; la méthode de collage « aucune » s'écrit `paste (ok)`.
+
+**Suite, à partir du 31/12**
+1. Lancer `python -I bench-speed\timings.py` depuis `handy_remastered\` (hors dépôt ; travaille sur une copie, ne lit que ces deux lignes).
+2. Écrire ici les chiffres et le diagnostic (décision 3). La reformulation passe maintenant par Claude Haiku 5.5, plus par Gemma : l'analyse porte sur le modèle utilisé.
+3. Classer les pistes et les décider avec Gavri. **Aucune n'est appliquée avant.**
+
+Premier indice avant la mesure (7 dictées des 23 et 24/12, reformulation à la seconde près) : ASR 0,65 s, reformulation environ 2 s, 3 s au plus.

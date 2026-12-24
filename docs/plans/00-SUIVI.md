@@ -1,4 +1,4 @@
-# Suivi des plans (mis à jour le 2026-12-02)
+# Suivi des plans (mis à jour le 2026-12-24)
 
 ## Règles pour tous les plans (à lire avant de coder)
 
@@ -26,9 +26,10 @@
 | **6 — Préférences écrites** | **Codé et fusionné dans `main` le 03/12** (natif, chaque tâche puis la branche relues par Codex Sol, huit tours de correctifs). 845 tests Rust, Playwright `learning`, `preferences`, `prompt-editor` verts. Release **0.3.8** : voir « Plan 6 : ce qui a été fait ». « À propos de moi », signature, import et exemples collés reportés au plan 11. |
 | **17 — Capacités des fournisseurs, puis Claude** | **Exécuté le 20/12, fusionné dans `main`, release 0.3.9 installée.** Règles des fournisseurs réunies dans `providers.rs` (aucun changement de comportement, figé par un test écrit avant), puis Claude (format Anthropic) ouvert au validateur, à son secours et au secours du juge, jamais sans choix explicite. 848 tests Rust, chaque partie relue par Codex Sol. Reste, avec ton accord (coût API) : mesurer le juge et le validateur sur Claude Haiku 5.5 et Sonnet 5.5. Voir `17-CAPACITES-FOURNISSEURS.md`. |
 | **7 — Retouche vocale** | **Abandonné le 04/12 (ta décision).** Seul apport : retoucher la dernière dictée sans la sélectionner ; l'instruction vocale, Polish et les transformations existent déjà avec une sélection. Gain d'un geste pour 1,5 à 2 j de code fragile (sélection UI Automation, Windows seulement) : règle valeur/coût. Fichier du plan supprimé le 04/12 ; ses versions restent dans l'historique git. |
-| 8 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
+| **8 — Vitesse : la mesure** | **Codé, fusionné dans `main` et installé le 24/12 (release 0.3.10). En attente d'assez de mesures pour agir** (une semaine de dictées, donc à partir du 31/12). Une ligne de durées par dictée, une ligne par appel au modèle de chat, sans texte ; journal agrandi à 10 Mo. Rien ne change dans les dictées. 858 tests Rust, relu par Codex Sol. Ensuite : `python -I bench-speed\timings.py`, diagnostic, puis pistes à décider avec toi. Voir `08-VITESSE-ET-QUOTA.md`, partie H. |
+| 9 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
 
-Prochain : **plan 8** (`08-VITESSE-ET-QUOTA.md`), réduit le 04/12 à la mesure des durées par dictée et au diagnostic de la lenteur de la reformulation (règle proportionnalité / zéro régression et revue Codex Sol ; partie G : ce qui est retiré et pourquoi).
+Prochain : **analyse du plan 8** à partir du 31/12 (assez de mesures), puis décision sur les gains de vitesse. Les plans suivants n'attendent pas cette analyse ; leurs passages sur `CleanGate.must_rewrite` ne valent plus (saut de reformulation abandonné, plan 8 partie G).
 
 ## Plan 6 : ce qui a été fait (03/12)
 
