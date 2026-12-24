@@ -17,13 +17,13 @@ use crate::utils::{
     self, show_processing_overlay, show_recording_overlay, show_transcribing_overlay,
 };
 use crate::TranscriptionCoordinator;
-use log::{debug, error, warn};
+use log::{debug, error, info, warn};
 use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -66,6 +66,41 @@ fn emit_transcription_complete(
     if let Err(e) = event.emit(app) {
         warn!("Failed to emit transcription complete: {e}");
     }
+}
+
+/// How long a step took and how it ended; `None`: it didn't run.
+type Step = Option<(Duration, String)>;
+
+/// Where the time of a dictation went, from the key release to the paste
+/// (plan 8). Durations, sizes and model names, never any text.
+struct Timings {
+    audio_seconds: f64,
+    /// From the release to the speech model: end of the capture, privacy
+    /// check, wait for the screen.
+    start: Duration,
+    /// Waiting for the field to be read, then the rewrite's context.
+    context: Step,
+    asr: Step,
+    rewrite: Step,
+    paste: Step,
+    total: Duration,
+}
+
+fn timings_line(t: &Timings) -> String {
+    let step = |s: &Step| match s {
+        Some((took, how)) => format!("{} ms ({how})", took.as_millis()),
+        None => "-".to_string(),
+    };
+    format!(
+        "dictation timings: audio {:.1} s, start {} ms, context {}, asr {}, rewrite {}, paste {}, total {} ms",
+        t.audio_seconds,
+        t.start.as_millis(),
+        step(&t.context),
+        step(&t.asr),
+        step(&t.rewrite),
+        step(&t.paste),
+        t.total.as_millis()
+    )
 }
 
 /// Nothing to type: `Silent` if the microphone sent only zeros, else `Empty`.
@@ -176,6 +211,9 @@ struct Take {
     report: Option<crate::context::AsrReport>,
     /// Taken after the wait for the screen: the transcription's own time.
     started: Instant,
+    took: Duration,
+    /// Who transcribed, for the timings.
+    source: String,
 }
 
 /// Transcribes one take: by the speech API when one is set up and the field
@@ -228,6 +266,7 @@ async fn transcribe_take(
     let mut cloud_report = None;
     let mut cloud_text = None;
     let mut cloud_cancelled = false;
+    let mut source = String::from("local");
     let mut why = crate::features::SecoursReason::NoAnswer;
     for (n, (c, secours)) in cloud.iter().enumerate().filter(|_| !samples.is_empty()) {
         // Noted only once the secours is really asked (not for a private field).
@@ -294,6 +333,15 @@ async fn transcribe_take(
             }
         }
         cloud_report = Some(report);
+        if cloud_text.is_some() {
+            source = if *secours {
+                format!("{label}, fallback")
+            } else {
+                label
+            };
+        } else {
+            source = "local, fallback".into();
+        }
         if cloud_cancelled || cloud_text.is_some() {
             break;
         }
@@ -306,6 +354,7 @@ async fn transcribe_take(
         }
         None => tm.transcribe_recording(samples),
     };
+    let took = transcription_time.elapsed();
     // This dictation's screen never reaches the next one.
     tm.set_asr_screen(None);
     // F114: what the speech model was given, for Settings → Context.
@@ -314,6 +363,8 @@ async fn transcribe_take(
         result: transcription_result,
         report: asr_report,
         started: transcription_time,
+        took,
+        source,
     }
 }
 
@@ -756,11 +807,13 @@ enum PostProcessOutcome {
     Rejected,
 }
 
+/// `by_fallback` is set when the secours is the one asked last (timings only).
 async fn post_process_transcription(
     settings: &AppSettings,
     transcription: &str,
     context: Option<&crate::context::LlmContext>,
     report: Option<u64>,
+    by_fallback: &AtomicBool,
 ) -> PostProcessOutcome {
     if is_blank_transcription(transcription) {
         debug!("Post-processing skipped because the transcription is empty");
@@ -771,6 +824,11 @@ async fn post_process_transcription(
         debug!("Post-processing enabled but no usable model is selected");
         return PostProcessOutcome::Failed;
     };
+    let main = &settings.features.rewrite;
+    by_fallback.store(
+        provider.id != main.provider_id || model != main.model,
+        Ordering::Relaxed,
+    );
 
     let selected_prompt_id = match &settings.post_process_selected_prompt_id {
         Some(id) => id.clone(),
@@ -869,6 +927,7 @@ async fn post_process_transcription(
             if let Some(spare) =
                 ask_fallback(settings, &provider.id, &model, why, message, &system_prompt).await
             {
+                by_fallback.store(true, Ordering::Relaxed);
                 reply = spare;
             }
         }
@@ -1206,6 +1265,8 @@ pub(crate) struct ProcessedTranscription {
     pub post_process_prompt: Option<String>,
     /// `final_text` is the bare transcript because post-processing failed.
     pub post_process_failed: bool,
+    /// How the rewrite ended, for the timings; `None`: not asked.
+    rewrite: Option<&'static str>,
 }
 
 pub(crate) async fn process_transcription_output(
@@ -1220,13 +1281,15 @@ pub(crate) async fn process_transcription_output(
     let mut post_processed_text: Option<String> = None;
     let mut post_process_prompt: Option<String> = None;
     let mut post_process_failed = false;
+    let mut rewrite = None;
 
     if post_process {
+        let by_fallback = AtomicBool::new(false);
         // A reply that's blank once cleaned is no better than none.
         let timeout = rewrite_timeout(settings.post_process_timeout_secs, &final_text);
         let outcome = match tokio::time::timeout(
             timeout,
-            post_process_transcription(&settings, &final_text, context, report),
+            post_process_transcription(&settings, &final_text, context, report, &by_fallback),
         )
         .await
         {
@@ -1257,6 +1320,13 @@ pub(crate) async fn process_transcription_output(
                 PostProcessOutcome::Failed
             }
         };
+        rewrite = Some(match &outcome {
+            PostProcessOutcome::Skipped => "skipped",
+            PostProcessOutcome::Rejected => "rejected",
+            PostProcessOutcome::Failed => "failed",
+            PostProcessOutcome::Done(_) if by_fallback.into_inner() => "fallback",
+            PostProcessOutcome::Done(_) => "ok",
+        });
         match outcome {
             PostProcessOutcome::Skipped | PostProcessOutcome::Rejected => {}
             PostProcessOutcome::Failed => post_process_failed = true,
@@ -1282,6 +1352,7 @@ pub(crate) async fn process_transcription_output(
         post_processed_text,
         post_process_prompt,
         post_process_failed,
+        rewrite,
     }
 }
 
@@ -1656,6 +1727,8 @@ impl ShortcutAction for TranscribeAction {
                         result: transcription_result,
                         report: asr_report,
                         started: transcription_time,
+                        took: asr_took,
+                        source: asr_source,
                     } = transcribe_take(
                         &ah,
                         &tm,
@@ -1711,6 +1784,7 @@ impl ShortcutAction for TranscribeAction {
                                 utils::redact_text(&transcription)
                             );
 
+                            let context_time = Instant::now();
                             let capture = capture_task.await.unwrap_or_default();
                             if rm.was_cancelled_since(cancel_generation) {
                                 discard_cancelled_wav(&wav_path_for_verify);
@@ -1769,6 +1843,15 @@ impl ShortcutAction for TranscribeAction {
                                 &transcription,
                                 &ctx_settings.rewrite_context,
                             );
+                            let context_step = Some((
+                                context_time.elapsed(),
+                                if llm_context.is_some() {
+                                    "ok"
+                                } else {
+                                    "unused"
+                                }
+                                .to_string(),
+                            ));
                             // F109: where the dictation went, for History.
                             let app_label = crate::context::app_label(&capture);
                             // F123: a spoken instruction gets the selection's context.
@@ -1816,6 +1899,7 @@ impl ShortcutAction for TranscribeAction {
                                     show_processing_overlay(&ah);
                                 }
                             }
+                            let rewrite_time = Instant::now();
                             // F123: a spoken instruction transforms the selection; nothing
                             // else is pasted, and the result is not joined or observed.
                             let (field, instruct_result) = if instruct {
@@ -1929,6 +2013,11 @@ impl ShortcutAction for TranscribeAction {
                                 set_tray_state(&ah, TrayIconState::Idle);
                                 return;
                             };
+
+                            let rewrite_step = instruct
+                                .then_some("instruction")
+                                .or(processed.rewrite)
+                                .map(|how| (rewrite_time.elapsed(), how.to_string()));
 
                             if rm.was_cancelled_since(cancel_generation) {
                                 debug!("Transcription operation cancelled before paste");
@@ -2123,6 +2212,23 @@ impl ShortcutAction for TranscribeAction {
                                         }
                                         // Measured before the learning follow-up.
                                         let pasted_in = paste_time.elapsed();
+                                        let timings = Timings {
+                                            audio_seconds: sample_count as f64
+                                                / crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE
+                                                    as f64,
+                                            start: transcription_time.duration_since(stop_time),
+                                            context: context_step,
+                                            asr: Some((asr_took, asr_source)),
+                                            rewrite: rewrite_step,
+                                            paste: match &pasted {
+                                                Ok(utils::PasteOutcome::Pasted) => Some("ok"),
+                                                Ok(utils::PasteOutcome::Blocked) => Some("blocked"),
+                                                Err(Some(_)) => Some("failed"),
+                                                Err(None) => None,
+                                            }
+                                            .map(|how| (pasted_in, how.to_string())),
+                                            total: stop_time.elapsed(),
+                                        };
                                         follow_paste(
                                             &ah_clone, &pasted, &plan, &spoken, terminal, window,
                                         );
@@ -2195,6 +2301,7 @@ impl ShortcutAction for TranscribeAction {
                                         if owns_ui() {
                                             set_tray_state(&ah_clone, TrayIconState::Idle);
                                         }
+                                        info!("{}", timings_line(&timings));
                                         emit_transcription_complete(
                                             &ah_clone,
                                             outcome,
@@ -2476,6 +2583,45 @@ mod tests {
             );
         }
     }
+    fn step(ms: u64, how: &str) -> super::Step {
+        Some((Duration::from_millis(ms), how.to_string()))
+    }
+
+    #[test]
+    fn timings_line_has_every_step() {
+        assert_eq!(
+            super::timings_line(&super::Timings {
+                audio_seconds: 12.34,
+                start: Duration::from_millis(140),
+                context: step(40, "ok"),
+                asr: step(430, "groq whisper-large-v3-turbo"),
+                rewrite: step(1100, "ok"),
+                paste: step(118, "ok"),
+                total: Duration::from_millis(1842),
+            }),
+            "dictation timings: audio 12.3 s, start 140 ms, context 40 ms (ok), \
+             asr 430 ms (groq whisper-large-v3-turbo), rewrite 1100 ms (ok), \
+             paste 118 ms (ok), total 1842 ms"
+        );
+    }
+
+    #[test]
+    fn a_missing_step_is_a_dash() {
+        assert_eq!(
+            super::timings_line(&super::Timings {
+                audio_seconds: 2.0,
+                start: Duration::from_millis(140),
+                context: step(3, "unused"),
+                asr: step(900, "local"),
+                rewrite: None,
+                paste: None,
+                total: Duration::from_millis(1050),
+            }),
+            "dictation timings: audio 2.0 s, start 140 ms, context 3 ms (unused), \
+             asr 900 ms (local), rewrite -, paste -, total 1050 ms"
+        );
+    }
+
     use super::{
         complete_unless_cancelled, house_framing, is_blank_transcription, learned_fallback,
         non_blank_post_processed_text, not_pasted, post_process_transcription,
@@ -2625,12 +2771,43 @@ mod tests {
     }
 
     fn run_post_process(settings: &AppSettings, transcription: &str) -> PostProcessOutcome {
-        tauri::async_runtime::block_on(post_process_transcription(
+        run_noting_fallback(settings, transcription).0
+    }
+
+    fn run_noting_fallback(
+        settings: &AppSettings,
+        transcription: &str,
+    ) -> (PostProcessOutcome, bool) {
+        let by_fallback = std::sync::atomic::AtomicBool::new(false);
+        let outcome = tauri::async_runtime::block_on(post_process_transcription(
             settings,
             transcription,
             None,
             None,
-        ))
+            &by_fallback,
+        ));
+        (outcome, by_fallback.into_inner())
+    }
+
+    #[test]
+    fn the_timings_know_who_rewrote() {
+        const OK: &str = r#"{"choices":[{"message":{"content":"Relais OK."}}]}"#;
+        let done = || PostProcessOutcome::Done("Relais OK.".to_string());
+        assert_eq!(
+            run_noting_fallback(&post_process_settings(&serve_once(OK)), "relais ok"),
+            (done(), false)
+        );
+        // The main model fails.
+        assert_eq!(
+            run_noting_fallback(&with_fallback(OK), "relais ok"),
+            (done(), true)
+        );
+        // The main model has no key: the secours is asked first.
+        let mut settings = with_fallback(OK);
+        settings
+            .post_process_api_keys
+            .remove(&settings.features.rewrite.provider_id);
+        assert_eq!(run_noting_fallback(&settings, "relais ok"), (done(), true));
     }
 
     #[test]

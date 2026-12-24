@@ -951,7 +951,9 @@ pub fn run(cli_args: CliArgs) {
         .plugin(
             LogBuilder::new()
                 .level(log::LevelFilter::Trace) // Set to most verbose level globally
-                .max_file_size(500_000)
+                // KeepOne deletes everything at this size; a week of
+                // dictations is about 3.5 MB (plan 8 reads their timings).
+                .max_file_size(10_000_000)
                 .rotation_strategy(RotationStrategy::KeepOne)
                 .clear_targets()
                 .targets([
