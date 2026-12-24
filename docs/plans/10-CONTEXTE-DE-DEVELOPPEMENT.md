@@ -1,6 +1,6 @@
 # Plan 10 : contexte de développement (2026-11-25 ; réécrit le 2026-12-24 après vérification sur ce PC et avec le code de la 0.3.10)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (exécution native) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Codex `gpt-6.2-sol`, raisonnement élevé, mode fast, lecture seule, relit chaque lot puis la branche.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (exécution native) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Codex `gpt-6.2-sol`, raisonnement élevé, mode fast, relit sans rien modifier chaque lot puis la branche.
 
 **Goal :** Handy écrit juste les noms de fichiers et de branches du projet ouvert, dans VS Code (et ses variantes) et dans un terminal.
 **Architecture :** à l'appui, un fil d'arrière-plan trouve le projet de la fenêtre active et liste ses noms, en mémoire. Après la transcription, les noms annoncés (« le fichier… », « la branche… ») ou dits avec leur extension sont proposés à la reformulation, sous la forme « heard as » qu'elle connaît déjà. Rien n'attend jamais l'index.
