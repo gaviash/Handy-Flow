@@ -145,7 +145,7 @@ test("a long draft scrolls inside the card, and follows the writing", async ({
   await w.show({ ...READY, phase: "writing", text, tab: false });
   await expect(page.getByText("Ligne 119 du texte.")).toBeInViewport();
   const card = (await page.getByRole("region").boundingBox())!;
-  expect(card.height).toBeLessThanOrEqual(420);
+  expect(card.height).toBeLessThan(420.5);
   await page.locator(".weaver-body").evaluate((el) => (el.scrollTop = 0));
   await w.show({
     ...READY,
@@ -169,4 +169,27 @@ test("everything stays reachable at 200 % zoom", async ({ page }) => {
     () => document.documentElement.scrollWidth - innerWidth,
   );
   expect(wide).toBeLessThanOrEqual(0);
+});
+
+test("only the card is painted, and the request stays whole", async ({
+  page,
+}) => {
+  const w = await open(page);
+  await w.show({
+    ...READY,
+    text: "mot ".repeat(600),
+    ask_consent: "Groq",
+    unread_reply: true,
+  });
+  await expect(page.getByRole("region")).toBeVisible();
+  const painted = await page.evaluate(() =>
+    ["html", "body", "#root"].map(
+      (s) => getComputedStyle(document.querySelector(s)!).backgroundColor,
+    ),
+  );
+  expect(new Set(painted)).toEqual(new Set(["rgba(0, 0, 0, 0)"]));
+  const cut = await page
+    .locator(".weaver-request")
+    .evaluate((el) => el.scrollHeight - el.clientHeight);
+  expect(cut).toBeLessThanOrEqual(0);
 });

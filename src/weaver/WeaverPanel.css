@@ -1,6 +1,9 @@
 /* The window is 552 × 452 (weaver/panel.rs): the card and room for its shadow. */
-body {
-  background: transparent;
+/* Only the card shows over the app behind. */
+html,
+body,
+#root {
+  background: transparent !important;
 }
 #root {
   display: flex;
@@ -16,7 +19,7 @@ body {
   max-height: 100%;
   box-sizing: border-box;
   border-radius: 16px;
-  background: var(--surface);
+  background: var(--raised);
   color: var(--color-text);
   box-shadow:
     0 1px 2px color-mix(in srgb, black 14%, transparent),
@@ -33,6 +36,10 @@ body {
 }
 .weaver p {
   margin: 0;
+}
+/* Only the draft gives way when there is too much. */
+.weaver > * {
+  flex: none;
 }
 
 .weaver-head {
@@ -98,9 +105,11 @@ body {
 }
 
 .weaver-body {
+  flex: 0 1 auto;
   min-height: 0;
   margin-top: 12px;
-  padding: 0 16px;
+  padding: 12px 16px 0;
+  border-top: 1px solid var(--color-line);
   overflow-y: auto;
   overscroll-behavior: contain;
   user-select: text;
@@ -140,7 +149,6 @@ body {
 
 .weaver-foot {
   display: flex;
-  flex: none;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
