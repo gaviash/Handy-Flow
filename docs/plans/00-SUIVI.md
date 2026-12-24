@@ -29,10 +29,28 @@
 | **8 — Vitesse : la mesure** | **Codé, fusionné dans `main` et installé le 24/12 (release 0.3.10). En attente d'assez de mesures pour agir** (une semaine de dictées, donc à partir du 31/12). Une ligne de durées par dictée, une ligne par appel au modèle de chat, sans texte ; journal agrandi à 10 Mo. Rien ne change dans les dictées. 858 tests Rust, relu par Codex Sol. Ensuite : `python -I bench-speed\timings.py`, diagnostic, puis pistes à décider avec toi. Voir `08-VITESSE-ET-QUOTA.md`, partie H. |
 | **10 — Contexte de développement** | **Codé le 24/12**, chaque lot puis la branche relus par Codex. Dans VS Code et le terminal, « le fichier… » et « la branche… » suivis d'un nom du projet ouvert sont écrits juste. Essai en ligne : 6 noms justes sur 6, contre 1 sans l'aide. Publié dans la **0.3.11**. Pas encore essayé en vraie dictée. |
 | **9 — Lecture des conversations** | **Codé le 24/12, release 0.3.11**, chaque lot puis la branche relus par Codex. Si l'utilisateur l'autorise (question dans Contexte), le dernier message reçu aide la dictée dans les mails et les chats ; un site inconnu est classé une fois par l'IA. Aucune dictée n'attend. Laboratoire : 12 dictées avec et sans message, 11 identiques, 1 meilleure. **À essayer par toi** : Gmail, Outlook, Teams, Slack (les repères de lecture ne sont pas confirmés sur de vraies pages). |
-| **11 — Weaver, l'essentiel** | **Codé le 24/12, release 0.3.11.** Ctrl+Alt+W, on dit ce qu'il faut écrire, un brouillon apparaît, Tab le colle. Profil et signature dans Transformations. **À essayer par toi** : l'enchaînement réel et Google Docs. Voir la partie J du plan. |
+| **11 — Weaver, l'essentiel** | **Codé le 24/12, release 0.3.11, complété en 0.3.12 le même jour** après tes deux essais : page à part dans le menu, lecture dès l'appui, écran lu par l'OCR de Windows, tableaux, longs mails, journal complet. Ton mail avec un tableau est lu en entier (journal du 24/12, 19 h 37). **À essayer par toi** : Outlook, Teams, Slack. Voir les parties J, K et L du plan. |
 | 12 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
 
 Prochain : **analyse du plan 8** à partir du 31/12 (assez de mesures), puis décision sur les gains de vitesse. Les plans suivants n'attendent pas cette analyse ; leurs passages sur `CleanGate.must_rewrite` ne valent plus (saut de reformulation abandonné, plan 8 partie G).
+
+## Weaver après tes essais : release 0.3.12 (24/12)
+
+**Ce qui marche maintenant**
+1. Weaver a sa page dans le menu, et lit la conversation ou le document dès l'appui, pendant que tu parles. Google Docs et les applications qui cachent leur texte sont lus par l'OCR de Windows, sur le PC (partie visible seulement).
+2. Un tableau est lu ligne par ligne ; un mail long est lu en entier jusqu'à 16 000 caractères ; 7 000 caractères autour du curseur.
+3. Un accord de lecture donné après le premier brouillon fait refaire ce brouillon.
+4. Journal complet, éteint par défaut (allumé chez toi) : `Data/logs/weaver-AAAA-MM-JJ.jsonl`, 7 jours, textes en clair.
+5. Un raccourci déjà pris est refusé, avec le nom de son propriétaire. La réécriture coupée libère le sien.
+6. Historique : un brouillon garde le nom de son application, n'offre ni écoute ni retranscription, et suit la limite « garder les N derniers » à part des dictées.
+
+**Double validation.** Codex Sol : « fusionnable » sur l'ensemble de la branche. 1 053 tests Rust, 189 tests d'écran, plus les 16 captures de la page Apparence déjà en échec avant (images du 30/11). Essai réel de Gavri : le tableau de son mail est lu de la première à la dernière ligne et repris dans la réponse.
+
+**Laissé (rare)** : un texte intercalé entre deux cases d'un tableau ; modifier « Annuler » contourne le contrôle des raccourcis en double, et changer de moteur de clavier peut rétablir un raccourci déjà occupé ; un favori ajouté pendant le nettoyage de l'historique (déjà le cas avant).
+
+**Installation** : 0.3.12 installée dans `Desktop\Handy Flow` le 24/12 à 20 h 37, démarrée sans erreur, réglages et historique intacts. Sauvegarde avant : `backups/handy-flow-20261224-203711/`. **Retour à la 0.3.11** : fermer Handy Flow, recopier l'exe depuis `backups/handy-flow-20261224-165641/` ou depuis la release.
+
+**Proposé, pas décidé** : réduire les plafonds de Weaver pour les fournisseurs limités (Groq) avant la vente ; une extension Chrome pour lire un document entier.
 
 ## Plans 9, 10 et 11 : relecture finale et release 0.3.11 (24/12)
 

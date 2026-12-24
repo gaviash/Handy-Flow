@@ -260,3 +260,7 @@ Gardé, accepté par Codex : Tab dans un autre brouillon du même onglet quand W
 4. Un raccourci déjà pris est refusé, avec le nom de son propriétaire, à la saisie comme à la remise à zéro.
 
 **Vérifié** dans un vrai Chrome sur un tableau inventé (`bench-uia/table.html`) et sur une grille (`grid.html`), qui reste ignorée.
+
+**Ajouté pendant la revue :** la réécriture, une fois coupée, libère ses touches, et revient sans touches si elles ont été prises. Historique : application du brouillon enregistrée, ni écoute ni retranscription, limite de conservation à part des dictées. Un brouillon ne déclenche jamais de nettoyage : Codex a montré qu'il aurait pu faire supprimer d'anciennes dictées.
+
+**Confirmé le 24/12 à 19 h 37** sur le vrai mail de Gavri : 13 918 caractères lus avec le tableau entier, envoyés sans coupure. Publié en 0.3.12.
