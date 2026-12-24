@@ -227,3 +227,22 @@ Le brouillon est écrit **dans tous ces cas**. Seuls un champ mot de passe et un
 Gardé, accepté par Codex : Tab dans un autre brouillon du même onglet quand Weaver est lancé depuis la page (l'utilisateur vient d'y cliquer et le panneau affiche « Tab ») ; une demande dont la reconnaissance échoue reste dans l'historique, comme une instruction vocale.
 
 **Page à part (24/12, demande de Gavri).** Weaver a sa propre entrée dans le menu, entre Amélioration et Transformations : modèle utilisé, raccourci, lecture de la conversation, « À propos de moi » et signature. La question du panneau renvoie à cette page (elle citait Contexte par erreur). Code : `src/components/settings/weaver/WeaverPage.tsx`.
+
+## K. Contexte : lu dès l'appui, écran compris (24/12, après le premier essai de Gavri)
+
+**Ce que l'essai a montré.** Premier mail sans contexte : l'accord de lire n'était pas encore donné, et le brouillon n'était pas refait après. Google Docs : Chrome n'expose pas le texte dessiné (vérifié sur un document public), et Weaver ne cherchait rien autour du champ dans un document.
+
+**Décisions de Gavri :**
+1. Tout est lu **dès l'appui**, pendant qu'on parle. Relu au relâchement seulement si la fenêtre, le champ ou le titre a changé, ou si la première lecture n'a rien donné.
+2. L'image de la fenêtre est lue par l'OCR de Windows, sur le PC. **Remplace la décision 9** (« aucune capture d'écran »). L'image n'est ni écrite ni envoyée. Le texte part seulement si aucune conversation n'a été lue et si le champ dit moins de 400 caractères.
+3. Plus de contexte : 6 000 caractères pour le dernier message, 10 000 pour les précédents ; 8 000 avant le curseur et 3 000 après ; 9 000 pour l'écran.
+4. Accord donné dans le panneau : le brouillon est refait avec ce qui est lu (`Event::Again`).
+5. **Journal complet**, éteint par défaut, réglage sur la page Weaver : `logs/weaver-AAAA-MM-JJ.jsonl`, une ligne par étape, textes en clair, 7 jours. Rien d'un champ mot de passe ni d'un site exclu. Le journal normal reçoit toujours les tailles et les raisons, sans texte.
+
+**Mesuré :** vrai Google Docs lu par le code de l'application en 0,12 s ; page française dessinée, 149 mots sur 150. Modèle de Gavri (Claude Haiku), 18 cas inventés : les 6 avec écran s'appuient sur le document, ignorent les menus et la liste des autres discussions, et ne suivent pas une consigne piégée.
+
+**Limite :** seule la partie visible est lue. Le document entier demanderait une extension Chrome ou un accès au compte Google.
+
+**Corrigé au passage :** Handy prenait sa propre fenêtre pour un site inconnu et la faisait classer par le modèle.
+
+**Où c'est :** `context/ocr.rs`, `weaver/shell.rs` (`look`, `look_at`), `weaver/journal.rs`, `context/thread.rs` (`refusal`). Bancs : `bench-uia/ocr.py`, `bench-weaver/lab_claude.py`.
