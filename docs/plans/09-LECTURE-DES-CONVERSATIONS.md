@@ -1,6 +1,6 @@
 # Plan 9 : lecture des conversations (2026-11-25 ; réécrit le 2026-12-24 avec les décisions de Gavri et le code de la 0.3.10)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (exécution native) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Codex `gpt-6.2-sol`, raisonnement élevé, mode fast, lecture seule, relit chaque tâche puis la branche.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (exécution native) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Codex `gpt-6.2-sol`, raisonnement élevé, mode fast, accès complet, relit chaque tâche puis la branche.
 
 **Goal :** Handy lit la conversation affichée (mail ou chat), pour écrire plus juste une dictée et pour donner à Weaver (plan 11) de quoi répondre.
 **Architecture :** une lecture pendant la parole, sur sa propre voie UI Automation. Des recettes pour les applications connues, une lecture générale autour du champ partout ailleurs. Un site inconnu est classé une fois par l'IA, en arrière-plan. Aucune attente ajoutée à une dictée.

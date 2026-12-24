@@ -8,7 +8,7 @@
    - on compare avant et après sur des cas réels (historique, labo de prompt) ;
    - en cas de doute, l'ancien comportement reste.
 2. **Méthode** : Superpowers (TDD, vérifier avant d'affirmer), Ponytail (le plus petit changement complet), Impeccable pour toute interface.
-3. **Codex** pour l'aide et les revues : `gpt-6.2-sol`, raisonnement élevé, mode fast (`-c service_tier=fast`), lecture seule. Chaque demande lui transmet aussi la règle valeur/coût. Chaque demande lui donne le contexte du plan et lui rappelle Ponytail, Superpowers et la règle 1. Jamais les données personnelles de `Desktop\Handy Flow\Data`.
+3. **Codex** pour l'aide et les revues : `gpt-6.2-sol`, raisonnement élevé, mode fast (`-c service_tier=fast`), toujours en accès complet (`--dangerously-bypass-approvals-and-sandbox`, jamais `-s` ni `--sandbox` ; un hook de Gavri refuse le reste). Une revue ne modifie pas les fichiers : le dire dans le prompt. Chaque demande lui transmet aussi la règle valeur/coût. Chaque demande lui donne le contexte du plan et lui rappelle Ponytail, Superpowers et la règle 1. Jamais les données personnelles de `Desktop\Handy Flow\Data`.
 
 ## Où on en est
 

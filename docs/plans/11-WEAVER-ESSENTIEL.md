@@ -1,6 +1,6 @@
 # Plan 11 : Weaver, l'essentiel (2026-11-25 ; réécrit le 2026-12-24 : marche partout, Google Docs compris, corrections du 26/11 intégrées)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (exécution native) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Codex `gpt-6.2-sol`, raisonnement élevé, mode fast, lecture seule, relit chaque tâche puis la branche.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (exécution native) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Codex `gpt-6.2-sol`, raisonnement élevé, mode fast, accès complet, relit chaque tâche puis la branche.
 
 **Goal :** écrire à la voix un texte complet, à partir de la conversation affichée quand il y en a une, et dans n'importe quelle application.
 **Architecture :** un moteur de tours pur, un panneau qui ne prend pas le focus, un collage propre à Weaver.
