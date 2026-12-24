@@ -335,10 +335,11 @@ impl HistoryManager {
 
     /// Plan 11: a request to Weaver and its draft. Named as a source, so it
     /// is no dictation: not counted, not an example of style, not the "last
-    /// dictation"; but it leaves with the retention, unlike a file.
+    /// dictation"; but it leaves with the retention, unlike a file. The next
+    /// dictation applies it: a draft alone never has a dictation deleted.
     pub fn save_weaver(&self, request: String, draft: String, app: String) -> Result<HistoryEntry> {
         let now = Utc::now();
-        let entry = self.insert_entry(
+        self.insert_entry(
             HistoryEntry {
                 id: 0,
                 // No audio is kept: a name no recording has.
@@ -357,9 +358,7 @@ impl HistoryManager {
                 learning_end: None,
             },
             false,
-        )?;
-        self.cleanup_old_entries()?;
-        Ok(entry)
+        )
     }
 
     /// Save the entry for a file whose audio is already at `file_name`.
