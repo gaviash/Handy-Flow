@@ -2,6 +2,7 @@
 //! terminal, so a dictation writes them right. Names only, never a file's
 //! contents; kept in memory; nothing here makes a dictation wait.
 
+mod heard;
 mod index;
 mod root;
 
