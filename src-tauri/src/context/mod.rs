@@ -596,7 +596,7 @@ const STARTERS: &[&str] = &[
     "bcc",
 ];
 
-const CODE_EXTENSIONS: &[&str] = &[
+pub(crate) const CODE_EXTENSIONS: &[&str] = &[
     "py", "rs", "ts", "tsx", "js", "jsx", "json", "md", "go", "java", "kt", "cs", "cpp", "c", "h",
     "rb", "php", "sql", "yml", "yaml", "toml", "sh", "ps1", "html", "css", "vue", "swift",
 ];

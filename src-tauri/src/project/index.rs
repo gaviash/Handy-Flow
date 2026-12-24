@@ -25,7 +25,7 @@ const LIMITS: Limits = Limits {
     depth: 6,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     File,
     Branch,
@@ -132,7 +132,7 @@ struct Builder<'a> {
     limits: &'a Limits,
     deadline: Instant,
     names: Vec<Name>,
-    seen: HashSet<String>,
+    seen: HashSet<(Kind, String)>,
     partial: bool,
 }
 
@@ -159,7 +159,8 @@ pub fn build(root: &Path, limits: &Limits) -> Index {
 impl Builder<'_> {
     /// False once there is no more room.
     fn add(&mut self, name: &str, kind: Kind) -> bool {
-        if !is_kept(name) || self.seen.contains(name) {
+        let entry = (kind, name.to_string());
+        if !is_kept(name) || self.seen.contains(&entry) {
             return true;
         }
         // shortcut: a project with more names loses the last ones listed;
@@ -168,7 +169,7 @@ impl Builder<'_> {
             self.partial = true;
             return false;
         }
-        self.seen.insert(name.to_string());
+        self.seen.insert(entry);
         self.names.push(Name::new(name, kind));
         true
     }
@@ -253,6 +254,7 @@ impl Builder<'_> {
             .stderr(std::process::Stdio::null())
             .spawn();
         let Ok(mut child) = spawned else {
+            self.partial = true;
             return Vec::new();
         };
         let mut stdout = child.stdout.take().expect("stdout is piped");
@@ -265,7 +267,10 @@ impl Builder<'_> {
         let left = self.deadline.saturating_duration_since(Instant::now());
         let mut out = match rx.recv_timeout(left) {
             Ok(out) => {
-                let _ = child.wait();
+                if !child.wait().is_ok_and(|s| s.success()) {
+                    self.partial = true;
+                    return Vec::new();
+                }
                 out
             }
             Err(_) => {
@@ -499,6 +504,16 @@ mod tests {
     }
 
     #[test]
+    fn a_branch_never_hides_a_file() {
+        let dir = repo(&["zorblax.md"]);
+        run(dir.path(), &["checkout", "-qb", "zorblax.md"]);
+        commit(dir.path());
+        let ix = build(dir.path(), &PLENTY);
+        assert_eq!(texts(&ix, Kind::Branch), ["zorblax.md"]);
+        assert_eq!(texts(&ix, Kind::File), ["zorblax.md"]);
+    }
+
+    #[test]
     fn a_worktree_works() {
         let dir = repo(&["zorblax.rs"]);
         commit(dir.path());
@@ -550,6 +565,8 @@ mod tests {
         write(root.path(), &["notes.txt", "broken/quintavex.py"]);
         fs::write(root.path().join("broken/.git"), "nonsense").unwrap();
         assert_eq!(files(root.path()), ["notes.txt"]);
+        // Not asked again at every dictation.
+        assert!(build(root.path(), &PLENTY).slow);
     }
 
     #[cfg(windows)]

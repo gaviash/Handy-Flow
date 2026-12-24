@@ -36,12 +36,14 @@ pub fn vscode_root(title: &str, storage: &str) -> Option<PathBuf> {
             .collect::<Vec<_>>()
     };
     let mut found = named(shown);
-    if found.is_empty() {
-        found = list(&storage["userDataProfiles"], "name")
-            .iter()
-            .filter_map(|p| shown.strip_suffix(p.as_str())?.strip_suffix(" - "))
-            .flat_map(named)
-            .collect();
+    for profile in list(&storage["userDataProfiles"], "name") {
+        let before = shown.strip_suffix(profile.as_str());
+        found.extend(
+            before
+                .and_then(|s| s.strip_suffix(" - "))
+                .map(named)
+                .unwrap_or_default(),
+        );
     }
     let first = found.pop()?;
     found
@@ -269,6 +271,9 @@ mod tests {
     fn a_profile_name_is_skipped() {
         let title = "main.rs - zorblax - Travail - Visual Studio Code";
         assert!(root(title, &[ZORBLAX]).is_some());
+        // A folder called like the profile: which one is it?
+        let homonym = "file:///c%3A/Users/lea/old/Travail";
+        assert_eq!(root(title, &[ZORBLAX, homonym]), None);
     }
 
     #[test]

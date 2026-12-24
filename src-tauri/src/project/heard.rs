@@ -37,6 +37,10 @@ const SPOKEN_SEPARATORS: &[&str] = &["point", "dot", "slash", "tiret", "undersco
 /// Words a name may be cut into.
 const NAME_WORDS: usize = 6;
 
+/// Places of one dictation where a name is looked for: some 10 ms each at
+/// worst, with twenty thousand names much alike.
+const MAX_PLACES: usize = 8;
+
 struct Word<'a> {
     text: &'a str,
     key: String,
@@ -125,20 +129,27 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str) -> Vec<Heard> {
             }
         }
     };
+    let is_extension = |key: &str| {
+        crate::context::CODE_EXTENSIONS.contains(&key)
+            || ix
+                .names
+                .iter()
+                .any(|n| n.extension.iter().copied().eq(key.chars()))
+    };
+    let mut places = 0;
     // Said with its extension: `actions.rs`, "actions point rs".
     for e in 1..words.len() {
         let dotted = words[e].gap == ".";
-        let to = if dotted {
-            e
-        } else if e >= 2 && ["point", "dot"].contains(&words[e - 1].key.as_str()) {
-            e - 1
-        } else {
-            continue;
-        };
-        let extension: Vec<char> = words[e].key.chars().collect();
-        if !ix.names.iter().any(|n| n.extension == extension) {
+        let spoken = e >= 2
+            && ["point", "dot"].contains(&words[e - 1].key.as_str())
+            && !words[e - 1].opens()
+            && !words[e].opens();
+        if !(dotted || spoken) || !is_extension(&words[e].key) || places == MAX_PLACES {
             continue;
         }
+        places += 1;
+        let to = if dotted { e } else { e - 1 };
+        let extension: Vec<char> = words[e].key.chars().collect();
         let mut spans = Vec::new();
         for from in (to.saturating_sub(NAME_WORDS)..to).rev() {
             if !words[from].separates() {
@@ -162,9 +173,10 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str) -> Vec<Heard> {
             // "La file d'attente".
             w.key.chars().count() > 1 && !w.separates() && !NOT_A_NAME.contains(&w.key.as_str())
         });
-        if unknown || !named {
+        if unknown || !named || places == MAX_PLACES {
             continue;
         }
+        places += 1;
         // Another extension than the project's was said: another file.
         let extended = |i: usize| {
             kind == Kind::File
@@ -172,7 +184,7 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str) -> Vec<Heard> {
                     let spoken = ["point", "dot"].contains(&w.key.as_str())
                         && words
                             .get(i + 1)
-                            .is_some_and(|e| !e.opens() && !crate::lexicon::is_common(e.text));
+                            .is_some_and(|e| !e.opens() && is_extension(&e.key));
                     w.gap == "." || spoken
                 })
         };
@@ -181,12 +193,14 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str) -> Vec<Heard> {
             if words[to - 1].opens() || extended(to - 1) {
                 break;
             }
-            // "Le fichier audio": one everyday word says nothing.
-            let ordinary = to == from + 1 && crate::lexicon::is_common(words[from].text);
-            if !ordinary && !extended(to) && !words[to - 1].separates() {
-                let name = closest(ix, &words[from..to], |n| n.kind == kind);
-                spans.extend(name.map(|(d, n)| (from, to, d, n)));
+            if extended(to) || words[to - 1].separates() {
+                continue;
             }
+            // "Le fichier audio": one everyday word says nothing, and keeps
+            // "audio a…" from being the closest.
+            let ordinary = to == from + 1 && crate::lexicon::is_common(words[from].text);
+            let name = closest(ix, &words[from..to], |n| n.kind == kind);
+            spans.extend(name.map(|(d, n)| (from, to, d, n.filter(|_| !ordinary))));
         }
         keep(spans);
     }
@@ -360,6 +374,8 @@ mod tests {
         check("Regarde docker compose point yml.", &[]);
         check("Le fichier asr context.py.", &[]);
         check("Le fichier asr context point py.", &[]);
+        // An everyday word for the lexicon, an extension here.
+        check("Le fichier asr context point md.", &[]);
         // "Point" said as punctuation.
         check(
             "Ouvre le fichier asr context point",
@@ -397,6 +413,8 @@ mod tests {
             "Lance le test et dis-moi si la page d'accueil marche.",
             "C'est un fichier audio.",
             "Le fichier audio est trop long.",
+            "Le fichier audio a disparu.",
+            "Je regarde les actions. Point RS.",
             "Ouvre le fichier texte.",
             "Crée un fichier Excel.",
             "Je prépare un cours Kubernetes.",
