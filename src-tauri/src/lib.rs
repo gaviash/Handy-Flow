@@ -51,6 +51,7 @@ mod tray_i18n;
 mod utils;
 mod validator;
 mod vscode;
+mod weaver;
 pub mod webkit_renderer;
 
 pub use cli::CliArgs;
