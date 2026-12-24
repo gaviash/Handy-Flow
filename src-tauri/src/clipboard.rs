@@ -40,16 +40,16 @@ pub fn copy_selection(app_handle: &AppHandle, check: Check) -> Option<String> {
     if !check() {
         return None;
     }
+    // A dictation's text may still be on its way: it is not the user's.
+    crate::paste_tx::wait_settled(Duration::from_secs(2));
+    let kept = crate::paste_tx::Kept::take()?;
     let clipboard = app_handle.clipboard();
-    let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
-    let saved_image = if saved_text.is_none() {
-        clipboard.read_image().ok().map(|image| image.to_owned())
-    } else {
-        None
-    };
     // Tells "nothing selected" apart from a copy equal to the old clipboard.
     const MARK: &str = "\u{2063}handy-flow-copy\u{2063}";
-    write_text_to_clipboard(app_handle, MARK).ok()?;
+    if write_text_to_clipboard(app_handle, MARK).is_err() {
+        kept.give_back();
+        return None;
+    }
     let sent = with_enigo(app_handle, move |enigo| {
         if !check() {
             return Err(MOVED.to_string());
@@ -76,13 +76,7 @@ pub fn copy_selection(app_handle: &AppHandle, check: Check) -> Option<String> {
             }
         }
     }
-    if let Some(text) = saved_text {
-        let _ = write_text_to_clipboard(app_handle, &text);
-    } else if let Some(image) = saved_image {
-        let _ = clipboard.write_image(&image);
-    } else {
-        let _ = clipboard.clear();
-    }
+    kept.give_back();
     copied.filter(|t| !t.trim().is_empty())
 }
 

@@ -42,7 +42,7 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-pub(crate) use windows::{mark_clipboard_private, wait_settled};
+pub(crate) use windows::{mark_clipboard_private, wait_settled, Kept};
 
 #[cfg(target_os = "macos")]
 use macos as platform;

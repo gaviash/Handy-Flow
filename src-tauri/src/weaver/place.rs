@@ -85,7 +85,10 @@ pub fn not_yet_typed(draft: &str, before: &str) -> String {
     for word in &words[..known] {
         rest = rest.trim_start().strip_prefix(word).unwrap_or(rest);
     }
-    if known > 0 { rest.trim_start() } else { rest }.to_string()
+    if known > 0 && before.ends_with(char::is_whitespace) {
+        rest = rest.trim_start();
+    }
+    rest.to_string()
 }
 
 /// A paste that never submits, adds nothing and leaves nothing.
@@ -244,6 +247,11 @@ mod tests {
         assert_eq!(
             not_yet_typed("Bonjour Bérénice,\n\nJeudi.", "Objet\nBonjour Bérénice, "),
             "Jeudi."
+        );
+        // Nothing typed after the greeting: the draft's own break stays.
+        assert_eq!(
+            not_yet_typed("Bonjour Bérénice,\n\nJeudi.", "Bonjour Bérénice,"),
+            "\n\nJeudi."
         );
         assert_eq!(not_yet_typed("Jeudi me va.", "Bonjour,"), "Jeudi me va.");
         assert_eq!(not_yet_typed("Oui, jeudi.", "Dit-il oui"), "Oui, jeudi.");

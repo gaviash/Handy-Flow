@@ -63,12 +63,34 @@ struct SavedFormat {
     data: Vec<u8>,
 }
 
+/// The user's clipboard, set aside with all its formats.
+#[derive(Default)]
+pub(crate) struct Kept {
+    formats: Mutex<Vec<SavedFormat>>,
+    /// Copied HBITMAP (as raw usize), restored via SetClipboardData.
+    bitmap: Mutex<Option<usize>>,
+}
+
+impl Kept {
+    /// `None`: another app holds the clipboard.
+    pub(crate) fn take() -> Option<Self> {
+        let kept = Self::default();
+        let done = (0..5).any(|i| {
+            thread::sleep(Duration::from_millis(10 * i));
+            unsafe { snapshot_clipboard(None, &kept) }.is_ok()
+        });
+        done.then_some(kept)
+    }
+
+    pub(crate) fn give_back(&self) {
+        unsafe { restore_snapshot(self) }
+    }
+}
+
 pub(super) struct WinTxShared {
     state: Mutex<TxState>,
     text: String,
-    snapshot: Mutex<Vec<SavedFormat>>,
-    /// Copied HBITMAP (as raw usize), restored via SetClipboardData.
-    saved_bitmap: Mutex<Option<usize>>,
+    kept: Kept,
     sequence: Mutex<u32>,
     app_handle: tauri::AppHandle,
     auto_submit: bool,
@@ -264,7 +286,7 @@ fn flush_pending() {
 /// managers record it and it survives this transaction's window going away.
 unsafe fn settle_clipboard(shared: &WinTxShared, keep_transcript: bool) {
     if !keep_transcript {
-        restore_snapshot(shared);
+        restore_snapshot(&shared.kept);
         return;
     }
     if OpenClipboard(None).is_err() {
@@ -278,13 +300,13 @@ unsafe fn settle_clipboard(shared: &WinTxShared, keep_transcript: bool) {
 }
 
 /// Restores the snapshotted clipboard contents. Safe to call from any thread.
-unsafe fn restore_snapshot(shared: &WinTxShared) {
+unsafe fn restore_snapshot(kept: &Kept) {
     if OpenClipboard(None).is_err() {
         warn!("[reliable-paste] could not open clipboard to restore");
         return;
     }
     let _ = EmptyClipboard();
-    if let Ok(formats) = shared.snapshot.lock() {
+    if let Ok(formats) = kept.formats.lock() {
         for saved in formats.iter() {
             if saved.data.is_empty() {
                 continue;
@@ -305,7 +327,7 @@ unsafe fn restore_snapshot(shared: &WinTxShared) {
             }
         }
     }
-    if let Ok(mut bitmap) = shared.saved_bitmap.lock() {
+    if let Ok(mut bitmap) = kept.bitmap.lock() {
         if let Some(raw) = bitmap.take() {
             let _ = SetClipboardData(CF_BITMAP.0 as u32, Some(HANDLE(raw as *mut _)));
         }
@@ -314,8 +336,8 @@ unsafe fn restore_snapshot(shared: &WinTxShared) {
     info!("[reliable-paste] restored previous clipboard");
 }
 
-unsafe fn snapshot_clipboard(hwnd: HWND, shared: &WinTxShared) -> Result<(), String> {
-    OpenClipboard(Some(hwnd)).map_err(|e| format!("OpenClipboard failed: {e}"))?;
+unsafe fn snapshot_clipboard(hwnd: Option<HWND>, kept: &Kept) -> Result<(), String> {
+    OpenClipboard(hwnd).map_err(|e| format!("OpenClipboard failed: {e}"))?;
     let mut formats = Vec::new();
     let mut format = 0u32;
     loop {
@@ -329,7 +351,7 @@ unsafe fn snapshot_clipboard(hwnd: HWND, shared: &WinTxShared) -> Result<(), Str
                 if let Ok(copy) =
                     CopyImage(handle, IMAGE_BITMAP_TYPE, 0, 0, LR_CREATEDIBSECTION_FLAG)
                 {
-                    if let Ok(mut slot) = shared.saved_bitmap.lock() {
+                    if let Ok(mut slot) = kept.bitmap.lock() {
                         *slot = Some(copy.0 as usize);
                     }
                 }
@@ -364,7 +386,7 @@ unsafe fn snapshot_clipboard(hwnd: HWND, shared: &WinTxShared) -> Result<(), Str
         }
     }
     let _ = CloseClipboard();
-    if let Ok(mut slot) = shared.snapshot.lock() {
+    if let Ok(mut slot) = kept.formats.lock() {
         *slot = formats;
     }
     Ok(())
@@ -588,14 +610,14 @@ fn pump_thread(shared: Arc<WinTxShared>, ready: Sender<Result<(), String>>) {
             Arc::into_raw(shared.clone()) as *const _ as isize,
         );
 
-        let published = match snapshot_clipboard(hwnd, &shared) {
+        let published = match snapshot_clipboard(Some(hwnd), &shared.kept) {
             Ok(()) => match publish(hwnd) {
                 Ok(sequence) => Ok(sequence),
                 Err(e) => {
                     // publish may have emptied the clipboard before failing;
                     // put the snapshot back so the legacy fallback's own
                     // snapshot captures the user's clipboard, not an empty one.
-                    restore_snapshot(&shared);
+                    restore_snapshot(&shared.kept);
                     Err(e)
                 }
             },
@@ -640,8 +662,7 @@ pub(super) fn run(
     let shared = Arc::new(WinTxShared {
         state: Mutex::new(TxState::new()),
         text: text.to_string(),
-        snapshot: Mutex::new(Vec::new()),
-        saved_bitmap: Mutex::new(None),
+        kept: Kept::default(),
         sequence: Mutex::new(0),
         app_handle: app_handle.clone(),
         auto_submit,
@@ -665,7 +686,7 @@ pub(super) fn run(
     // Asked now: copying a heavy clipboard aside took a while.
     if !check() {
         // Losing the clipboard ends the worker, which then says nothing.
-        unsafe { restore_snapshot(&shared) };
+        unsafe { restore_snapshot(&shared.kept) };
         shared.state.lock().unwrap().injection_failed = true;
         return Err(crate::clipboard::MOVED.to_string());
     }
@@ -686,4 +707,45 @@ pub(super) fn run(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Real check, only in a window station of its own (`bench-uia/station.py`):
+    /// it has its own clipboard, the user's is never touched.
+    #[test]
+    #[ignore]
+    fn every_format_comes_back() {
+        assert!(std::env::var("OWN_STATION").is_ok(), "not on the user's PC");
+        let html = unsafe { RegisterClipboardFormatW(w!("HTML Format")) };
+        let formats = [
+            (CF_UNICODETEXT.0 as u32, vec![65u8, 0, 0, 0]),
+            (html, b"<table><tr><td>1".to_vec()),
+        ];
+        let user = Kept::default();
+        *user.formats.lock().unwrap() = formats
+            .iter()
+            .map(|(format, data)| SavedFormat {
+                format: *format,
+                data: data.clone(),
+            })
+            .collect();
+        user.give_back();
+        let kept = Kept::take().unwrap();
+        unsafe {
+            OpenClipboard(None).unwrap();
+            EmptyClipboard().unwrap();
+            CloseClipboard().unwrap();
+        }
+        assert!(Kept::take().unwrap().formats.lock().unwrap().is_empty());
+        kept.give_back();
+        let back = Kept::take().unwrap();
+        let back = back.formats.lock().unwrap();
+        for (format, data) in formats {
+            let found = back.iter().find(|s| s.format == format).unwrap();
+            assert!(found.data.starts_with(&data), "{format}");
+        }
+    }
 }
