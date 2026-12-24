@@ -51,6 +51,37 @@ const historyWith = (text: string) => ({
   },
 });
 
+test("a Weaver draft has no sound to play or transcribe again", async ({
+  page,
+}) => {
+  const [dictation] = historyWith("bonjour").get_history_entries.entries;
+  const draft = {
+    ...dictation,
+    id: 8,
+    file_name: "weaver-8",
+    source_name: "Weaver",
+    app: "Gmail",
+    post_processed_text: "Bonjour Bérénice.",
+  };
+  await mockTauri(page, {
+    results: {
+      get_history_entries: { entries: [dictation, draft], has_more: false },
+    },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  await expect(page.getByText("Bonjour Bérénice.")).toBeVisible();
+  await expect(page.getByText("Gmail")).toBeVisible();
+  // Two entries; only the dictation has a recording.
+  await expect(page.getByRole("button", { name: "Delete entry" })).toHaveCount(
+    2,
+  );
+  await expect(page.getByRole("button", { name: "Play" })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Re-transcribe" })).toHaveCount(
+    1,
+  );
+});
+
 test("a deleted history entry can be undone", async ({ page }) => {
   await page.clock.install();
   const mock = await mockTauri(page, { results: historyWith("bonjour") });
