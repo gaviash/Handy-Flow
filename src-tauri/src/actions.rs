@@ -1482,6 +1482,9 @@ impl ShortcutAction for TranscribeAction {
                         crate::context::prefetch_page(&apps, &domains)
                     });
                 }
+                if self.post_process && !self.instruct {
+                    crate::project::prepare(&settings);
+                }
                 // Plan 2 (W3): the pill shows the destination's icon, and
                 // follows the foreground window until recording stops.
                 // Stop and Escape both change the capture generation: the
@@ -1838,13 +1841,23 @@ impl ShortcutAction for TranscribeAction {
                                 snippet.is_some(),
                             );
                             // Handy Adaptive: the rewrite's context, as the user allows it.
-                            let llm_context = crate::context::enriched_context(
+                            let mut llm_context = crate::context::enriched_context(
                                 &ah,
                                 &ctx_settings,
                                 &capture,
                                 &transcription,
                                 &ctx_settings.rewrite_context,
                             );
+                            // Plan 10: the project's names this dictation says.
+                            if let Some(c) =
+                                llm_context.as_mut().filter(|_| post_process && !instruct)
+                            {
+                                c.terms.extend(crate::project::hints(
+                                    &ctx_settings,
+                                    &capture,
+                                    &transcription,
+                                ));
+                            }
                             let context_step = Some((
                                 context_time.elapsed(),
                                 if llm_context.is_some() {

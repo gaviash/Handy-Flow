@@ -928,6 +928,10 @@
           "label": "Envoyer le contexte au LLM",
           "description": "Envoie la catégorie, un court extrait masqué autour du curseur et les noms des personnes de la page. Les adresses email et les secrets reconnaissables ne sont jamais envoyés."
         },
+        "projectNames": {
+          "label": "Noms du projet ouvert",
+          "description": "Dans VS Code ou un terminal, liste les noms de fichiers et de branches du projet pour bien écrire ceux que vous annoncez (« le fichier… », « la branche… ») ou dites avec leur extension. De cette liste, seuls les noms que vous dites sont envoyés, jamais le contenu des fichiers."
+        },
         "excludedApps": {
           "label": "Applications exclues",
           "description": "Noms de processus, un par ligne. Ces applications ne reçoivent ni contexte ni collage automatique."

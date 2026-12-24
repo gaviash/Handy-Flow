@@ -258,6 +258,8 @@ const settingUpdaters: {
   },
   vscode_screen_reader: (value) =>
     commands.changeVscodeScreenReaderSetting(value as boolean),
+  project_names: (value) =>
+    commands.changeProjectNamesSetting(value as boolean),
   context_excluded_domains: (value) =>
     commands.changeContextExcludedDomainsSetting(value as string[]),
   language_detection: (value) =>

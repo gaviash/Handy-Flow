@@ -556,6 +556,9 @@ async changeCloudAsrSetting(value: CloudAsrSettings) : Promise<Result<null, stri
 async changeVscodeScreenReaderSetting(enabled: boolean) : Promise<void> {
     await TAURI_INVOKE("change_vscode_screen_reader_setting", { enabled });
 },
+async changeProjectNamesSetting(enabled: boolean) : Promise<void> {
+    await TAURI_INVOKE("change_project_names_setting", { enabled });
+},
 async changeLanguageDetectionSetting(mode: LanguageDetectionMode) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_language_detection_setting", { mode }) };
@@ -1610,6 +1613,11 @@ cloud_asr?: CloudAsrSettings;
  * be read for the context and the learning.
  */
 vscode_screen_reader?: boolean; 
+/**
+ * Plan 10: file and branch names of the project open in VS Code or a
+ * terminal, to write the ones a dictation says.
+ */
+project_names?: boolean; 
 /**
  * Defaults to empty on partial stores; the load path merges in the
  * default bindings for any missing keys before the settings are used.

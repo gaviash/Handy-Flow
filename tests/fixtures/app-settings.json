@@ -415,6 +415,7 @@
   "vad_backend": "silero",
   "vad_enabled": true,
   "vscode_screen_reader": true,
+  "project_names": true,
   "whats_new_last_seen_version": "0.3.10",
   "word_correction_threshold": 0.18
 }

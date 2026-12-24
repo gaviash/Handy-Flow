@@ -289,6 +289,7 @@ fn e02_e05_e15_screen_names_reach_both_asr_and_rewrite() {
         ],
         "",
         false,
+        false,
         &[],
     );
     assert!(
@@ -313,6 +314,7 @@ fn e02_e05_e15_screen_names_reach_both_asr_and_rewrite() {
         &["def compute_invoice_total(x):".into()],
         "billing_service.py - proj - Visual Studio Code",
         true,
+        false,
         &[],
     );
     assert!(
