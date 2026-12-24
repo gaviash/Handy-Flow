@@ -640,7 +640,7 @@ const TZ_REGIONS: &[&str] = &[
 /// A random-looking id (`UCqPVdXkT9`, `req_011ab12cd`): a run of 8 letters
 /// and digits or more with almost no vowels and digits or a jumbled case (not
 /// `ChatGPT`, `decode_vp9hdr`), or many digits mixed in.
-fn is_opaque(t: &str) -> bool {
+pub(crate) fn is_opaque(t: &str) -> bool {
     t.split(|c: char| !c.is_alphanumeric()).any(|run| {
         let len = run.chars().count();
         if len < 8 {
