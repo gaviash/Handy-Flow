@@ -30,8 +30,8 @@ const LIMITS: Limits = Limits {
     chars: 24_000,
     time: Duration::from_secs(4),
 };
-/// How long the request waits for what is still being read.
-const PATIENCE: Duration = Duration::from_secs(4);
+/// How long a request already said waits for what is around it, at most.
+const PATIENCE: Duration = Duration::from_millis(1_500);
 const PASTE_KEY: &str = "weaver_paste";
 const CLOSE_KEY: &str = "weaver_close";
 
@@ -464,9 +464,11 @@ struct Look {
     screen: Option<String>,
 }
 
-/// Reads the place of `capture`. Slow: never on a thread something waits for.
-fn look(settings: &AppSettings, capture: Capture, turn: u32) -> Look {
+/// Reads the place of `capture`, in `time` at most. Slow: never on a thread
+/// something waits for.
+fn look(settings: &AppSettings, capture: Capture, turn: u32, time: Duration) -> Look {
     let started = Instant::now();
+    let left = || time.saturating_sub(started.elapsed());
     let refused = refusal(settings, &capture);
     note(turn, "place", || {
         // A password field or an excluded place leaves nothing here either.
@@ -515,12 +517,18 @@ fn look(settings: &AppSettings, capture: Capture, turn: u32) -> Look {
         let _ = tx.send((read, started.elapsed()));
     });
     let conversation = talks(&capture)
-        .then(|| crate::context::read_thread(&capture, &settings.user_name, LIMITS))
+        .then(|| {
+            let limits = Limits {
+                time: left(),
+                ..LIMITS
+            };
+            crate::context::read_thread(&capture, &settings.user_name, limits)
+        })
         .flatten();
     let conversation_ms = started.elapsed().as_millis() as u64;
-    let (screen, screen_ms) = match shown.recv_timeout(PATIENCE) {
+    let (screen, screen_ms) = match shown.recv_timeout(left()) {
         Ok((read, took)) => (read, took.as_millis() as u64),
-        Err(_) => (Err("too slow".to_string()), PATIENCE.as_millis() as u64),
+        Err(_) => (Err("too slow".to_string()), time.as_millis() as u64),
     };
     let screen = screen.and_then(|text| match still() {
         true => Ok(text),
@@ -570,7 +578,7 @@ pub fn look_now(app: &AppHandle) {
     };
     let settings = get_settings(app);
     std::thread::spawn(move || {
-        let _ = tx.send(look(&settings, place_apart(&settings), turn));
+        let _ = tx.send(look(&settings, place_apart(&settings), turn, LIMITS.time));
     });
 }
 
@@ -596,6 +604,7 @@ fn place_now(settings: &AppSettings) -> Capture {
 
 /// What was read while the user spoke, or now when that is of no use.
 fn look_at(settings: &AppSettings, capture: &Capture, turn: u32) -> Look {
+    let started = Instant::now();
     let early = lock().look.take();
     let early = early.map(|rx| rx.recv_timeout(PATIENCE));
     let why = match &early {
@@ -621,7 +630,10 @@ fn look_at(settings: &AppSettings, capture: &Capture, turn: u32) -> Look {
         Some(Ok(l)) if why.is_empty() => l,
         // Once more would be as slow: the request alone, then.
         Some(Err(_)) => Look::default(),
-        _ => look(settings, capture.clone(), turn),
+        _ => {
+            let time = PATIENCE.saturating_sub(started.elapsed());
+            look(settings, capture.clone(), turn, time)
+        }
     }
 }
 
@@ -1136,7 +1148,7 @@ pub fn weaver_consent(app: AppHandle, allowed: bool) {
         if !Place::of(&capture).same(&place) {
             return note(turn, "consent", || json!("no longer at the draft's place"));
         }
-        let seen = look(&settings, capture, turn);
+        let seen = look(&settings, capture, turn, LIMITS.time);
         let little = needs_screen(seen.conversation.as_ref(), seen.capture.field.as_ref());
         let screen = seen.screen.filter(|_| little);
         let conversation = seen.conversation.filter(|c| c.field_inside != Some(false));
