@@ -930,7 +930,7 @@
         },
         "projectNames": {
           "label": "Noms du projet ouvert",
-          "description": "Dans VS Code ou un terminal, liste les noms de fichiers et de branches du projet pour bien écrire ceux que vous annoncez (« le fichier… », « la branche… »). Seuls les noms que vous dites sont envoyés, jamais le contenu des fichiers."
+          "description": "Dans VS Code ou un terminal, liste les noms de fichiers et de branches du projet pour bien écrire ceux que vous annoncez (« le fichier… », « la branche… »). Seuls les noms que vous dites sont envoyés, jamais le contenu des fichiers."
         },
         "excludedApps": {
           "label": "Applications exclues",
