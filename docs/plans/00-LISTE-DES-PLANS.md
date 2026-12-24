@@ -24,7 +24,7 @@ Ordre d’implémentation proposé. Voir [le suivi](00-SUIVI.md) pour l’état 
 | 12 | Weaver : fil et panneau complet — **en pause le 24/12**, finition facultative, en dernier | W13 (propositions, résumé), W32 | 11 | 1,5 j |
 | 13 | Alerte « aucun son » pendant la dictée — **fait le 24/12, release 0.3.13** ; réduit (W15, W16, W34, W38, W26 et V2 écartés, raisons dans le plan) | V1 | — | quelques heures |
 | 14 | Gestes, insertion et reprise — **en pause le 24/12**, raisons en haut du plan | A5, W14, W25, W41, W42, V3 (W17, W35 et W18 second essai écartés) | 8, 13 | 1 j |
-| 15 | Confort et interface (plan rédigé) | A6, W20, W22, W26 (recherche), W36 (W19, W21, W37, V12 écartés) | 11 | 1,5 j |
+| 15 | Statistiques, recherche dans les réglages, pastille sur le bon écran — **réduit le 24/12** (pastille déplaçable, W22 et W36 écartés, raisons dans le plan) | W20, W26 (recherche) | 11 | 1 j |
 
 ## Idées V : Wispr, absentes de la version 1
 

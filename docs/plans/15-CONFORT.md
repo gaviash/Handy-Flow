@@ -1,88 +1,97 @@
-# Plan 15 : confort et interface (2026-11-25)
+# Plan 15 : statistiques, recherche dans les réglages, pastille sur le bon écran (réécrit le 2026-12-24)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **Réduit le 24/12.** Gardé : statistiques, recherche dans les réglages, pastille sur l'écran où l'on écrit. Écarté : partie E. L'ancienne version reste dans l'historique git.
+> **Exécution :** `superpowers:executing-plans`, test avant code, une revue indépendante par lot, lancée en parallèle.
 
-**Branchement (plan 16).** Consomme l'historique et l'overlay via leurs interfaces.
+**But :** voir ce que la dictée apporte, trouver un réglage en tapant son nom, avoir la pastille sous les yeux.
+**Outils :** Rust (rusqlite, chrono), React, i18next. Aucune dépendance, aucun réglage en plus.
 
-Idées : A6, W20, W22, W26 (recherche), W36. **Écartées (ta réponse) : W19, W21, W37, V12.** Dépend du plan 11. Durée : 1,5 j. Rien n'est codé.
-**Goal :** une barre qui se place où tu veux, des chiffres utiles. **Architecture :** position enregistrée, calculs purs. **Tech Stack :** Rust, React.
+## A. Ce que le code fait déjà (0.3.13)
 
-## A. But
-
-Rendre l'usage quotidien plus agréable, sans rien ajouter que tu n'as pas choisi.
+- `get_dictation_stats` compte les lignes de l'historique. **Celui-ci perd ses dictées après 30 jours** (réglage de conservation) : un total ou une série de jours calculés dessus seraient faux.
+- Général montre les mots du jour et le temps gagné (frappe à 40 mots/min, parole **supposée** à 150). Historique montre une ligne « 30 derniers jours », écrite en dur quel que soit le réglage.
+- La durée de parole, silences retirés, est connue à l'arrêt (`samples.len()` dans `actions.rs`) mais n'est pas gardée.
+- Les réglages sont répartis sur 11 pages, 7 types de sous-pages (`useSubPage`) et des sections repliées (`ExpertSection`). Aucune recherche.
+- La pastille s'ouvre sur l'écran de la souris (`get_monitor_with_cursor`, `overlay.rs`), pas sur celui de la fenêtre où l'on écrit.
 
 ## B. Conception
 
-| # | Décision (mienne, corrigeable) |
+| # | Statistiques |
 |---|---|
-| 1 | Barre : glisser (4 px avant de bouger), 5 ancrages (bas, bas gauche, bas droite, gauche, droite) plus haut actuel ; position par écran, bornée à la zone visible ; écran disparu → bas au centre |
-| 2 | Clic droit sur la pastille : annuler, copier la dernière dictée, réglages, position par défaut |
-| 3 | La pastille laisse passer les clics hors de ses bords, comme aujourd'hui |
-| 4 | Temps gagné : mots dictés / 50 (vitesse au clavier, réglable) moins temps parlé et traité, jamais négatif ; présenté comme une estimation |
-| 5 | Mots par minute : mots / durée de **parole** (VAD), dictées de plus de 3 s ; jours de suite : au moins une dictée par jour local |
-| 6 | Durées de parole et de traitement enregistrées par dictée (colonnes `speech_ms`, `work_ms`, celle-ci depuis les mesures du plan 8) à partir de ce plan ; les anciennes ne comptent que pour les mots |
-| 7 | Notices : une à la fois, survol = pause, réglage « Tout couper » (les erreurs restent dans l'application) |
-| 8 | Recherche dans les réglages : titres et descriptions de la langue affichée, accents ignorés, ouvre la bonne page |
+| 1 | Un compteur par jour, à part de l'historique : date locale, dictées, mots livrés, mots dits, durée de parole. **Aucun texte, aucune application** |
+| 2 | Rempli une fois avec l'historique encore présent, sans durée de parole (inconnue pour les anciennes dictées). Ensuite, mis à jour à chaque dictée enregistrée. Effacer l'historique ne l'efface pas |
+| 3 | Mêmes dictées comptées qu'aujourd'hui : ni fichiers, ni Weaver, ni texte vide, ni champ sensible. Une dictée sans texte, retranscrite ensuite, est comptée à ce moment, à sa date |
+| 4 | Rythme : mots dits / durée de parole, affiché à partir d'une minute mesurée. Il remplace les 150 supposés dans le temps gagné |
+| 5 | Jours de suite : jours locaux consécutifs avec une dictée, jusqu'à aujourd'hui, ou hier si rien n'est encore dicté. Affiché à partir de 2 |
+| 6 | Historique : mots, temps gagné, rythme, jours de suite, avec le même élément que Général ; dessous, une ligne « Depuis le … : dictées, mots appris, applications les plus utilisées » |
 
-## C. Ta réponse (25/11)
-
-- **Q23 : barre déplaçable et statistiques.** Recoller, Entrée dictée, vraies listes, conseils et essai guidé sont écartés.
-
-## D. Acceptation
-
-| Cas | Attendu |
+| # | Recherche |
 |---|---|
-| 3 dictées de 100 mots en 2 min de parole | temps gagné affiché comme estimation, jamais négatif |
-| minuit passé, changement d'heure | jours de suite justes |
-| pastille déplacée, écran débranché | revient sur un écran visible |
-| notices coupées | aucune, erreurs visibles dans l'application |
+| 7 | Un champ en haut du menu. Dès qu'on tape, les résultats remplacent les pages ; champ vide ou Échap : le menu revient |
+| 8 | Cherche dans le titre, la description et le nom de la page, dans la langue affichée, sans accents ni majuscules ; tous les mots tapés doivent s'y trouver. Titre d'abord, description ensuite |
+| 9 | Entrée ouvre le premier résultat ; flèches ou Tab pour les autres. La page s'ouvre, sous-page et section repliée comprises ; le réglage est amené à l'écran, entouré 2 s, et reçoit le focus |
+| 10 | Liste écrite à la main (`settingsIndex.ts`) : page, sous-page, clés du titre et de la description. Un test parcourt l'application et échoue si un réglage manque à la liste ou ne s'ouvre pas. Un réglage caché par un autre choix ouvre sa page |
+| 11 | Réglages propres à macOS ou Linux et page Débogage : absents de la recherche |
 
-## E. Règles communes
+| # | Pastille |
+|---|---|
+| 12 | Windows : écran de la fenêtre active ; à défaut, écran de la souris comme aujourd'hui. Weaver suit, par la même fonction. macOS et Linux inchangés |
 
-Mêmes règles communes que le plan 1 (partie D) : branche locale, jamais poussée sans accord ; journal sans texte dicté ; un seul build à la fin, profil `fast` ; aucun test qui prend le clavier, le focus ou le micro ; ligne `Claude-Session` en fin de commit.
-Test Rust : `cd Handy/src-tauri && PATH="$PWD/transcribe-libs:$PATH" cargo test --release --lib` ; frontend : `bun run build && bun run lint && bun run check:translations`. Attendu partout : 0 échec.
-Chaque tâche suit : test qui échoue → code → tests → commit.
-Branche `feat/confort`, créée depuis `main` à jour (le plan précédent y est fusionné).
+## C. Tâches
 
-## F. Review Focus
+### Lot 1 : statistiques
+**Fichiers :** `src-tauri/src/managers/history.rs`, `src-tauri/src/commands/history.rs`, `src-tauri/src/actions.rs` (4 appels de `save_entry`), `src/bindings.ts`, `src/components/shared/StatFigure.tsx` (créé : `Figure` et la formule sortis de `TodayCounter.tsx`), `TodayCounter.tsx`, `HistorySettings.tsx`, traductions, `tests/today.spec.ts`, `tests/ui-refonte.spec.ts`.
 
-1. Deux écrans de zooms différents : la barre garde sa place. → tâche 1.
-2. Glisser pendant une dictée : la dictée continue. → tâche 1.
-3. Historique vidé : statistiques à zéro, pas d'erreur. → tâche 2.
-4. Dictée de fichier audio : exclue des statistiques. → tâche 2.
-5. Recherche sans résultat : le dit, au clavier comme au lecteur d'écran. → tâche 3.
+**Interfaces :**
+- Table `dictation_days(day TEXT PRIMARY KEY, dictations, words, spoken_words, speech_ms)`, créée et remplie dans une seule transaction, à côté de `ADDED_COLUMNS` (hors `MIGRATIONS`, pour qu'une version plus ancienne ouvre encore la base).
+- `save_entry(…, speech_ms: u64)`. Le compteur est mis à jour dans `insert_entry`, **avant** l'événement `Added` qui fait relire les chiffres. Un échec du compteur est journalisé et ne fait jamais échouer l'enregistrement.
+- `struct Day { day: NaiveDate, dictations: u32, words: u32, spoken_words: u32, speech_ms: u64 }` ; `fn summary(days: &[Day], today: NaiveDate) -> Summary { dictations, words, words_today, since: Option<NaiveDate>, pace: Option<u32>, streak: u32 }` (pur).
+- `DictationStats` gagne `since: Option<String>`, `pace: Option<u32>`, `streak: u32` ; `dictations`, `words` et `words_today` viennent du compteur.
+- `minutesSaved(words: number, pace: number | null): number`, avec 150 à défaut.
 
-## G. Tâches
+- [ ] Tests Rust, vus en échec d'abord : `days_outlive_the_history` ; `the_counter_starts_from_the_kept_history_once` ; `files_drafts_and_empty_takes_are_not_counted` ; `an_empty_take_transcribed_later_counts_on_its_day` ; `a_streak_holds_until_the_end_of_the_next_day` ; `pace_needs_a_minute_of_speech` ; `an_older_version_still_opens_the_database`.
+- [ ] Tests d'écran : rythme utilisé et cité dans Général ; quatre chiffres dans Historique, trois sans rythme, rien sans dictée.
+- [ ] Commit `feat(stats): days, pace and time saved outlive the history`.
 
-### Tâche 1 : barre
-**Files :** Modify `overlay.rs`, `settings.rs` (`overlay_places`), `RecordingOverlay.tsx`, `.css`, `ShowOverlay.tsx`, `lib.rs`, traductions.
-**Produit :** `enum Anchor { Bottom, BottomLeft, BottomRight, Left, Right, Top }` ; `struct Place { monitor: String, anchor: Anchor, dx: i32, dy: i32 }` ; `pub fn place(p: Option<&Place>, work: Rect, size: Size, scale: f64) -> Point` (pur).
-- [ ] Tests : 6 ancrages, bornes, écran absent, zoom 100, 150 et 200 %. Ancien réglage haut ou bas repris.
-- [ ] Commit `feat(overlay): put the pill where you like`.
+### Lot 2 : recherche
+**Fichiers :** créer `src/lib/settingsIndex.ts`, `src/components/SettingsSearch.tsx` ; modifier `Sidebar.tsx`, `App.tsx`, `ui/SubPage.tsx`, traductions ; créer `tests/search.spec.ts`.
 
-### Tâche 2 : statistiques
-**Files :** Create `src-tauri/src/stats.rs` ; Modify `managers/history.rs` (`speech_ms`, `work_ms`, à chaque chemin de sauvegarde), `commands/history.rs`, `HistorySettings.tsx`, `TodayCounter.tsx`, `bindings.ts`, traductions.
-**Produit :** `pub fn summary(rows: &[Row], typing_wpm: u32, today: NaiveDate) -> Summary { minutes_saved, wpm, streak, by_category }`.
-- [ ] Tests : cas de la partie D, vide, changement d'heure, fichiers exclus. Commit `feat(history): time saved, pace and streak`.
+**Interfaces :**
+- `type SettingEntry = { section: SidebarSection; sub?: string; title: string; description?: string }` ; `SETTINGS_INDEX: SettingEntry[]` ; `searchSettings(query: string, entries: SettingEntry[], t: TFunction): SettingEntry[]` (pur).
+- `RevealContext: React.Context<string | null>` (sous-page à ouvrir), lu par `useSubPage` comme valeur de départ.
+- `App` : `reveal(entry)` change de page et incrémente `visit` ; un effet cherche ensuite le titre dans la page, ouvre le `<details>` parent, fait défiler et donne le focus.
 
-### Tâche 3 : notices et recherche
-**Files :** Modify `notices.rs`, `overlay.rs`, `NoticePanel`, `Sidebar.tsx` ; Create `src/components/settings/SettingsSearch.tsx`.
-- [ ] Tests : file d'une notice, pause au survol, « Tout couper » ; recherche « micro », « é » et « e », aucun résultat, Entrée ouvre la page et donne le focus au réglage.
-- [ ] Commit `feat(ui): one notice at a time, find a setting`.
+- [ ] Tests, vus en échec d'abord : `é` trouve comme `e` ; « micro » ouvre Microphone par Entrée, avec le focus ; réglage dans une sous-page ; réglage dans une section repliée ; aucun résultat, dit et annoncé ; Échap rend le menu ; Débogage absent ; **chaque réglage affiché est dans la liste, et chaque entrée s'ouvre**.
+- [ ] Rendu regardé en 720 × 600 (taille minimale), clair et sombre, en français.
+- [ ] Commit `feat(ui): find a setting by its name`.
 
-### Tâche 4 : revue, build, installation ; partie D avec toi.
+### Lot 3 : pastille
+**Fichiers :** `src-tauri/src/overlay.rs`.
+- `fn target_monitor(app: &AppHandle) -> Option<tauri::Monitor>` remplace les deux appels de `get_monitor_with_cursor` : `MonitorFromWindow` sur `context::windows::foreground_window()`, comparé à la position des écrans, puis repli sur la souris.
+- [ ] Test : `the_monitor_of_the_active_window_wins` (choix pur, deux écrans, coordonnées négatives, fenêtre inconnue → souris).
+- [ ] Commit `fix(overlay): the pill opens on the screen being typed in`.
 
+### Lot 4 : fin
+- [ ] Revue de l'ensemble, toute la suite Rust et d'écran, suivi des plans, version, compilation, installation, essai réel, publication.
 
-## J. Mise à jour du 26/11 (Willow, Wispr — passe 2)
-Détail : `willow/15-v2.md`. Bug déplacé au plan 0 : 5.4.
-**À corriger dans ce plan**
-- Le glisser est presque inatteignable : la pastille n'existe que pendant une dictée ; ajouter un mode « Placer la barre » (C1, B4).
-- « Tout couper » ne doit pas couper les erreurs « rien n'est sorti » (C3).
-- Clic droit : fenêtre 266×50 trop petite, risque pour la cible du collage (C2).
-- Ancrage latéral : ne pas tourner la pastille (contredit la passe 1) (C4) ; position par écran à simplifier (C5).
-- Statistiques : compteurs par jour hors historique, la rétention de 30 jours les casse (A5, B6, C6) ; mots comptés sur le texte livré (A4).
-**Améliorations retenues**
-- Notices à niveaux : préemption et abandon des notices périmées (B1, Willow).
-- Pause au survol qui garde le temps restant (B2) ; fenêtre traversée par la souris (A2, B5).
-- La pastille suit la fenêtre où l'on tape, pas la souris (A6) ; barre des tâches lue (A7).
-- Glisser ne déclenche pas de clic ; replacement regroupé au changement d'écran ; temps gagné à 80 mots/min minimum (passe 1, B3, B7).
+## D. À vérifier en revue
+
+1. Base ouverte par la version précédente, puis de nouveau par celle-ci : aucune erreur, aucun double compte.
+2. Dictée à cheval sur minuit ; changement d'heure ; retour en arrière de l'horloge.
+3. Compteur en échec ou base verrouillée : la dictée est collée et enregistrée comme avant.
+4. Recherche pendant une dictée, et langue changée pendant la recherche.
+5. Bureau ou barre des tâches actifs, fenêtre à cheval sur deux écrans, zooms différents : la pastille reste entière sur un écran.
+
+## E. Écarté
+
+| Partie de l'ancien plan | Raison |
+|---|---|
+| Pastille déplaçable, 6 positions, place par écran | Visible seulement pendant une dictée : il faudrait un mode à part pour la placer |
+| Clic droit sur la pastille | Un menu peut prendre le focus et gêner le collage |
+| File des messages, pause au survol, « Tout couper » | Un clic ferme déjà un message ; tout couper cacherait de vraies erreurs |
+| Statistiques par catégorie, vitesse de frappe réglable | Les applications les plus utilisées suffisent ; un réglage de plus pour une estimation |
+
+## F. Règles
+
+Règles communes du suivi. Aucun test qui prend le clavier, le focus, le micro ou le presse-papiers. Tests lourds l'un après l'autre. Traductions en anglais et en français ; les autres langues reçoivent le texte anglais.
+Essai réel : regarder Général et Historique après une dictée ; chercher « micro » puis « ponctuation » ; dicter dans une fenêtre du second écran, la souris sur le premier.
