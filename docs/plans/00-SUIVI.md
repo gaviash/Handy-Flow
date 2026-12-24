@@ -33,7 +33,7 @@
 | **12 — Weaver complet** | **En pause (décision du 24/12).** Finition facultative, en tout dernier : peu de gain pour beaucoup de code, l'essentiel est déjà livré par le plan 11. |
 | **13 — Alerte « Micro muet »** | **Terminé et essayé le 24/12, release 0.3.13.** Plan réduit à une seule partie : la pastille prévient pendant la dictée quand aucun son n'arrive. « Dernier mot » vérifié et écarté (aucune perte mesurée). Retour à la 0.3.12 : `backups/handy-flow-20261224-231937/`. |
 | **14 — Gestes, insertion et reprise** | **En pause (décision du 24/12).** Peu d'annulations longues à l'usage, et le reste est déjà géré ou sans objet. Le collage plus rapide est à étudier avec le plan 8. |
-| 15 | **À faire.** Lire d'abord sa section **J** (26/11). |
+| **15 — Statistiques, recherche, bon écran** | **Codé le 25/12, version 0.3.14, essai réel à faire.** Statistiques comptées par jour, à part de l'historique ; recherche dans les réglages ; pastille sur l'écran de la fenêtre active. Pastille déplaçable et file des messages écartées. |
 
 Prochain : **analyse du plan 8** à partir du 31/12 (assez de mesures), puis décision sur les gains de vitesse. Les plans suivants n'attendent pas cette analyse ; leurs passages sur `CleanGate.must_rewrite` ne valent plus (saut de reformulation abandonné, plan 8 partie G).
 

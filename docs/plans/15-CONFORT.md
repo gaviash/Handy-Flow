@@ -49,9 +49,9 @@
 - `DictationStats` gagne `since: Option<String>`, `pace: Option<u32>`, `streak: u32` ; `dictations`, `words` et `words_today` viennent du compteur.
 - `minutesSaved(words: number, pace: number | null): number`, avec 150 à défaut, jamais négatif.
 
-- [ ] Tests Rust, vus en échec d'abord : `days_outlive_the_history` ; `the_counter_starts_from_the_kept_history_once` ; `files_drafts_and_empty_takes_are_not_counted` ; `an_empty_take_transcribed_later_counts_on_its_day` ; `a_streak_holds_until_the_end_of_the_next_day` ; `pace_needs_a_minute_of_speech` ; `old_words_never_make_a_pace` ; `an_older_version_still_opens_the_database`.
-- [ ] Tests d'écran : rythme utilisé et cité dans Général ; quatre chiffres dans Historique, trois sans rythme, rien sans dictée.
-- [ ] Commit `feat(stats): days, pace and time saved outlive the history`.
+- [x] Tests Rust, vus en échec d'abord : `days_outlive_the_history` ; `the_counter_starts_from_the_kept_history_once` ; `files_drafts_and_empty_takes_are_not_counted` ; `an_empty_take_transcribed_later_counts_on_its_day` ; `a_streak_holds_until_the_end_of_the_next_day` ; `pace_needs_a_minute_of_speech` ; `old_words_never_make_a_pace` ; `an_older_version_still_opens_the_database`.
+- [x] Tests d'écran : rythme utilisé et cité dans Général ; quatre chiffres dans Historique, trois sans rythme, rien sans dictée.
+- [x] Commit `feat(stats): days, pace and time saved outlive the history`.
 
 ### Lot 2 : recherche
 **Fichiers :** créer `src/lib/settingsIndex.ts`, `src/components/SettingsSearch.tsx` ; modifier `Sidebar.tsx`, `App.tsx`, `ui/SubPage.tsx`, traductions ; créer `tests/search.spec.ts`.
@@ -62,19 +62,21 @@
 - `App` : `reveal(entry)` change de page et incrémente `visit` ; un effet cherche ensuite le titre dans la page, ouvre le `<details>` parent, fait défiler et donne le focus (dans un `requestAnimationFrame`, après celui de `SubPage`). Toute autre navigation remet le contexte à `null`.
 - `useSubPage` : « Retour » rend le focus à la carte, même ouverte par la recherche.
 
-- [ ] Tests, vus en échec d'abord : `é` trouve comme `e` ; « micro » ouvre Microphone par Entrée, avec le focus ; réglage dans une sous-page ; réglage dans une section repliée ; aucun résultat, dit et annoncé ; Échap rend le menu ; Débogage absent ; Entrée sur un raccourci ne lance pas la capture ; un clic sur l'onglet ne rouvre pas la sous-page ; **chaque réglage affiché est dans la liste, et chaque entrée s'ouvre**.
-- [ ] Captures de référence où figure le menu : régénérées.
-- [ ] Rendu regardé en 720 × 600 (taille minimale), clair et sombre, en français.
-- [ ] Commit `feat(ui): find a setting by its name`.
+- [x] Tests, vus en échec d'abord : `é` trouve comme `e` ; « micro » ouvre Microphone par Entrée, avec le focus ; réglage dans une sous-page ; réglage dans une section repliée ; aucun résultat, dit et annoncé ; Échap rend le menu ; Débogage absent ; Entrée sur un raccourci ne lance pas la capture ; un clic sur l'onglet ne rouvre pas la sous-page ; **chaque réglage affiché est dans la liste, et chaque entrée s'ouvre**.
+- [x] Captures de référence où figure le menu : régénérées.
+- [x] Rendu regardé en 720 × 600 (taille minimale), clair et sombre, en français.
+- [x] Commit `feat(ui): find a setting by its name`.
 
 ### Lot 3 : pastille
 **Fichiers :** `src-tauri/src/overlay.rs`.
 - `fn target_monitor(app: &AppHandle) -> Option<tauri::Monitor>` remplace les deux appels de `get_monitor_with_cursor` : l'écran qui contient le centre de la fenêtre active (`GetWindowRect`), par le test déjà utilisé pour la souris, puis repli sur la souris.
-- [ ] Test : `the_monitor_of_the_active_window_wins` (choix pur, deux écrans, coordonnées négatives, fenêtre inconnue → souris).
-- [ ] Commit `fix(overlay): the pill opens on the screen being typed in`.
+- [x] Test : `the_monitor_of_the_active_window_wins` (choix pur, deux écrans, coordonnées négatives, fenêtre inconnue → souris).
+- [x] Commit `fix(overlay): the pill opens on the screen being typed in`.
 
 ### Lot 4 : fin
-- [ ] Revue de l'ensemble, toute la suite Rust et d'écran, suivi des plans, version, compilation, installation, essai réel, publication.
+- [x] Revue de l'ensemble, toute la suite Rust et d'écran, suivi des plans, version, compilation, installation, essai réel, publication.
+
+**Bilan (25/12) :** codé sur `feat/confort`, version 0.3.14. 1 067 tests Rust et 229 tests d'écran réussis, sans aucun échec : les captures de la page Apparence, périmées depuis novembre, sont renouvelées. Trois revues indépendantes (plan ; statistiques et pastille ; recherche et ensemble), toutes les corrections prises. Sans test automatique : l'ordre fenêtre puis souris sur deux vrais écrans.
 
 ## D. À vérifier en revue
 
