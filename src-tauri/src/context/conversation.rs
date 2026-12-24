@@ -26,6 +26,9 @@ pub enum Kind {
     Other,
 }
 
+/// Left, top, right, bottom.
+pub type Rect = (i32, i32, i32, i32);
+
 /// One element of the page.
 pub trait Node: Clone {
     fn kind(&self) -> Kind;
@@ -41,8 +44,8 @@ pub trait Node: Clone {
     fn next(&self) -> Option<Self>;
     fn prev(&self) -> Option<Self>;
     fn same(&self, other: &Self) -> bool;
-    /// Left and right edges on the screen; `None` when it isn't shown.
-    fn span(&self) -> Option<(i32, i32)>;
+    /// Where it is on the screen; `None` when it isn't shown.
+    fn rect(&self) -> Option<Rect>;
 }
 
 /// Every given part must match. `automation_id` takes one `*`; `class` is
@@ -159,6 +162,8 @@ pub struct Page<'a, N> {
 const ENOUGH: usize = 200;
 /// Read when no field has the focus.
 const NO_FIELD_CHARS: usize = 6_000;
+/// Messages read at most, the newest.
+const MESSAGES: usize = 30;
 /// Deepest element read (web pages nest a lot).
 const DEPTH: usize = 80;
 
@@ -262,12 +267,10 @@ impl<'a, N: Node> Walk<'a, N> {
         if heading || named {
             let name = n.name();
             let mut name = name.trim().to_string();
-            let aside = self.column.is_some_and(|(left, right)| {
-                n.span().is_some_and(|(l, r)| {
-                    // Side by side blocks may share a pixel or two.
-                    (r.min(right) - l.max(left)) * 4 < (r - l).min(right - left)
-                })
-            });
+            // Once the field's place is known, a text shown nowhere is left out.
+            let aside = self
+                .column
+                .is_some_and(|column| n.rect().is_none_or(|r| beside(column, r)));
             if name.is_empty() || matches!(name.as_str(), "•" | "◦" | "▪") || aside {
                 return;
             }
@@ -288,9 +291,22 @@ impl<'a, N: Node> Walk<'a, N> {
         }
     }
 
-    /// Elements matching `sel`, in reading order, not looked into further.
-    fn find(&mut self, n: &N, sel: &Selector, first: bool, depth: usize, out: &mut Vec<N>) {
-        if depth == 0 || !self.take() || self.skip.iter().any(|s| s.matches(n)) {
+    /// Elements matching `sel`, up to `max`, nearest to the end first when
+    /// `backward`; not looked into further. Never a field, nor in one.
+    fn find(
+        &mut self,
+        n: &N,
+        sel: &Selector,
+        max: usize,
+        backward: bool,
+        depth: usize,
+        out: &mut Vec<N>,
+    ) {
+        if depth == 0
+            || !self.take()
+            || n.kind() == Kind::Edit
+            || self.skip.iter().any(|s| s.matches(n))
+        {
             return;
         }
         if sel.matches(n) {
@@ -299,48 +315,62 @@ impl<'a, N: Node> Walk<'a, N> {
             }
             return;
         }
-        let mut child = n.first_child();
+        let mut child = if backward {
+            n.last_child()
+        } else {
+            n.first_child()
+        };
         while let Some(c) = child {
-            self.find(&c, sel, first, depth - 1, out);
-            if !self.complete || (first && !out.is_empty()) {
+            self.find(&c, sel, max, backward, depth - 1, out);
+            if !self.complete || out.len() >= max {
                 break;
             }
-            child = c.next();
+            child = if backward { c.prev() } else { c.next() };
         }
     }
 
     fn first(&mut self, n: &N, sel: &Selector) -> Option<N> {
         let mut out = Vec::new();
-        self.find(n, sel, true, DEPTH, &mut out);
+        self.find(n, sel, 1, false, DEPTH, &mut out);
         out.pop()
     }
 
-    /// The messages nearest to the field: an app may show two threads.
-    fn around(&mut self, field: &N, sel: &Selector) -> Vec<N> {
+    /// The messages just above the field, newest first: an app may show two
+    /// threads, or one beside an empty one.
+    fn above(&mut self, field: &N, sel: &Selector) -> Vec<N> {
         let mut out = Vec::new();
         let mut current = field.clone();
         for _ in 0..DEPTH {
-            let Some(parent) = current.parent() else {
-                break;
-            };
-            let mut child = parent.first_child();
-            while let Some(c) = child {
-                if !c.same(&current) {
-                    self.find(&c, sel, false, DEPTH, &mut out);
-                }
-                if !self.complete {
+            let mut sibling = current.prev();
+            while let Some(s) = sibling {
+                self.find(&s, sel, MESSAGES, true, DEPTH, &mut out);
+                if !self.complete || out.len() >= MESSAGES {
                     break;
                 }
-                child = c.next();
+                sibling = s.prev();
             }
-            let edge = matches!(parent.kind(), Kind::Document | Kind::Dialog);
-            if edge || !out.is_empty() || !self.complete {
+            let Some(parent) = current.parent().filter(|_| out.is_empty() && self.complete) else {
+                break;
+            };
+            if matches!(parent.kind(), Kind::Document | Kind::Dialog) {
                 break;
             }
             current = parent;
         }
+        if let Some((left, _, right, bottom)) = field.rect() {
+            out.retain(|m| {
+                m.rect()
+                    .is_some_and(|r| !beside((left, right), r) && r.3 <= bottom)
+            });
+        }
         out
     }
+}
+
+/// Is it next to the column, rather than above or below? Blocks side by side
+/// may share a pixel or two.
+fn beside((left, right): (i32, i32), (l, _, r, _): Rect) -> bool {
+    (r.min(right) - l.max(left)) * 4 < (r - l).min(right - left)
 }
 
 fn joined(texts: &[(String, bool)]) -> String {
@@ -363,14 +393,12 @@ fn who(raw: &str, mine: &[String], me: &Me) -> Who {
     let name = author_name(&author).unwrap_or_default();
     // Gmail: "subject - account - Gmail"; the subject may hold other addresses.
     let title = me.title.to_lowercase();
-    let account = super::EMAIL.find_iter(&title).last();
+    let account = title.rsplit(" - ").nth(1).unwrap_or_default().trim();
     let own = mine.iter().any(|m| name == *m)
         || (!me.user_name.trim().is_empty() && name == me.user_name.trim().to_lowercase())
-        || account.is_some_and(|me| {
-            super::EMAIL
-                .find_iter(&author)
-                .any(|a| a.as_str() == me.as_str())
-        });
+        || super::EMAIL
+            .find_iter(&author)
+            .any(|a| a.as_str() == account);
     if own {
         Who::Me
     } else {
@@ -378,22 +406,20 @@ fn who(raw: &str, mine: &[String], me: &Me) -> Who {
     }
 }
 
-/// Is the field in the thread, and not in a window opened over it?
-fn inside<N: Node>(field: &N, r: &Recipe) -> bool {
-    let Some(zone) = &r.field_in else {
-        return true;
-    };
+/// The panel the field is in; `None` in a window opened over it.
+fn panel<N: Node>(field: &N, zone: &Selector) -> Option<N> {
     let mut current = Some(field.clone());
-    while let Some(n) = current {
+    for _ in 0..DEPTH {
+        let n = current?;
         if zone.matches(&n) {
-            return true;
+            return Some(n);
         }
         if n.kind() == Kind::Dialog {
-            return false;
+            return None;
         }
         current = n.parent();
     }
-    false
+    None
 }
 
 /// The messages of a known app; `None` when the page shows no thread.
@@ -413,25 +439,28 @@ pub fn read_recipe<N: Node>(
     };
     // Newest first, so that what doesn't fit is the oldest.
     let mut messages: Vec<Message> = Vec::new();
-    let scope = |walk: &mut Walk<N>| match &r.scope {
-        Some(sel) => walk.first(p.doc, sel),
-        None => Some(p.doc.clone()),
+    let own = match (p.field, &r.field_in) {
+        (Some(field), Some(zone)) => Some(panel(field, zone)),
+        _ => None,
+    };
+    let scope = |walk: &mut Walk<N>| match (&own, &r.scope) {
+        (Some(Some(panel)), _) => Some(panel.clone()),
+        (_, Some(sel)) => walk.first(p.doc, sel),
+        _ => Some(p.doc.clone()),
     };
     let mut subject = None;
     match &r.message {
         Split::Item(sel) => {
             let mut items = Vec::new();
             match (p.field, &r.field_in) {
-                (Some(field), None) => items = walk.around(field, sel),
+                (Some(field), None) => items = walk.above(field, sel),
                 _ => {
                     let zone = scope(&mut walk)?;
                     subject = r.subject.as_ref().and_then(|s| walk.first(&zone, s));
-                    walk.find(&zone, sel, false, DEPTH, &mut items);
+                    walk.find(&zone, sel, MESSAGES, !r.newest_first, DEPTH, &mut items);
                 }
             }
-            if !r.newest_first {
-                items.reverse();
-            }
+
             for item in &items {
                 let author = r.author.as_ref().and_then(|sel| walk.first(item, sel));
                 walk.skip.extend(&r.author);
@@ -471,7 +500,7 @@ pub fn read_recipe<N: Node>(
             .map(|n| n.name().trim().to_string())
             .filter(|s| !s.is_empty()),
         messages,
-        field_inside: p.field.map(|f| inside(f, r)),
+        field_inside: p.field.map(|_| own.is_none_or(|panel| panel.is_some())),
         complete: walk.complete,
     })
 }
@@ -486,7 +515,7 @@ pub fn read_zone<N: Node>(p: &Page<N>, l: &Limits) -> Option<Conversation> {
     let main = |n: &N| n.role() == "main";
     match p.field {
         Some(field) => {
-            walk.column = field.span();
+            walk.column = field.rect().map(|(l, _, r, _)| (l, r));
             let mut current = field.clone();
             for _ in 0..DEPTH {
                 let Some(parent) = current.parent() else {
@@ -554,7 +583,7 @@ pub fn clean(mut c: Conversation) -> Conversation {
 fn clean_text(text: &str) -> String {
     static QUOTE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(
-            r"(?i)^(?:le (?:lun|mar|mer|jeu|ven|sam|dim|\d).{5,200}\ba écrit\s*:|on (?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d).{5,200}\bwrote:|-{2,}\s*(?:original message|message d'origine|forwarded message)\s*-{2,}|envoyé (?:de|à partir de|depuis) .{2,40}|sent from .{2,40})$",
+            r"(?i)^(?:le (?:(?:lun|mar|mer|jeu|ven|sam|dim)(?:\.|di|credi|dredi|edi|anche)? )?\d.{3,200}\ba écrit\s*:|on (?:[a-z]{3,9}\.?,? ){0,2}\d.{3,200}\bwrote:|-{2,}\s*(?:original message|message d'origine|forwarded message)\s*-{2,}|envoyé (?:de|à partir de|depuis) .{2,40}|sent from .{2,40})$",
         )
         .expect("valid regex")
     });
@@ -726,7 +755,7 @@ mod tests {
         class: String,
         role: String,
         password: bool,
-        span: Option<(i32, i32)>,
+        rect: Option<(i32, i32, i32, i32)>,
         children: Vec<Spec>,
     }
 
@@ -851,8 +880,8 @@ mod tests {
         fn prev(&self) -> Option<Self> {
             self.beside(-1)
         }
-        fn span(&self) -> Option<(i32, i32)> {
-            self.0[self.1].spec.span
+        fn rect(&self) -> Option<Rect> {
+            self.0[self.1].spec.rect
         }
         fn same(&self, other: &Self) -> bool {
             self.1 == other.1
@@ -1039,12 +1068,12 @@ mod tests {
     fn the_other_column_is_not_read() {
         // As Chrome gives a page made of plain blocks: everything side by side.
         let at = |mut s: Spec, left, right| {
-            s.span = Some((left, right));
+            s.rect = Some((left, 0, right, 20));
             s
         };
         let d = doc(vec![
             at(text("Paul : salaire confidentiel"), 66, 221), // one pixel over, as in Chrome
-            text("•"),
+            at(text("•"), 210, 215),
             at(text(LONG), 210, 700),
             at(text("Hors écran").with(vec![]), 230, 400),
             at(field(), 220, 800),
@@ -1624,5 +1653,124 @@ mod tests {
             redact_received("Appelle le +1 (415) 555-2671"),
             "Appelle le [phone]"
         );
+    }
+
+    // Codex, lot 3.
+
+    #[test]
+    fn an_empty_side_thread_never_takes_the_messages_beside_it() {
+        let place = |mut s: Spec, rect| {
+            s.rect = Some(rect);
+            s
+        };
+        let d = doc(vec![
+            place(
+                slack_msg("message-list_1", "Salaire de Paul"),
+                (300, 100, 800, 140),
+            ),
+            place(field(), (820, 700, 1_200, 740)),
+        ]);
+        assert_eq!(read("slack", &d, true, "Ada"), None);
+        // A search box sits above the messages, not below.
+        let d = doc(vec![
+            place(field(), (300, 10, 800, 40)),
+            place(
+                slack_msg("message-list_1", "Salaire de Paul"),
+                (300, 100, 800, 140),
+            ),
+        ]);
+        assert_eq!(read("slack", &d, true, "Ada"), None);
+    }
+
+    #[test]
+    fn the_panel_of_the_field_is_the_one_read() {
+        let main = |what: &str, more: Vec<Spec>| {
+            let mut all = vec![title(what), heading("Bérénice"), text(what)];
+            all.extend(more);
+            group(all).role("main")
+        };
+        let d = doc(vec![
+            main("autre mail", vec![]),
+            main("ce mail", vec![field()]),
+        ]);
+        let c = read("gmail", &d, true, "Ada").unwrap();
+        assert_eq!(
+            (c.subject.as_deref(), c.messages[0].text.as_str()),
+            (Some("ce mail"), "ce mail")
+        );
+    }
+
+    #[test]
+    fn a_text_shown_nowhere_is_not_read_beside_a_field_that_is() {
+        let mut f = field();
+        f.rect = Some((220, 700, 800, 740));
+        let mut near = text(LONG);
+        near.rect = Some((220, 100, 800, 140));
+        let d = doc(vec![text("Paul : salaire confidentiel"), near, f]);
+        assert_eq!(zone(&d, "").unwrap().messages[0].text, LONG);
+    }
+
+    #[test]
+    fn a_field_is_never_an_author() {
+        let draft = el(Kind::Edit, "mon brouillon").class("c-message__sender_button");
+        let d = doc(vec![
+            el(Kind::ListItem, "")
+                .id("message-list_1")
+                .with(vec![draft, text("Salut")]),
+            field(),
+        ]);
+        assert_eq!(
+            read("slack", &d, true, "Ada").unwrap().messages[0].author,
+            None
+        );
+    }
+
+    #[test]
+    fn a_long_history_never_hides_the_last_message() {
+        let mut all: Vec<Spec> = (0..200)
+            .map(|i| slack_msg(&format!("message-list_{i}"), "vieux"))
+            .collect();
+        all.push(slack_msg("message-list_last", "récent"));
+        all.push(field());
+        let d = doc(all);
+        let f = d.find("field");
+        let l = Limits {
+            nodes: 100,
+            ..LIMITS
+        };
+        let c = read_recipe(
+            &Page {
+                doc: &d,
+                field: Some(&f),
+                draft: "",
+            },
+            recipe("slack"),
+            &[],
+            &Me::default(),
+            &l,
+        )
+        .unwrap();
+        assert_eq!(c.messages.last().unwrap().text, "récent");
+    }
+
+    #[test]
+    fn an_address_in_the_subject_is_not_my_account() {
+        let me = Me {
+            user_name: String::new(),
+            title: "Contact alice@example.com - Gmail".into(),
+        };
+        assert_eq!(who("Alice <alice@example.com>", &[], &me), Who::Other);
+    }
+
+    #[test]
+    fn an_ordinary_sentence_is_not_the_start_of_a_quote() {
+        let c = clean(one(
+            "Bonjour\nLe marché est signé.\nLe lundi 7 décembre, Ada a écrit :\nvieux",
+        ));
+        assert_eq!(c.messages[0].text, "Bonjour\nLe marché est signé.");
+        let c = clean(one(
+            "Hi\nOn monitoring, done.\nOn Mon, Nov 3, 2026 Ada wrote:\nold",
+        ));
+        assert_eq!(c.messages[0].text, "Hi\nOn monitoring, done.");
     }
 }

@@ -2,7 +2,7 @@
 //! Only used on a UIA worker thread (`windows.rs`).
 
 use super::conversation::{
-    clean, read_recipe, read_zone, Conversation, Kind, Limits, Me, Node, Page, Recipe,
+    clean, read_recipe, read_zone, Conversation, Kind, Limits, Me, Node, Page, Recipe, Rect,
 };
 use windows::core::Interface;
 use windows::Win32::UI::Accessibility::*;
@@ -55,7 +55,7 @@ impl Node for Element {
         }
         let landmark = self
             .el
-            .cast::<IUIAutomationElement8>()
+            .cast::<IUIAutomationElement5>()
             .and_then(|e| unsafe { e.CurrentLandmarkType() })
             .map_or(0, |l| l.0);
         if landmark == UIA_NavigationLandmarkTypeId.0 {
@@ -63,6 +63,7 @@ impl Node for Element {
         }
         match self.role().as_str() {
             "dialog" | "alertdialog" => Kind::Dialog,
+            "navigation" => Kind::Chrome,
             _ => Kind::Group,
         }
     }
@@ -97,9 +98,9 @@ impl Node for Element {
     fn prev(&self) -> Option<Self> {
         self.at(unsafe { self.walker.GetPreviousSiblingElement(&self.el) })
     }
-    fn span(&self) -> Option<(i32, i32)> {
+    fn rect(&self) -> Option<Rect> {
         let r = unsafe { self.el.CurrentBoundingRectangle() }.ok()?;
-        (r.right > r.left).then_some((r.left, r.right))
+        (r.right > r.left).then_some((r.left, r.top, r.right, r.bottom))
     }
     fn same(&self, other: &Self) -> bool {
         unsafe { self.a.CompareElements(&self.el, &other.el) }.is_ok_and(|b| b.as_bool())
@@ -122,6 +123,9 @@ pub fn read(
         walker: unsafe { a.ControlViewWalker() }.ok()?,
         el: focused.clone(),
     };
+    if field.is_password() {
+        return None;
+    }
     let mut doc = field.parent();
     for _ in 0..80 {
         match &doc {
@@ -157,7 +161,7 @@ mod tests {
         let app = std::env::var("UIA_APP").unwrap();
         // SAFETY: COM is initialized on this thread before any UIA call.
         let a: IUIAutomation = unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            CoInitializeEx(None, COINIT_MULTITHREADED).unwrap();
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).unwrap()
         };
         let recipe = BUILT_IN.recipes.iter().find(|r| r.app == app);
@@ -181,6 +185,12 @@ mod tests {
                     let started = Instant::now();
                     let c = read(&a, &field, "", recipe, &BUILT_IN.mine, &me, &LIMITS);
                     println!("READ {:?}\n{c:#?}", started.elapsed());
+                    let said: Vec<_> = c.unwrap().messages.into_iter().map(|m| m.text).collect();
+                    let said = said.join("\n");
+                    assert!(
+                        said.contains("jeudi") && !said.contains("confidentiel"),
+                        "{said}"
+                    );
                 }
                 return;
             }
