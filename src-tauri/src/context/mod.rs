@@ -6,6 +6,8 @@ pub mod icon;
 pub mod session;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use windows::{foreground_window, window_process, window_title};
 
 use once_cell::sync::Lazy;
 use regex::Regex;

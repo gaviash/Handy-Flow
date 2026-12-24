@@ -773,6 +773,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             commands::transcription::get_asr_support,
             cloud_asr::change_cloud_asr_setting,
             vscode::change_vscode_screen_reader_setting,
+            project::change_project_names_setting,
             shortcut::change_language_detection_setting,
             shortcut::change_language_detection_window_setting,
             shortcut::change_paste_delay_ms_setting,

@@ -259,6 +259,13 @@ pub fn window_process(hwnd: isize) -> (u32, String, String) {
     (owner, process_key(&path), path)
 }
 
+pub fn window_title(hwnd: isize) -> String {
+    let mut title = [0u16; 512];
+    // SAFETY: the buffer outlives the call.
+    let n = unsafe { GetWindowTextW(HWND(hwnd as *mut _), &mut title) };
+    String::from_utf16_lossy(&title[..n.max(0) as usize])
+}
+
 fn bstr(r: windows::core::Result<windows::core::BSTR>) -> String {
     r.map(|b| b.to_string()).unwrap_or_default()
 }
@@ -301,10 +308,7 @@ fn capture_on(
                 cap.process = process_name(child);
             }
         }
-        let mut title = [0u16; 512];
-        // SAFETY: the buffer outlives the call.
-        let n = unsafe { GetWindowTextW(hwnd, &mut title) };
-        cap.title = String::from_utf16_lossy(&title[..n.max(0) as usize]);
+        cap.title = window_title(hwnd.0 as isize);
     }
     let (content, terminal) = classify(&cap.process, None);
     cap.content = Some(content);

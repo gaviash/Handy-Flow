@@ -8,6 +8,19 @@ const KEY: &str = "editor.accessibilitySupport";
 /// Settings folders under %APPDATA% of VS Code and its forks.
 const FLAVOURS: &[&str] = &["Code", "Code - Insiders", "Cursor", "VSCodium"];
 
+/// The state file of the VS Code flavour running as `process` (`code`,
+/// `cursor`…), which lists its open folders.
+pub fn storage(process: &str) -> Option<String> {
+    let flavour = FLAVOURS
+        .iter()
+        .chain(&["Windsurf"])
+        .find(|f| f.eq_ignore_ascii_case(process))?;
+    let path = std::path::PathBuf::from(std::env::var_os("APPDATA")?)
+        .join(flavour)
+        .join("User/globalStorage/storage.json");
+    std::fs::read_to_string(path).ok()
+}
+
 /// What [`scan`] finds in a JSONC settings file.
 struct Scan {
     /// Byte offset of the root object's `{`.
