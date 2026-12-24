@@ -2,6 +2,7 @@
 //! around the caret says, and the minimal, filtered part of it the LLM gets.
 //! The reading itself is Windows-only (`windows.rs`); everything here is pure.
 
+pub mod conversation;
 pub mod icon;
 pub mod session;
 #[cfg(windows)]
@@ -311,8 +312,12 @@ pub fn redact(s: &str) -> String {
     let s = IBAN.replace_all(&s, "[iban]");
     let s = CARD.replace_all(&s, "[number]");
     let s = OTP.replace_all(&s, "[code]");
+    mask_tokens(&s)
+}
+
+fn mask_tokens(s: &str) -> String {
     TOKEN
-        .replace_all(&s, |c: &regex::Captures| {
+        .replace_all(s, |c: &regex::Captures| {
             let t = &c[0];
             let mixed =
                 t.chars().any(|c| c.is_ascii_digit()) && t.chars().any(|c| c.is_ascii_alphabetic());

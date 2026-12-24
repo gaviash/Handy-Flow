@@ -1,0 +1,42 @@
+{
+  "mine": ["moi", "me", "vous", "you", "votre message", "your message", "ich", "du", "yo", "tú", "io", "tu"],
+  "recipes": [
+    {
+      "app": "gmail",
+      "hosts": ["mail.google.com"],
+      "processes": [],
+      "scope": { "role": "main" },
+      "field_in": { "role": "main" },
+      "message": { "heading": { "role": "heading" } },
+      "skip": [{ "class": "M9" }, { "class": "aoI" }, { "class": "aoD" }, { "class": "ComposeForm" }]
+    },
+    {
+      "app": "outlook",
+      "hosts": ["outlook.live.com", "outlook.office.com", "outlook.office365.com", "outlook.cloud.microsoft"],
+      "processes": ["olk"],
+      "scope": { "automation_id": "ReadingPaneContainerId" },
+      "field_in": { "automation_id": "ReadingPaneContainerId" },
+      "message": { "item": { "class": "BS0OK" } },
+      "subject": { "automation_id": "CONV_*_SUBJECT" }
+    },
+    {
+      "app": "teams",
+      "hosts": ["teams.microsoft.com", "teams.live.com", "teams.cloud.microsoft"],
+      "processes": ["ms-teams", "msteams", "teams"],
+      "scope": { "automation_id": "message-pane-layout-a11y" },
+      "message": { "item": { "automation_id": "message-body-*" } },
+      "skip": [{ "automation_id": "attachments-*" }]
+    },
+    {
+      "app": "slack",
+      "hosts": ["app.slack.com"],
+      "processes": ["slack"],
+      "message": { "item": { "control": "list_item", "automation_id": "message-list_*" } },
+      "author": { "class": "c-message__sender_button" },
+      "skip": [
+        { "automation_id": "*divider" }, { "class": "c-reaction" }, { "class": "c-timestamp" },
+        { "class": "c-message__reply_count" }, { "class": "c-message__thread_footer" }
+      ]
+    }
+  ]
+}
