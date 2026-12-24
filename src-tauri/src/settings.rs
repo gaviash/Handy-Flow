@@ -1796,6 +1796,7 @@ fn same_keys(binding: &str) -> Vec<String> {
             match key {
                 "control" => "ctrl".to_string(),
                 "option" | "opt" => "alt".to_string(),
+                "esc" => "escape".to_string(),
                 key => key.to_string(),
             }
         })
@@ -3242,6 +3243,9 @@ mod tests {
         assert_eq!(taken("weaver", "ctrl_left+shift_left+w"), None);
         assert_eq!(taken("weaver", "ctrl_left+shift_left+alt+space"), None);
         assert_eq!(taken("weaver", ""), None);
+        // As each recorder writes it.
+        assert_eq!(taken("weaver", "esc").as_deref(), Some("cancel"));
+        assert_eq!(taken("weaver", "Escape").as_deref(), Some("cancel"));
     }
 
     #[test]

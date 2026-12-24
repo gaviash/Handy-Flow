@@ -15,7 +15,9 @@ pub enum Kind {
     Text,
     Link,
     ListItem,
-    /// A table's row, or one of its cells: the browser names both alike.
+    /// A table's row, or a grid's.
+    Row,
+    /// A table's cell; a grid's is a `Group`.
     Cell,
     Group,
     Button,
@@ -257,7 +259,7 @@ impl<'a, N: Node> Walk<'a, N> {
             leaf = child.is_none();
             while let Some(c) = child {
                 self.texts(&c, backward, depth - 1, out);
-                if kind == Kind::Cell && c.kind() == Kind::Cell {
+                if kind == Kind::Row && c.kind() == Kind::Cell {
                     cells.push(out.len());
                 }
                 if !self.complete {
@@ -1495,7 +1497,7 @@ mod tests {
     #[test]
     fn a_table_is_read_row_by_row() {
         let cell = |s: &str| el(Kind::Cell, s);
-        let row = |cells| el(Kind::Cell, "never the row's own name").with(cells);
+        let row = |cells| el(Kind::Row, "never the row's own name").with(cells);
         let page = |around: fn(Spec) -> Vec<Spec>| {
             let table = group(vec![
                 row(vec![cell("Étape"), cell("Qui"), cell("Notes")]),
@@ -1526,12 +1528,25 @@ mod tests {
         }
     }
 
+    /// Codex: Gmail's inbox is a grid, its rows are other conversations.
+    #[test]
+    fn a_grid_of_other_messages_is_not_read_as_a_table() {
+        let row = |who: &str, what: &str| {
+            el(Kind::Row, "tout").with(vec![el(Kind::Group, who), el(Kind::Group, what)])
+        };
+        let d = doc(vec![group(vec![
+            group(vec![row("Paul", "Salaire"), row("Ada", "Devis")]),
+            el(Kind::Row, "une ligne sans case"),
+            field(),
+        ])]);
+        assert_eq!(zone(&d, ""), None);
+    }
+
     /// WhatsApp lays its messages out as rows of one cell each.
     #[test]
     fn a_message_laid_out_as_a_cell_keeps_its_lines() {
-        let bubble = |lines: Vec<Spec>| {
-            el(Kind::Cell, "tout").with(vec![el(Kind::Cell, "tout").with(lines)])
-        };
+        let bubble =
+            |lines: Vec<Spec>| el(Kind::Row, "tout").with(vec![el(Kind::Cell, "tout").with(lines)]);
         let d = doc(vec![group(vec![
             bubble(vec![text("Paul"), text("On se voit jeudi ?")]),
             bubble(vec![text("Ada"), text("Oui.")]),

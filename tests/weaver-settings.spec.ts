@@ -43,6 +43,33 @@ test("keys of another shortcut are refused, with its name", async ({
   await expect(page.getByText("Ctrl + Alt + W")).toBeVisible();
 });
 
+test("a refused shortcut leaves a transformation without keys", async ({
+  page,
+}) => {
+  await open(page, {
+    settings: {
+      keyboard_implementation: "tauri",
+      transforms: [{ name: "Plus court", instruction: "Make it shorter." }],
+    },
+    errors: { change_binding: "in_use:transcribe" },
+  });
+  await page
+    .getByRole("button", { name: "Transformations", exact: true })
+    .click();
+  await page.getByRole("button", { name: /Plus court/ }).click();
+  const keys = page.getByRole("button", {
+    name: "Transformation 1",
+    exact: true,
+  });
+  const before = await keys.innerText();
+  await keys.click();
+  await page.keyboard.press("Control+Shift+K");
+  await expect(
+    page.getByText(/These keys already belong to/).first(),
+  ).toBeVisible();
+  await expect(keys).toHaveText(before);
+});
+
 test("a reset to keys in use says so too", async ({ page }) => {
   await open(page, { errors: { reset_binding: "in_use:transcribe" } });
   await page
