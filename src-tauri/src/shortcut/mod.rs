@@ -1344,14 +1344,23 @@ pub fn change_auto_submit_key_setting(app: AppHandle, key: String) -> Result<(),
 pub fn change_post_process_enabled_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
     settings.post_process_enabled = enabled;
-    settings::write_settings(&app, settings.clone());
+
+    // Keys given to another shortcut while this one was off stay there: it
+    // comes back without any.
+    let id = "transcribe_with_post_process";
+    let engine = settings.keyboard_implementation;
+    let works = |keys: &str| validate_shortcut_for_implementation(keys, engine).is_ok();
+    let mut binding = settings.bindings.get(id).cloned();
+    if let Some(b) = binding.as_mut().filter(|_| enabled) {
+        if settings::binding_in_use(&settings, id, &b.current_binding, works).is_some() {
+            b.current_binding.clear();
+            settings.bindings.insert(id.to_string(), b.clone());
+        }
+    }
+    settings::write_settings(&app, settings);
 
     // Register or unregister the post-processing shortcut
-    if let Some(binding) = settings
-        .bindings
-        .get("transcribe_with_post_process")
-        .cloned()
-    {
+    if let Some(binding) = binding.filter(|b| !b.current_binding.trim().is_empty()) {
         if enabled {
             let _ = register_shortcut(&app, binding);
         } else {

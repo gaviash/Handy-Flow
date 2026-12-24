@@ -1808,6 +1808,7 @@ fn same_keys(binding: &str) -> Vec<String> {
 /// What already answers to `keys`, other than `id`. The left and the right key
 /// are two keys; one without a side is both. `works` tells the keys the
 /// keyboard engine can catch: others, kept from another engine, take nothing.
+/// Nor does the rewrite while it is off.
 pub fn binding_in_use(
     settings: &AppSettings,
     id: &str,
@@ -1832,6 +1833,7 @@ pub fn binding_in_use(
         .bindings
         .values()
         .filter(|b| b.id != id && !b.current_binding.trim().is_empty() && works(&b.current_binding))
+        .filter(|b| settings.post_process_enabled || b.id != "transcribe_with_post_process")
         .find(|b| {
             let [l, r] = sides(&b.current_binding);
             same_keys(&b.current_binding) == wanted && !apart(&left, &r) && !apart(&right, &l)
@@ -3257,6 +3259,15 @@ mod tests {
         // As each recorder writes it.
         assert_eq!(taken("weaver", "esc").as_deref(), Some("cancel"));
         assert_eq!(taken("weaver", "Escape").as_deref(), Some("cancel"));
+        // Codex: the rewrite, once off, frees its keys; back on, it has them.
+        let keys = s.bindings["transcribe_with_post_process"]
+            .current_binding
+            .clone();
+        for (on, owner) in [(true, Some("transcribe_with_post_process")), (false, None)] {
+            s.post_process_enabled = on;
+            let taken = binding_in_use(&s, "transcribe", &keys, |_| true);
+            assert_eq!(taken.as_deref(), owner, "rewrite on: {on}");
+        }
     }
 
     #[test]
