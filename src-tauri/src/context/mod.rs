@@ -18,7 +18,7 @@ pub use ocr::read_window;
 #[cfg(windows)]
 pub use windows::{
     capture_apart, focused, foreground_window, read_around, read_thread, window_process,
-    window_title, Focused, THREAD_LIMITS,
+    window_title, Focused, Lane, THREAD_LIMITS,
 };
 
 /// A place on the screen: left, top, right, bottom.
@@ -52,12 +52,18 @@ pub fn foreground() -> (isize, String, String) {
 }
 
 #[cfg(not(windows))]
+pub enum Lane {
+    Thread,
+    Weaver,
+}
+#[cfg(not(windows))]
 pub const THREAD_LIMITS: conversation::Limits = conversation::LIMITS;
 #[cfg(not(windows))]
 pub fn read_thread(
     _c: &Capture,
     _user_name: &str,
     _limits: conversation::Limits,
+    _lane: Lane,
 ) -> Option<conversation::Conversation> {
     None
 }

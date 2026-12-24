@@ -63,9 +63,11 @@ pub enum Lane {
     Prefetch,
     /// Plan 9: the conversation, slower than anything a dictation waits for.
     Thread,
+    /// Weaver's readings: a dictation started after it never waits for them.
+    Weaver,
 }
 
-static WORKERS: [Mutex<Option<mpsc::Sender<Job>>>; 4] = [const { Mutex::new(None) }; 4];
+static WORKERS: [Mutex<Option<mpsc::Sender<Job>>>; 5] = [const { Mutex::new(None) }; 5];
 
 fn worker(lane: Lane) -> &'static Mutex<Option<mpsc::Sender<Job>>> {
     &WORKERS[lane as usize]
@@ -287,7 +289,7 @@ pub fn capture_with(
 /// Plan 11: Weaver's own look at the place, on the slow lane: a dictation's
 /// privacy check never waits behind it.
 pub fn capture_apart(read_context: bool, apps: &[String], domains: &[String]) -> Capture {
-    capture_on(Lane::Thread, read_context, apps, domains, None).0
+    capture_on(Lane::Weaver, read_context, apps, domains, None).0
 }
 
 /// Plan 2: the page walk at key press, on its own lane.
@@ -532,7 +534,7 @@ unsafe fn same_field(a: &IUIAutomation, c: &Capture) -> Option<IUIAutomationElem
 /// where its page is on the screen (`None`: no page, the window is the page).
 pub fn read_around(c: &Capture, chars: i32) -> (Option<Field>, Option<super::Area>) {
     let c = c.clone();
-    run_on(Lane::Thread, DEADLINE, move |a| {
+    run_on(Lane::Weaver, DEADLINE, move |a| {
         // SAFETY: plain queries on live COM interfaces, on the worker thread.
         unsafe {
             let field = same_field(a, &c)?;
@@ -582,6 +584,7 @@ pub fn read_thread(
     c: &Capture,
     user_name: &str,
     limits: super::conversation::Limits,
+    lane: Lane,
 ) -> Option<super::conversation::Conversation> {
     use super::conversation::{Me, BUILT_IN};
     let recipe = super::thread::recipe(&c.process, c.host.as_deref());
@@ -593,21 +596,15 @@ pub fn read_thread(
         format!("{}{}{}", f.before, f.selection, f.after)
     });
     let (window, element) = (c.window, c.element.clone());
-    run_on(
-        Lane::Thread,
-        limits.time + Duration::from_millis(500),
-        move |a| {
-            // SAFETY: plain queries on live COM interfaces, on the worker thread.
-            let focused = unsafe {
-                a.GetFocusedElement().ok().filter(|f| {
-                    !element.is_empty()
-                        && runtime_id(f) == element
-                        && root_window(a, f) == Some(window)
-                })?
-            };
-            super::uia::read(a, &focused, &draft, recipe, &BUILT_IN.mine, &me, &limits)
-        },
-    )
+    run_on(lane, limits.time + Duration::from_millis(500), move |a| {
+        // SAFETY: plain queries on live COM interfaces, on the worker thread.
+        let focused = unsafe {
+            a.GetFocusedElement().ok().filter(|f| {
+                !element.is_empty() && runtime_id(f) == element && root_window(a, f) == Some(window)
+            })?
+        };
+        super::uia::read(a, &focused, &draft, recipe, &BUILT_IN.mine, &me, &limits)
+    })
     .flatten()
 }
 

@@ -522,7 +522,12 @@ fn look(settings: &AppSettings, capture: Capture, turn: u32, time: Duration) -> 
                 time: left(),
                 ..LIMITS
             };
-            crate::context::read_thread(&capture, &settings.user_name, limits)
+            crate::context::read_thread(
+                &capture,
+                &settings.user_name,
+                limits,
+                crate::context::Lane::Weaver,
+            )
         })
         .flatten();
     let conversation_ms = started.elapsed().as_millis() as u64;
@@ -660,15 +665,24 @@ impl Hearing {
         let settings = get_settings(&app);
         let (seen, around) = {
             let (settings, capture) = (settings.clone(), capture.clone());
-            tauri::async_runtime::spawn_blocking(move || {
+            let reading = tauri::async_runtime::spawn_blocking(move || {
                 let seen = look_at(&settings, &capture, turn);
                 // Read last: the user may have typed while speaking.
                 let open = crate::context::thread::open_place(&settings, &capture);
                 let around = open.then(|| crate::context::read_around(&capture, FIELD_CHARS).0);
                 (seen, around.flatten())
-            })
-            .await
-            .unwrap_or_default()
+            });
+            // Whatever hangs, the request is written with what there is.
+            match tokio::time::timeout(PATIENCE, reading).await {
+                Ok(read) => read.unwrap_or_default(),
+                Err(_) => {
+                    note(turn, "reading_used", || {
+                        json!("too slow: the request alone")
+                    });
+                    log::warn!("Weaver {turn}: reading too slow, the request alone");
+                    Default::default()
+                }
+            }
         };
         if around.is_some() {
             capture.field = around;

@@ -66,7 +66,7 @@ pub fn start(s: &AppSettings, c: &Capture, wanted: bool) -> mpsc::Receiver<Optio
         let (c, name) = (c.clone(), s.user_name.clone());
         std::thread::spawn(move || {
             let started = std::time::Instant::now();
-            let read = super::read_thread(&c, &name, super::THREAD_LIMITS);
+            let read = super::read_thread(&c, &name, super::THREAD_LIMITS, super::Lane::Thread);
             log::debug!(
                 "conversation: {}, {} messages, {} chars, {:?}",
                 read.as_ref()
