@@ -263,7 +263,10 @@ impl<'a, N: Node> Walk<'a, N> {
             let name = n.name();
             let mut name = name.trim().to_string();
             let aside = self.column.is_some_and(|(left, right)| {
-                n.span().is_some_and(|(l, r)| r <= left || l >= right)
+                n.span().is_some_and(|(l, r)| {
+                    // Side by side blocks may share a pixel or two.
+                    (r.min(right) - l.max(left)) * 4 < (r - l).min(right - left)
+                })
             });
             if name.is_empty() || matches!(name.as_str(), "•" | "◦" | "▪") || aside {
                 return;
@@ -1040,7 +1043,7 @@ mod tests {
             s
         };
         let d = doc(vec![
-            at(text("Paul : salaire confidentiel"), 0, 200),
+            at(text("Paul : salaire confidentiel"), 66, 221), // one pixel over, as in Chrome
             text("•"),
             at(text(LONG), 210, 700),
             at(text("Hors écran").with(vec![]), 230, 400),
