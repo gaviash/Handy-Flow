@@ -41,6 +41,8 @@ pub trait Node: Clone {
     fn next(&self) -> Option<Self>;
     fn prev(&self) -> Option<Self>;
     fn same(&self, other: &Self) -> bool;
+    /// Left and right edges on the screen; `None` when it isn't shown.
+    fn span(&self) -> Option<(i32, i32)>;
 }
 
 /// Every given part must match. `automation_id` takes one `*`; `class` is
@@ -187,6 +189,9 @@ struct Walk<'a, N> {
     draft: &'a str,
     skip: Vec<&'a Selector>,
     heading: Option<&'a Selector>,
+    /// Only texts above or below this span. Browsers drop plain blocks from
+    /// the tree: a list beside the thread is only told by where it is.
+    column: Option<(i32, i32)>,
 }
 
 impl<'a, N: Node> Walk<'a, N> {
@@ -200,6 +205,7 @@ impl<'a, N: Node> Walk<'a, N> {
             draft: p.draft.trim(),
             skip: Vec::new(),
             heading: None,
+            column: None,
         }
     }
 
@@ -256,7 +262,13 @@ impl<'a, N: Node> Walk<'a, N> {
         if heading || named {
             let name = n.name();
             let mut name = name.trim().to_string();
-            if name.is_empty() || (!self.draft.is_empty() && name.contains(self.draft)) {
+            let aside = self.column.is_some_and(|(left, right)| {
+                n.span().is_some_and(|(l, r)| r <= left || l >= right)
+            });
+            if name.is_empty() || matches!(name.as_str(), "•" | "◦" | "▪") || aside {
+                return;
+            }
+            if !self.draft.is_empty() && name.contains(self.draft) {
                 return;
             }
             let size = name.chars().count();
@@ -398,7 +410,7 @@ pub fn read_recipe<N: Node>(
     };
     // Newest first, so that what doesn't fit is the oldest.
     let mut messages: Vec<Message> = Vec::new();
-    let mut scope = |walk: &mut Walk<N>| match &r.scope {
+    let scope = |walk: &mut Walk<N>| match &r.scope {
         Some(sel) => walk.first(p.doc, sel),
         None => Some(p.doc.clone()),
     };
@@ -471,6 +483,7 @@ pub fn read_zone<N: Node>(p: &Page<N>, l: &Limits) -> Option<Conversation> {
     let main = |n: &N| n.role() == "main";
     match p.field {
         Some(field) => {
+            walk.column = field.span();
             let mut current = field.clone();
             for _ in 0..DEPTH {
                 let Some(parent) = current.parent() else {
@@ -611,7 +624,7 @@ pub fn received_for(c: &Conversation, content: Content, has_recipe: bool) -> Opt
         Origin::Recipe => {
             let last = c.messages.iter().rev().find(|m| m.who != Who::Me)?;
             Received {
-                text: head_and_tail(&redact_received(&last.text)),
+                text: head_and_tail(&redact_received(&last.text), RECEIVED_HEAD, RECEIVED_TAIL),
                 author: match last.who {
                     Who::Other => last.author.as_deref().map(redact_received),
                     _ => None,
@@ -622,14 +635,15 @@ pub fn received_for(c: &Conversation, content: Content, has_recipe: bool) -> Opt
     (!received.text.trim().is_empty()).then_some(received)
 }
 
-fn head_and_tail(text: &str) -> String {
-    if text.chars().count() <= RECEIVED_HEAD + RECEIVED_TAIL {
+/// The start and the end of a text too long to go whole.
+pub fn head_and_tail(text: &str, head: usize, tail: usize) -> String {
+    if text.chars().count() <= head + tail {
         return text.to_string();
     }
     format!(
         "{} […] {}",
-        super::head(text, RECEIVED_HEAD),
-        super::tail(text, RECEIVED_TAIL)
+        super::head(text, head),
+        super::tail(text, tail)
     )
 }
 
@@ -709,6 +723,7 @@ mod tests {
         class: String,
         role: String,
         password: bool,
+        span: Option<(i32, i32)>,
         children: Vec<Spec>,
     }
 
@@ -832,6 +847,9 @@ mod tests {
         }
         fn prev(&self) -> Option<Self> {
             self.beside(-1)
+        }
+        fn span(&self) -> Option<(i32, i32)> {
+            self.0[self.1].spec.span
         }
         fn same(&self, other: &Self) -> bool {
             self.1 == other.1
@@ -1012,6 +1030,26 @@ mod tests {
     #[test]
     fn an_empty_page_gives_nothing() {
         assert_eq!(zone(&doc(vec![group(vec![field()])]), ""), None);
+    }
+
+    #[test]
+    fn the_other_column_is_not_read() {
+        // As Chrome gives a page made of plain blocks: everything side by side.
+        let at = |mut s: Spec, left, right| {
+            s.span = Some((left, right));
+            s
+        };
+        let d = doc(vec![
+            at(text("Paul : salaire confidentiel"), 0, 200),
+            text("•"),
+            at(text(LONG), 210, 700),
+            at(text("Hors écran").with(vec![]), 230, 400),
+            at(field(), 220, 800),
+        ]);
+        assert_eq!(
+            zone(&d, "").unwrap().messages[0].text,
+            format!("{LONG}\nHors écran")
+        );
     }
 
     // Recipes.

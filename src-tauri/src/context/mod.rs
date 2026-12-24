@@ -7,6 +7,8 @@ pub mod icon;
 pub mod session;
 pub mod sites;
 #[cfg(windows)]
+mod uia;
+#[cfg(windows)]
 mod windows;
 
 use once_cell::sync::Lazy;
