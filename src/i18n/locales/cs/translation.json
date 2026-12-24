@@ -1585,7 +1585,7 @@
       "expert": "sources, limits, VS Code",
       "conversation": {
         "question": "Let Handy Flow read the last message you received?",
-        "description": "In a mail or a chat, it goes to your rewrite provider with your dictation, to write it better. On a site Handy Flow doesn't know, what is shown is sent once, to tell whether it is a mail or a chat. Excluded apps and sites are never read, and nothing is kept.",
+        "description": "In a mail or a chat, it goes to your rewrite provider with your dictation, to write it better. On a site Handy Flow doesn't know, what is shown is sent once, to tell whether it is a mail or a chat. Excluded apps and sites are never read, and these texts are not kept.",
         "yes": "Yes, read it",
         "no": "No",
         "choose": "Choose",

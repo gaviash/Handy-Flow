@@ -1585,7 +1585,7 @@
       "expert": "sources, limites, VS Code",
       "conversation": {
         "question": "Laisser Handy Flow lire le dernier message reçu ?",
-        "description": "Dans un mail ou un chat, il part avec votre dictée chez votre fournisseur de reformulation, pour mieux l'écrire. Sur un site que Handy Flow ne connaît pas, ce qui est affiché est envoyé une fois, pour savoir si c'est un mail ou un chat. Les applications et sites exclus ne sont jamais lus, et rien n'est gardé.",
+        "description": "Dans un mail ou un chat, il part avec votre dictée chez votre fournisseur de reformulation, pour mieux l'écrire. Sur un site que Handy Flow ne connaît pas, ce qui est affiché est envoyé une fois, pour savoir si c'est un mail ou un chat. Les applications et sites exclus ne sont jamais lus, et ces textes ne sont pas gardés.",
         "yes": "Oui, le lire",
         "no": "Non",
         "choose": "Choisir",
