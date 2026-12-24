@@ -40,6 +40,17 @@ export const WeaverPage: React.FC<{ onShowModels?: () => void }> = ({
       <SettingsGroup>
         <AboutMe />
       </SettingsGroup>
+      <SettingsGroup>
+        <ToggleSwitch
+          checked={getSetting("weaver_journal") ?? false}
+          onChange={(on) => updateSetting("weaver_journal", on)}
+          isUpdating={isUpdating("weaver_journal")}
+          label={t(k("journal"))}
+          description={t(k("journalHelp"))}
+          descriptionMode="inline"
+          grouped
+        />
+      </SettingsGroup>
     </div>
   );
 };

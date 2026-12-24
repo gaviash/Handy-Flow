@@ -22,7 +22,14 @@ export type WeaverState = {
   app: string;
   title: string | null;
   /** What was read on screen; null while it isn't known. */
-  seen: "conversation" | "page" | "field" | "selection" | "none" | null;
+  seen:
+    | "conversation"
+    | "page"
+    | "field"
+    | "selection"
+    | "screen"
+    | "none"
+    | null;
   /** The user asked for an answer, and no conversation could be read. */
   unread_reply: boolean;
   request: string;

@@ -66,14 +66,22 @@ test("a failed save keeps the text and says so", async ({ page }) => {
   await expect(about).toHaveValue("Ada");
 });
 
-test("reading the conversation is a switch, off until allowed", async ({
-  page,
-}) => {
+test("reading the screen is a switch, off until allowed", async ({ page }) => {
   const sent = await open(page);
   const toggle = page.getByRole("checkbox", {
-    name: "Read the conversation you are answering",
+    name: "Read what is on screen while you speak",
   });
   await expect(toggle).not.toBeChecked();
   await toggle.click({ force: true });
   expect(await sent("weaver_consent")).toEqual([{ allowed: true }]);
+});
+
+test("the full log is off until asked for", async ({ page }) => {
+  const sent = await open(page);
+  const toggle = page.getByRole("checkbox", { name: "Full log" });
+  await expect(toggle).not.toBeChecked();
+  await toggle.click({ force: true });
+  expect(await sent("change_weaver_journal_setting")).toEqual([
+    { enabled: true },
+  ]);
 });
