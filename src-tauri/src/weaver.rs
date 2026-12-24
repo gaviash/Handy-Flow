@@ -3,5 +3,7 @@
 //! `reply` reads the answer as it streams.
 
 pub mod engine;
+pub mod place;
 pub mod prompt;
 pub mod reply;
+pub mod shell;

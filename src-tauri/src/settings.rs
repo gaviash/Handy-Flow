@@ -610,6 +610,10 @@ pub struct AppSettings {
     /// site's page is shown once to the model. `None`: not answered yet, so no.
     #[serde(default)]
     pub last_message_in_dictation: Option<bool>,
+    /// Plan 11: Weaver may read and send the conversation. `None`: asked at the
+    /// first request.
+    #[serde(default)]
+    pub weave_conversation: Option<bool>,
     /// Defaults to empty on partial stores; the load path merges in the
     /// default bindings for any missing keys before the settings are used.
     #[serde(default)]
@@ -1376,6 +1380,12 @@ pub fn get_default_settings() -> AppSettings {
             "Transforms the selected text by a spoken instruction.",
             "ctrl+alt+space",
         );
+        add(
+            "weaver",
+            "Weaver",
+            "Writes a whole text from what you ask, with the conversation shown.",
+            "ctrl+alt+w",
+        );
         // No key by default: a saved transformation is bound by the user.
         for i in 1..=crate::adaptive::MAX_TRANSFORMS {
             add(
@@ -1416,6 +1426,7 @@ pub fn get_default_settings() -> AppSettings {
         vscode_screen_reader: true,
         project_names: true,
         last_message_in_dictation: None,
+        weave_conversation: None,
         styles: crate::context::Styles::default(),
         snippets: Vec::new(),
         user_name: String::new(),

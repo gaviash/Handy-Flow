@@ -17,7 +17,7 @@ pub fn recipe(process: &str, host: Option<&str>) -> Option<&'static Recipe> {
 
 /// Whether a place may be read at all: what the settings say now, and what
 /// the capture could check.
-fn open_place(s: &AppSettings, c: &Capture) -> bool {
+pub fn open_place(s: &AppSettings, c: &Capture) -> bool {
     let host = c.host.as_deref();
     // A browser whose site can't be read may show an excluded one.
     let blind = host.is_none() && super::is_browser(&c.process);
@@ -44,9 +44,9 @@ pub fn wanted(s: &AppSettings, c: &Capture) -> bool {
 }
 
 /// Reads in the background. The receiver gets one answer, soon or never.
-pub fn start(s: &AppSettings, c: &Capture) -> mpsc::Receiver<Option<Conversation>> {
+pub fn start(s: &AppSettings, c: &Capture, wanted: bool) -> mpsc::Receiver<Option<Conversation>> {
     let (tx, rx) = mpsc::channel();
-    if wanted(s, c) {
+    if wanted {
         let (c, name) = (c.clone(), s.user_name.clone());
         std::thread::spawn(move || {
             let started = std::time::Instant::now();

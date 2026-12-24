@@ -600,6 +600,24 @@ async saveProfile(profile: Profile) : Promise<Result<Profile, string>> {
     else return { status: "error", error: e  as any };
 }
 },
+async weaverReady() : Promise<void> {
+    await TAURI_INVOKE("weaver_ready");
+},
+async weaverCopy() : Promise<void> {
+    await TAURI_INVOKE("weaver_copy");
+},
+async weaverRetry() : Promise<void> {
+    await TAURI_INVOKE("weaver_retry");
+},
+async weaverClose() : Promise<void> {
+    await TAURI_INVOKE("weaver_close");
+},
+/**
+ * Asked in the panel, changed in Context: for the next requests.
+ */
+async weaverConsent(allowed: boolean) : Promise<void> {
+    await TAURI_INVOKE("weaver_consent", { allowed });
+},
 async changeLanguageDetectionSetting(mode: LanguageDetectionMode) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_language_detection_setting", { mode }) };
@@ -1664,6 +1682,11 @@ project_names?: boolean;
  * site's page is shown once to the model. `None`: not answered yet, so no.
  */
 last_message_in_dictation?: boolean | null; 
+/**
+ * Plan 11: Weaver may read and send the conversation. `None`: asked at the
+ * first request.
+ */
+weave_conversation?: boolean | null; 
 /**
  * Defaults to empty on partial stores; the load path merges in the
  * default bindings for any missing keys before the settings are used.

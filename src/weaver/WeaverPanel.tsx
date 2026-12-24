@@ -58,6 +58,8 @@ export const WeaverPanel: React.FC = () => {
     const stop = listen<WeaverState | null>("weaver-state", (e) =>
       setState(e.payload),
     );
+    // The window may load after the first news.
+    void stop.then(() => invoke("weaver_ready"));
     return () => void stop.then((f) => f());
   }, []);
 

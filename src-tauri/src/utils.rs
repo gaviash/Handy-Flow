@@ -230,6 +230,7 @@ pub fn cancel_current_operation(app: &AppHandle) {
     audio_manager.cancel_recording();
     // Plan 2: what was read during the cancelled dictation is dropped.
     crate::context::session::discard();
+    crate::weaver::shell::cancelled(app);
 
     // Abandon any live streaming transcription, and stop a transcription
     // already in progress

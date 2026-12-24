@@ -12,7 +12,29 @@ mod uia;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{foreground_window, read_thread, window_process, window_title};
+pub use windows::{focused, foreground_window, read_thread, window_process, window_title};
+
+/// The foreground window, its process and its title.
+#[cfg(windows)]
+pub fn foreground() -> (isize, String, String) {
+    foreground_window().map_or(Default::default(), |w| {
+        (w, window_process(w).1, window_title(w))
+    })
+}
+
+#[cfg(not(windows))]
+pub struct Focused {
+    pub window: isize,
+    pub element: Vec<i32>,
+}
+#[cfg(not(windows))]
+pub fn focused() -> Option<Focused> {
+    None
+}
+#[cfg(not(windows))]
+pub fn foreground() -> (isize, String, String) {
+    Default::default()
+}
 
 #[cfg(not(windows))]
 pub fn read_thread(_c: &Capture, _user_name: &str) -> Option<conversation::Conversation> {
@@ -285,6 +307,9 @@ pub struct Capture {
     pub element: Vec<i32>,
     #[serde(skip)]
     pub field_label: String,
+    /// The page itself has the focus, no field.
+    #[serde(skip)]
+    pub on_page: bool,
 }
 
 impl Capture {

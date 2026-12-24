@@ -27,7 +27,7 @@ pub struct Site {
     pub at: i64,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Sites {
     pub known: BTreeMap<String, Site>,
     /// Asked and not answered: one question at a time, and one failure per run.
@@ -203,15 +203,22 @@ pub fn init(app: &AppHandle) {
 
 /// Changes the list, keeps it, and tells the Context page.
 fn change(app: &AppHandle, f: impl FnOnce(&mut Sites, i64)) -> Result<(), String> {
+    // One save at a time; the list itself is never held while the disk works:
+    // every dictation reads it.
+    static FILE: Mutex<()> = Mutex::new(());
+    let _file = FILE.lock().unwrap_or_else(|e| e.into_inner());
     let path = path(app).ok_or("No data folder")?;
-    let mut sites = lock();
-    let before = sites.known.clone();
-    f(&mut sites, chrono::Utc::now().timestamp());
-    if let Err(e) = save(&path, &sites) {
-        sites.known = before;
-        return Err(e);
+    let mut next = lock().clone();
+    f(&mut next, chrono::Utc::now().timestamp());
+    save(&path, &next)?;
+    {
+        let mut sites = lock();
+        // Reserved meanwhile: still being asked.
+        let since: Vec<_> = sites.asking.difference(&next.asking).cloned().collect();
+        next.asking
+            .extend(since.into_iter().filter(|k| !next.known.contains_key(k)));
+        *sites = next;
     }
-    drop(sites);
     let _ = tauri::Emitter::emit(app, "sites-changed", ());
     Ok(())
 }

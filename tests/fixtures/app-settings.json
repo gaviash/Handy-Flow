@@ -114,6 +114,13 @@
       "description": "Applies a saved transformation to the selected text.",
       "id": "transform_9",
       "name": "Transformation 9"
+    },
+    "weaver": {
+      "current_binding": "ctrl+alt+w",
+      "default_binding": "ctrl+alt+w",
+      "description": "Writes a whole text from what you ask, with the conversation shown.",
+      "id": "weaver",
+      "name": "Weaver"
     }
   },
   "chinese_script": "as_transcribed",
@@ -417,6 +424,7 @@
   "vad_backend": "silero",
   "vad_enabled": true,
   "vscode_screen_reader": true,
+  "weave_conversation": null,
   "whats_new_last_seen_version": "0.3.10",
   "word_correction_threshold": 0.18
 }

@@ -75,6 +75,14 @@ fn path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
         .map_err(|e| e.to_string())
 }
 
+/// For Weaver; a profile that can't be read is no profile.
+pub fn load(app: &AppHandle) -> Profile {
+    get_profile(app.clone()).unwrap_or_else(|e| {
+        log::warn!("Profile not read: {e}");
+        Profile::default()
+    })
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn get_profile(app: AppHandle) -> Result<Profile, String> {

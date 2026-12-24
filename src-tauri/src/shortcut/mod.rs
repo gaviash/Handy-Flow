@@ -95,7 +95,7 @@ pub fn unregister_cancel_shortcut(app: &AppHandle) {
 /// work is spawned. Spawned tasks may run in any order (a very short recording
 /// can see its unregister task run before its register task), so each pass
 /// applies the latest request instead of the action that scheduled it.
-fn schedule_cancel_reconcile(app: &AppHandle) {
+pub(crate) fn schedule_cancel_reconcile(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         reconcile_cancel_shortcut(&app);

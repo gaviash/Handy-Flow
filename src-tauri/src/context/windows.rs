@@ -362,12 +362,16 @@ fn read(
     // SAFETY: all calls go through live COM interfaces on the worker thread.
     unsafe {
         let focused = a.GetFocusedElement().ok();
+        let here = focused.as_ref().is_some_and(|f| {
+            let pid = f.CurrentProcessId().map_or(0, |p| p as u32);
+            in_window(pid, owner, || root_window(a, f), hwnd)
+        });
         let password = focused.as_ref().and_then(|f| f.CurrentIsPassword().ok());
         cap.password_checked = password.is_some();
         cap.sensitive = password.is_some_and(|b| b.as_bool());
         // The site is read even with context off: domain exclusions need it.
         if is_browser(&cap.process) {
-            cap.host = read_host(a, HWND(hwnd as *mut _), focused.as_ref());
+            cap.host = read_host(a, HWND(hwnd as *mut _), focused.as_ref().filter(|_| here));
             let (content, terminal) = classify(&cap.process, cap.host.as_deref());
             cap.content = Some(content);
             cap.terminal = terminal;
@@ -378,16 +382,16 @@ fn read(
         }
         // The focus must still be in the window identified above, or its
         // text would be sent under another window's identity.
-        let Some(focused) = focused.filter(|f| {
-            let pid = f.CurrentProcessId().map_or(0, |p| p as u32);
-            in_window(pid, owner, || root_window(a, f), hwnd)
-        }) else {
+        let Some(focused) = focused.filter(|_| here) else {
             return (cap, None);
         };
         cap.field = read_field(&focused);
         let element = runtime_id(&focused);
         cap.element = element.clone();
         cap.field_label = bstr(focused.CurrentName());
+        cap.on_page = focused
+            .CurrentControlType()
+            .is_ok_and(|t| t == UIA_DocumentControlTypeId);
         let mut texts = match reuse {
             Some(p) if p.holds_for(hwnd, &element) => {
                 log::debug!("Context: page read at key press reused");
@@ -433,7 +437,11 @@ unsafe fn page_host(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<Stri
 /// process `owner`. A web view's elements are another process's (Outlook,
 /// Teams): then the window they sit in tells.
 fn in_window(pid: u32, owner: u32, root: impl FnOnce() -> Option<isize>, hwnd: isize) -> bool {
-    pid == owner || root() == Some(hwnd)
+    match root() {
+        Some(root) => root == hwnd,
+        // The window doesn't tell: the process alone, as before.
+        None => pid == owner,
+    }
 }
 
 /// The top-level window an element sits in.
@@ -455,6 +463,22 @@ const THREAD_LIMITS: super::conversation::Limits = super::conversation::Limits {
     time: Duration::from_millis(2_500),
     ..super::conversation::LIMITS
 };
+
+/// What has the focus: quick, for Weaver to know whose Tab it is.
+pub struct Focused {
+    pub window: isize,
+    pub element: Vec<i32>,
+}
+
+pub fn focused() -> Option<Focused> {
+    let window = foreground_window()?;
+    run_on(Lane::Thread, Duration::from_millis(400), move |a| {
+        // SAFETY: plain queries on live COM interfaces, on the worker thread.
+        let element = unsafe { runtime_id(&a.GetFocusedElement().ok()?) };
+        Some(Focused { window, element })
+    })
+    .flatten()
+}
 
 /// Plan 9: the conversation around the field of `c`, if that field still has
 /// the focus of the same window.
@@ -910,8 +934,10 @@ mod tests {
 
     #[test]
     fn a_web_view_field_belongs_to_its_window() {
-        // The same process: as before, the window isn't even asked.
-        assert!(super::in_window(7, 7, || panic!("not needed"), 100));
+        assert!(super::in_window(7, 7, || Some(100), 100));
+        assert!(super::in_window(7, 7, || None, 100));
+        // Two windows of one browser share a process: one may be excluded.
+        assert!(!super::in_window(7, 7, || Some(200), 100));
         // Another process, in this window.
         assert!(super::in_window(8, 7, || Some(100), 100));
         assert!(!super::in_window(8, 7, || Some(200), 100));

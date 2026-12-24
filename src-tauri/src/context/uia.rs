@@ -133,9 +133,12 @@ pub fn read(
             _ => break,
         }
     }
+    // No field yet: the page itself has the focus.
+    let on_page = field.kind() == Kind::Document;
+    let doc = if on_page { field.clone() } else { doc? };
     let page = Page {
-        doc: &doc?,
-        field: Some(&field),
+        doc: &doc,
+        field: (!on_page).then_some(&field),
         draft,
     };
     recipe

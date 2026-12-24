@@ -1001,6 +1001,45 @@ pub fn paste_spaced(text: String, app_handle: AppHandle) -> Result<PasteOutcome,
     paste_with(text, app_handle, settings)
 }
 
+/// Plan 11: pastes a draft, if `check` still holds once it is its turn.
+pub fn paste_draft(
+    text: String,
+    app_handle: AppHandle,
+    settings: AppSettings,
+    check: impl FnOnce() -> bool,
+) -> Result<PasteOutcome, String> {
+    {
+        let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    }
+    if !check() {
+        return Err("The focus has moved".to_string());
+    }
+    paste_with(text, app_handle, settings)
+}
+
+/// Copies a text and keeps it out of the clipboard's history.
+pub fn copy_private(app_handle: &AppHandle, text: &str) {
+    match write_text_to_clipboard(app_handle, text) {
+        Ok(()) => {
+            #[cfg(target_os = "windows")]
+            crate::paste_tx::mark_clipboard_private();
+        }
+        Err(e) => log::error!("{e}"),
+    }
+}
+
+/// Gives a Tab back to the app it was meant for.
+pub fn press_tab(app_handle: &AppHandle) {
+    let sent = with_enigo(app_handle, |enigo| {
+        enigo
+            .key(Key::Tab, Direction::Click)
+            .map_err(|e| e.to_string())
+    });
+    if let Err(e) = sent {
+        log::warn!("Tab not given back: {e}");
+    }
+}
+
 /// Handy Adaptive (F79): a password field's text never stays in the
 /// clipboard, whatever the clipboard setting.
 pub fn paste_secret(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
