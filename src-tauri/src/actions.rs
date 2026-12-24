@@ -2721,7 +2721,7 @@ mod tests {
     #[test]
     fn a_private_field_is_never_observed() {
         assert_eq!(why_unwatched(false, false, false, true, true), Ok(()));
-        // Codex review of task 4: learning off says so, whatever else holds.
+        // Learning off says so, whatever else holds.
         assert_eq!(
             why_unwatched(false, true, false, true, false),
             Err(Some("learning_off"))
@@ -2730,7 +2730,7 @@ mod tests {
         assert_eq!(not_pasted(false, true, true), Some("excluded"));
         assert_eq!(not_pasted(false, false, true), Some("no_paste"));
         assert_eq!(not_pasted(true, false, true), None);
-        // Codex review of the fixes: learning off comes first here too.
+        // Learning off comes first here too.
         assert_eq!(not_pasted(false, false, false), Some("learning_off"));
         // A password field: nothing said about it.
         assert_eq!(why_unwatched(true, false, false, true, true), Err(None));
@@ -3303,7 +3303,7 @@ mod tests {
         );
     }
 
-    /// Codex review of lot 2: a skipped paste (excluded app) and a failed or
+    /// A skipped paste (excluded app) and a failed or
     /// blocked one say different things in the history; a paste says nothing.
     #[test]
     fn a_paste_that_did_not_land_says_why() {

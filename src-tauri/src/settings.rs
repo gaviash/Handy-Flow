@@ -3251,7 +3251,7 @@ mod tests {
         assert_eq!(taken("weaver", "ctrl_left+shift_left+w"), None);
         assert_eq!(taken("weaver", "ctrl_left+shift_left+alt+space"), None);
         assert_eq!(taken("weaver", ""), None);
-        // Codex: keys the present engine can't catch take nothing.
+        // Keys the present engine can't catch take nothing.
         assert_eq!(
             binding_in_use(&s, "weaver", "ctrl+shift+space", |k| !k.contains("_left")),
             None
@@ -3259,7 +3259,7 @@ mod tests {
         // As each recorder writes it.
         assert_eq!(taken("weaver", "esc").as_deref(), Some("cancel"));
         assert_eq!(taken("weaver", "Escape").as_deref(), Some("cancel"));
-        // Codex: the rewrite, once off, frees its keys; back on, it has them.
+        // The rewrite, once off, frees its keys; back on, it has them.
         let keys = s.bindings["transcribe_with_post_process"]
             .current_binding
             .clone();

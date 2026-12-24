@@ -1,7 +1,6 @@
 /* Handy Flow palettes. A palette is 13 colors, each light-dark(light, dark);
  * the mode setting only flips `color-scheme` (see theme.css), so there is no
  * separate dark block. Every other surface, grey and line is derived below.
- * Values: docs/superpowers/specs/2026-11-16-handy-flow-brand-design.md §2.
  * scripts/check-themes.ts checks completeness and contrast. */
 
 [data-palette="rose"] {

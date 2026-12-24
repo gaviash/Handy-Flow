@@ -337,7 +337,7 @@ fn claude_ai_drops_the_newlines_and_the_text_is_found() {
     ));
 }
 
-/// Codex review of task 2: between two intact anchors, the region is the
+/// Between two intact anchors, the region is the
 /// dictation's place; a long fix or a real rewrite is kept whole.
 #[test]
 fn bounded_regions_keep_real_rewrites() {
@@ -360,7 +360,7 @@ fn bounded_regions_keep_real_rewrites() {
     );
 }
 
-/// Codex review of task 2: an open region is bounded from the dictation's
+/// An open region is bounded from the dictation's
 /// start, not from a later copy of the same words.
 #[test]
 fn an_open_region_is_bounded_from_the_dictation_start() {
@@ -372,7 +372,7 @@ fn an_open_region_is_bounded_from_the_dictation_start() {
     );
 }
 
-/// Codex review of task 2: bounding runs at every reading.
+/// Bounding runs at every reading.
 #[test]
 fn bounding_a_huge_region_stays_cheap() {
     let (a, b) = ("mot ".repeat(500), "autre ".repeat(24_000));
@@ -385,7 +385,7 @@ fn bounding_a_huge_region_stays_cheap() {
     );
 }
 
-/// Codex review of task 2: rule 7 reads up to 50 000 chars.
+/// Rule 7 reads up to 50 000 chars.
 #[test]
 fn a_field_of_exactly_the_limit_is_read() {
     let (mut w, t) = watch("Salut", "", "");
@@ -420,7 +420,7 @@ fn every_end_has_a_reason() {
     assert_eq!(motif(End::Window, true, false), "nothing");
 }
 
-/// Codex review of task 3: the lines a wrapped dictation took when found.
+/// The lines a wrapped dictation took when found.
 #[test]
 fn a_wrapped_dictation_keeps_the_lines_it_took() {
     let t0 = Instant::now();
@@ -441,7 +441,7 @@ fn a_wrapped_dictation_keeps_the_lines_it_took() {
     );
 }
 
-/// Codex review of task 3: past the alignment cap, an unchanged dictation
+/// Past the alignment cap, an unchanged dictation
 /// is still bounded at its end.
 #[test]
 fn an_unchanged_long_dictation_is_bounded_past_the_cap() {
@@ -450,7 +450,7 @@ fn an_unchanged_long_dictation_is_bounded_past_the_cap() {
     assert_eq!(bound(&region, &a), a.trim_end());
 }
 
-/// Codex review of task 3: a failure end stays a failure end.
+/// A failure end stays a failure end.
 #[test]
 fn other_text_never_hides_a_failure() {
     let t0 = Instant::now();
@@ -462,7 +462,7 @@ fn other_text_never_hides_a_failure() {
     assert_eq!(w.kept(End::Unreadable, None), (End::Unreadable, None));
 }
 
-/// Codex review of task 3: after Enter, the field is read at once.
+/// After Enter, the field is read at once.
 #[test]
 fn after_enter_the_field_is_read_at_once() {
     let (mut w, t) = watch("Grok", "", "");
@@ -479,7 +479,7 @@ fn after_enter_the_field_is_read_at_once() {
     );
 }
 
-/// Codex review of the fixes: a fix, then Enter for a new line in a
+/// A fix, then Enter for a new line in a
 /// mail, is still the fix.
 #[test]
 fn a_fix_then_enter_in_a_mail_is_kept() {
@@ -493,7 +493,7 @@ fn a_fix_then_enter_in_a_mail_is_kept() {
     );
 }
 
-/// Codex review of the fixes: a final reading cut at the limit is no text.
+/// A final reading cut at the limit is no text.
 #[test]
 fn a_final_reading_past_the_limit_keeps_nothing() {
     let (mut w, t) = watch("Merci Jev.", "", "");
@@ -527,7 +527,7 @@ fn enter_then_a_field_gone_is_sent() {
     assert_eq!(w.gone(t(550)), None);
 }
 
-/// Codex review: readings that time out after Enter (a new line in a
+/// Readings that time out after Enter (a new line in a
 /// mail) are no send; the field answers again and is followed.
 #[test]
 fn slow_readings_after_enter_are_no_send() {
@@ -539,7 +539,7 @@ fn slow_readings_after_enter_are_no_send() {
     assert_eq!(w.read(t(1_500), Some("À bientôt, Jeff.\n")), None);
 }
 
-/// Codex review: a dictation pasted in the middle of a text, then erased:
+/// A dictation pasted in the middle of a text, then erased:
 /// the two halves of that text coming back are no emptying.
 #[test]
 fn an_erased_dictation_in_the_middle_of_a_text_is_not_emptied() {
@@ -571,7 +571,7 @@ fn the_field_back_to_its_look_before_the_paste_is_emptied() {
     );
 }
 
-/// Codex review of the claude.ai fix: one failed reading after Enter (a
+/// One failed reading after Enter (a
 /// new line in a mail) is no send; the next reading goes on.
 #[test]
 fn one_failed_reading_after_enter_is_no_send() {
@@ -586,7 +586,7 @@ fn one_failed_reading_after_enter_is_no_send() {
     );
 }
 
-/// Codex review of the claude.ai fix: the text a field held before the
+/// The text a field held before the
 /// paste coming back is no emptying (the dictation erased by hand).
 #[test]
 fn a_prefilled_field_back_to_its_text_is_not_emptied() {
@@ -597,7 +597,7 @@ fn a_prefilled_field_back_to_its_text_is_not_emptied() {
     assert_ne!(w.read(at(550), Some("Texte existant ")), Some(End::Emptied));
 }
 
-/// Codex review of the claude.ai fix, rule R7: sent, then unreadable, the
+/// Sent, then unreadable, the
 /// last reading is kept for the history; it teaches only if it was stable.
 #[test]
 fn a_send_never_read_again_teaches_a_fix_read_twice() {
@@ -633,7 +633,7 @@ fn a_send_never_read_again_teaches_a_fix_read_twice() {
     assert!(w.may_learn(End::Emptied, None), "read twice: certain");
 }
 
-/// Codex review of the claude.ai fix: emptied by a successful reading, a
+/// Emptied by a successful reading, a
 /// failed final reading loses nothing.
 #[test]
 fn emptied_then_a_failed_final_reading_keeps_the_text() {
@@ -677,7 +677,7 @@ fn the_agent_prompt_is_not_the_dictation() {
     );
 }
 
-/// Codex review of task 2: a terminal region can miss the dictation.
+/// A terminal region can miss the dictation.
 #[test]
 fn a_region_that_never_looked_like_the_dictation_is_other_text() {
     let t0 = Instant::now();
@@ -703,7 +703,7 @@ fn a_blank_anchor_that_goes_keeps_the_fix() {
     );
 }
 
-/// Codex review of the blank anchors: a real new line already in the field
+/// A real new line already in the field
 /// at release stays an anchor; text typed on the next line never joins.
 #[test]
 fn a_new_line_there_at_release_stays_an_anchor() {
@@ -726,7 +726,7 @@ fn a_new_line_there_at_release_stays_an_anchor() {
     );
 }
 
-/// Codex review of the shortened word: a fragment of a held erase, read
+/// A fragment of a held erase, read
 /// once, is never kept over the whole sentence.
 #[test]
 fn a_fragment_of_a_held_erase_is_never_kept() {
@@ -741,7 +741,7 @@ fn a_fragment_of_a_held_erase_is_never_kept() {
     );
 }
 
-/// Codex review of b84372a6: a cut-short fragment read once, then the field
+/// A cut-short fragment read once, then the field
 /// emptied without Enter: the fragment is not what was kept.
 #[test]
 fn a_fragment_read_once_then_emptied_is_not_kept() {
@@ -755,7 +755,7 @@ fn a_fragment_read_once_then_emptied_is_not_kept() {
     );
 }
 
-/// Codex review of b84372a6: a word shortened by a fix, then Enter for a
+/// A word shortened by a fix, then Enter for a
 /// new line in a draft before it was read again: still followed.
 #[test]
 fn a_shortened_fix_then_enter_in_a_draft_is_followed() {
@@ -770,7 +770,7 @@ fn a_shortened_fix_then_enter_in_a_draft_is_followed() {
     );
 }
 
-/// Codex review of b84372a6: a blank line already there at release stays
+/// A blank line already there at release stays
 /// an anchor even when the paste adds a new line to it.
 #[test]
 fn a_blank_line_there_at_release_stays_an_anchor() {

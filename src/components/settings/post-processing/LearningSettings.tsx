@@ -33,7 +33,7 @@ export function useLearning() {
   );
   const [stats, setStats] = useState<LearningStats | null>(null);
   // Reads asked, the last action's read, and the newest read shown of each
-  // kind (Codex reviews of plan 5).
+  // kind.
   const reads = useRef(0);
   const actionRead = useRef(0);
   const shownRead = useRef({ words: 0, rules: 0, stats: 0 });

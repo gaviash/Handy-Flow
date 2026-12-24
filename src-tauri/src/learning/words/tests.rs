@@ -546,7 +546,7 @@ fn alignment_skips_identical_ends() {
     assert_eq!(tags.len(), a.len());
     let changed: Vec<_> = tags.iter().filter(|t| t.0 != Tag::Same).collect();
     assert_eq!(changed, vec![&(Tag::Sub, Some(5_000), Some(5_000))]);
-    // A repeated word keeps the full table's choice (Codex review of task 1).
+    // A repeated word keeps the full table's choice.
     assert_eq!(
         align(&["a"], &["a", "a"]),
         vec![(Tag::Ins, None, Some(0)), (Tag::Same, Some(0), Some(1))]

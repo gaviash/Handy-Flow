@@ -836,7 +836,7 @@ mod tests {
         assert_eq!(m.lessons[0].kept, "Salut Jeff 2");
     }
 
-    /// Codex review of task 4: the same words dictated twice are two lessons,
+    /// The same words dictated twice are two lessons,
     /// each closing its own history entry.
     #[test]
     fn two_same_dictations_keep_a_lesson_each() {

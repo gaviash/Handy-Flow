@@ -1298,7 +1298,7 @@ mod tests {
         let old_dictation = add("handy", 2, None, false);
         let new_dictation = add("handy", 3, None, false);
         let starred = add("weaver", 4, Some(WEAVER), true);
-        // Codex: a recording dropped in, whose name happens to be "Weaver".
+        // A recording dropped in, whose name happens to be "Weaver".
         let file = add("handy-file", 5, Some(WEAVER), false);
         let new_draft = add("weaver", 6, Some(WEAVER), false);
 

@@ -472,7 +472,7 @@ mod tests {
     fn explains_a_mismatch_without_the_text() {
         let m = mismatch("Bonjour Adrien, ça va", "Bonjour Adryen, ça va");
         assert!(m.contains("same for 11 chars"), "{m}");
-        // The kinds of the two chars, never the chars (Codex review of task 4).
+        // The kinds of the two chars, never the chars.
         assert!(m.contains("pasted letter vs field letter"), "{m}");
         assert!(!m.contains("U+"), "{m}");
         assert!(!m.contains("Bonjour"));
@@ -579,7 +579,7 @@ footer",
         assert!(find_ignoring_blanks("abc", "  ").is_empty());
     }
 
-    /// Codex review of task 3: a copy found only with blanks ignored must sit
+    /// A copy found only with blanks ignored must sit
     /// between the anchors read at release ("therapist" is no "the rapist").
     #[test]
     fn a_copy_found_without_blanks_needs_its_anchors() {
@@ -599,7 +599,7 @@ footer",
         ));
     }
 
-    /// Codex review of task 3: every copy counts, as is or wrapped, overlapping.
+    /// Every copy counts, as is or wrapped, overlapping.
     #[test]
     fn every_copy_counts_in_a_terminal() {
         // A copy as pasted comes first, as before plan 3 (final review).
@@ -617,7 +617,7 @@ footer",
         );
     }
 
-    /// Codex review of task 3: the text after the dictation is matched as is
+    /// The text after the dictation is matched as is
     /// first; a word of the dictation never passes for it.
     #[test]
     fn the_after_anchor_never_cuts_the_dictation() {
@@ -627,7 +627,7 @@ footer",
         );
     }
 
-    /// Codex review of task 3: claude.ai's dropped new line is no correction.
+    /// claude.ai's dropped new line is no correction.
     #[test]
     fn a_dropped_new_line_is_no_correction() {
         assert!(!worth_judging(
@@ -636,7 +636,7 @@ footer",
         ));
     }
 
-    /// Codex review of the fixes: one anchor changed during the rewrite, the
+    /// One anchor changed during the rewrite, the
     /// other still there, and claude.ai dropped the new line.
     #[test]
     fn one_anchor_still_there_finds_a_copy_without_blanks() {
@@ -652,7 +652,7 @@ footer",
         ));
     }
 
-    /// Codex review of the fixes: a before-anchor ending on a new line.
+    /// A before-anchor ending on a new line.
     #[test]
     fn a_terminal_anchor_ending_on_a_new_line_keeps_the_dictation() {
         assert_eq!(
@@ -661,7 +661,7 @@ footer",
         );
     }
 
-    /// Codex review of the fixes: a field of one repeated char stays cheap.
+    /// A field of one repeated char stays cheap.
     #[test]
     fn a_repetitive_field_is_searched_fast() {
         let (field, pasted) = ("a".repeat(50_000), "a".repeat(25_000));
@@ -717,7 +717,6 @@ footer",
             // Final review: a short technical fix the validator knows.
             ("point oeuvre", ".env", true),
             ("Oui.", "Message", false),
-            // Codex review of task 1.
             ("Hello world again", "Hello, wor", false),
             // 29/11, claude.ai: a word shortened by a fix is no erase.
             (

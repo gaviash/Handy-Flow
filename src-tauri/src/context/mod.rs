@@ -1404,7 +1404,7 @@ mod tests {
         assert_eq!(Content::Ai.style(), Style::Other);
     }
 
-    /// Codex, last review: an excluded site must be known as one in a browser
+    /// An excluded site must be known as one in a browser
     /// no list names, so an unknown app is asked for its page's address.
     #[test]
     fn an_app_in_no_list_is_unknown() {

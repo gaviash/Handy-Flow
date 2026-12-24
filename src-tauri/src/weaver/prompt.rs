@@ -498,7 +498,6 @@ mod tests {
         );
     }
 
-    // Codex, lot 1.
 
     #[test]
     fn a_secret_is_masked_before_the_text_is_cut() {

@@ -1492,7 +1492,7 @@ mod tests {
         }
     }
 
-    /// Gavri, 24/12: the table of a mail was not in what Weaver read. Chrome
+    /// The table of a mail was not in what Weaver read. Chrome
     /// keeps a cell's text in its name, with nothing inside.
     #[test]
     fn a_table_is_read_row_by_row() {
@@ -1528,7 +1528,7 @@ mod tests {
         }
     }
 
-    /// Codex: Gmail's inbox is a grid, its rows are other conversations.
+    /// Gmail's inbox is a grid, its rows are other conversations.
     #[test]
     fn a_grid_of_other_messages_is_not_read_as_a_table() {
         let row = |who: &str, what: &str| {
@@ -1556,7 +1556,6 @@ mod tests {
         assert_eq!(c.messages[0].text, "Paul\nOn se voit jeudi ?\nAda\nOui.");
     }
 
-    // Codex, lot 1.
 
     fn slack_msg(id: &str, what: &str) -> Spec {
         el(Kind::ListItem, "tout").id(id).with(vec![
@@ -1775,7 +1774,6 @@ mod tests {
         );
     }
 
-    // Codex, lot 3.
 
     #[test]
     fn an_empty_side_thread_never_takes_the_messages_beside_it() {

@@ -1051,7 +1051,7 @@ mod tests {
         }
     }
 
-    /// Codex review of task 2: a start that answers late never replaces a
+    /// A start that answers late never replaces a
     /// newer observation's field; what is replaced or refused is handed back.
     #[test]
     fn a_late_start_never_replaces_a_newer_watch() {

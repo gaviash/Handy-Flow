@@ -313,8 +313,7 @@ pub(crate) fn apply(
         retired += before - m.rules.len();
     }
     // New rules last: a full category makes room only after the rules this
-    // reply supports or retires, a `create` that repeats one included
-    // (Codex reviews of tasks 1 and 2).
+    // reply supports or retires, a `create` that repeats one included.
     let mut fresh: Vec<&str> = Vec::new();
     for text in &v.create {
         let text = text.trim();
@@ -1055,11 +1054,11 @@ mod tests {
             .iter()
             .filter(|r| r.id < RULES_PER_CATEGORY as u64)
             .count();
-        // A literal: raising the cap must fail here (Codex final review).
+        // A literal: raising the cap must fail here.
         assert_eq!(old, 9);
     }
 
-    /// Codex final review: a runaway reply can't retire a whole category
+    /// A runaway reply can't retire a whole category
     /// of pending rules either.
     #[test]
     fn one_reply_retires_three_rules_at_most() {
@@ -1080,7 +1079,7 @@ mod tests {
         assert_eq!(m.rules.len(), 9);
     }
 
-    /// Codex review of the fixes: only rules that really go count, so a
+    /// Only rules that really go count, so a
     /// reply naming protected or repeated ids still retires pending ones.
     #[test]
     fn retires_that_change_nothing_leave_the_cap_alone() {
@@ -1104,7 +1103,7 @@ mod tests {
         assert_eq!(left, [1, 2, 6]);
     }
 
-    /// Codex final review: three wordings of one new rule take one place,
+    /// Three wordings of one new rule take one place,
     /// not the reply's three, so a distinct fourth proposal still gets in.
     #[test]
     fn wordings_of_one_new_rule_take_one_place() {
@@ -1170,7 +1169,7 @@ mod tests {
         assert!(m.rules.is_empty());
     }
 
-    /// Codex review of task 1: a full category makes room only after the
+    /// A full category makes room only after the
     /// reply's supports, so the rule it completes is never the one evicted.
     #[test]
     fn a_full_category_supports_before_making_room() {
@@ -1198,7 +1197,7 @@ mod tests {
         let ids: Vec<u64> = m.rules.iter().map(|r| r.id).collect();
         assert!(ids.contains(&0) && !ids.contains(&1), "{ids:?}");
         assert!(m.rules.iter().any(|r| r.rule == PUIS));
-        // Codex review of task 2: the same through a `create` that repeats
+        // The same through a `create` that repeats
         // rule 0, listed after a new rule.
         let mut m = Memory::default();
         for i in 0..RULES_PER_CATEGORY as u64 {
@@ -1250,7 +1249,7 @@ mod tests {
         assert!(!edges_only("Verdict :", "Verdict."));
     }
 
-    /// Codex final review: the first letter after an opening quote is an
+    /// The first letter after an opening quote is an
     /// edge too, but not after a Markdown mark, and a CJK final mark is the
     /// user's (the junction only sets `.`, `!` and `?`).
     fn pref(text: &str, scope: Option<Content>) -> StylePreference {

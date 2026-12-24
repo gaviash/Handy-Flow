@@ -146,7 +146,6 @@ mod tests {
         assert_eq!(parse("<thi"), Reply::default());
     }
 
-    // Codex, lot 1.
 
     #[test]
     fn only_our_tag_opens_a_text() {
