@@ -53,7 +53,7 @@
 ### Lot 3 : fin
 - [x] Revue de l'ensemble de la branche, corrections, suivi des plans mis à jour.
 
-**Bilan (24/12) :** codé sur `feat/micro-sans-son`, pas encore publié. 1 056 tests Rust et 194 tests d'écran réussis ; restent en échec les 16 captures de la page Apparence, comme avant. Trois revues indépendantes (plan, moteur, ensemble) : fusionnable. Non couvert par un test : la boucle qui prévient la pastille et le changement de micro en pleine dictée. **L'essai réel (partie F) est à faire avant publication.**
+**Bilan (24/12) :** terminé, publié en **0.3.13**. 1 056 tests Rust et 194 tests d'écran réussis ; restent en échec les 16 captures de la page Apparence, comme avant. Trois revues indépendantes (plan, moteur, ensemble) : fusionnable. Non couvert par un test : la boucle qui prévient la pastille et le changement de micro en pleine dictée. **Essai réel fait le 24/12 :** micro coupé dans Windows, alerte au bout de 5 s, effacée au retour du son. Le changement de micro en pleine dictée n'apparaît pas dans le journal de l'essai : à confirmer à l'usage.
 
 ## D. Écarté, avec la raison
 
