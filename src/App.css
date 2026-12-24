@@ -425,6 +425,12 @@
     scale: 1 0;
   }
 }
+/* The setting the search just led to. */
+.setting-found {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+  border-radius: 14px;
+}
 .today-figure {
   font-family: var(--heading-font);
   font-weight: var(--heading-weight);
@@ -432,6 +438,9 @@
   font-size: 44px;
   line-height: 1;
   transform-origin: left bottom;
+}
+.today-figure.is-small {
+  font-size: 26px;
 }
 .page-title {
   font-family: var(--heading-font);

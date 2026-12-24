@@ -17,6 +17,7 @@ export const SettingCard = React.forwardRef<
     ref={ref}
     type="button"
     onClick={onOpen}
+    data-setting-card={title}
     className="group flex min-h-16 w-full cursor-pointer items-center gap-3 rounded-[var(--radius-card)] border border-line bg-raised p-3 text-start transition-colors duration-150 hover:bg-wash focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-logo-primary"
   >
     <span

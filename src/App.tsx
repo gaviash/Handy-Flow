@@ -34,6 +34,8 @@ import {
   TransformsPage,
   WeaverPage,
 } from "./components/settings";
+import { FirstSubPage } from "./components/ui/SubPage";
+import { revealSetting, type SettingEntry } from "@/lib/settingsIndex";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FileDropOverlay } from "./components/FileDropOverlay";
 import { Sidebar, SidebarSection, SECTIONS_CONFIG } from "./components/Sidebar";
@@ -128,7 +130,13 @@ function App() {
     useState<SidebarSection>("general");
   // Bumped by each sidebar click, so the active tab reopens on its overview.
   const [visit, setVisit] = useState(0);
-  const showHistory = useCallback(() => setCurrentSection("history"), []);
+  // The setting the search leads to; none once the user goes elsewhere.
+  const [target, setTarget] = useState<SettingEntry | null>(null);
+  const goTo = useCallback((section: SidebarSection) => {
+    setTarget(null);
+    setCurrentSection(section);
+  }, []);
+  const showHistory = useCallback(() => goTo("history"), [goTo]);
   const { settings, updateSetting } = useSettings();
   // A section that is not enabled (Debug outside debug mode) is not shown.
   const section = SECTIONS_CONFIG[currentSection].enabled(settings)
@@ -171,6 +179,25 @@ function App() {
     };
   }, []);
 
+  // Once its page is there, show the setting the search leads to. A page may
+  // still be reading what it shows: look again for a moment.
+  useEffect(() => {
+    if (!target || target.pageOnly) return;
+    let timer: ReturnType<typeof setTimeout>;
+    let tries = 0;
+    const look = () => {
+      if (pageRef.current && revealSetting(pageRef.current, t(target.title)))
+        // Done: nothing later, such as a new language, leads there again.
+        return setTarget(null);
+      if (++tries < 20) timer = setTimeout(look, 50);
+    };
+    const frame = requestAnimationFrame(look);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+    };
+  }, [target, t]);
+
   // Plan 9: the question about conversations waits on the Context page. Local,
   // so it never takes the place of a dictation's own notice.
   useEffect(() => {
@@ -181,12 +208,12 @@ function App() {
         title: t("settings.context.conversation.question"),
         action: {
           label: t("settings.context.conversation.choose"),
-          onClick: () => setCurrentSection("context"),
+          onClick: () => goTo("context"),
         },
       }),
     );
     return () => void unlisten.then((f) => f());
-  }, [t]);
+  }, [t, goTo]);
 
   // Handy Adaptive (F95): learned words, grouped, with an undo.
   useEffect(() => {
@@ -463,7 +490,12 @@ function App() {
             activeSection={section}
             onSectionChange={(section) => {
               setVisit((n) => n + 1);
-              setCurrentSection(section);
+              goTo(section);
+            }}
+            onSettingOpen={(entry) => {
+              setVisit((n) => n + 1);
+              setTarget(entry);
+              setCurrentSection(entry.section);
             }}
           />
           {/* Scrollable content area */}
@@ -480,13 +512,15 @@ function App() {
                   </h1>
                 )}
                 <SecureInputWarning />
-                {renderSettingsContent(
-                  section,
-                  setOnboardingPreview,
-                  runOnboarding,
-                  runModelMigration,
-                  (section) => setCurrentSection(section),
-                )}
+                <FirstSubPage.Provider value={target?.sub ?? null}>
+                  {renderSettingsContent(
+                    section,
+                    setOnboardingPreview,
+                    runOnboarding,
+                    runModelMigration,
+                    goTo,
+                  )}
+                </FirstSubPage.Provider>
               </div>
             </div>
           </div>
@@ -494,7 +528,7 @@ function App() {
         {/* Fixed footer at bottom */}
         <Footer
           onShowHistory={showHistory}
-          onShowModels={() => setCurrentSection("models")}
+          onShowModels={() => goTo("models")}
         />
         <FileDropOverlay onDropped={showHistory} />
       </div>
