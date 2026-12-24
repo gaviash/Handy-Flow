@@ -73,10 +73,12 @@ export const ContextPage: React.FC = () => {
     );
 
   const toggle = (
-    key: "context_enabled" | "context_send_enabled",
+    key: "context_enabled" | "context_send_enabled" | "project_names",
     label: string,
+    disabled = false,
   ) => (
     <ToggleSwitch
+      disabled={disabled}
       checked={getSetting(key) ?? true}
       onChange={(on) => updateSetting(key, on)}
       isUpdating={isUpdating(key)}
@@ -104,6 +106,13 @@ export const ContextPage: React.FC = () => {
       <SettingsGroup>
         {toggle("context_enabled", "read")}
         {toggle("context_send_enabled", "send")}
+        {/* project.rs finds the open project on Windows only. */}
+        {osType === "windows" &&
+          toggle(
+            "project_names",
+            "projectNames",
+            !read || !send || !(getSetting("rewrite_context")?.screen ?? true),
+          )}
         <AsrContextSettings part="screen" />
       </SettingsGroup>
       <CardGrid>

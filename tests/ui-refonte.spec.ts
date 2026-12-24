@@ -155,6 +155,32 @@ test("turning sending off changes what the Context page says", async ({
   ).toBeVisible();
 });
 
+test("project names can be turned off from the Context page", async ({
+  page,
+}) => {
+  const backend = await mockTauri(page, {
+    settings: { context_enabled: true, context_send_enabled: true },
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Context", exact: true }).click();
+  const names = page.getByRole("checkbox", { name: "Open Project's Names" });
+  await expect(names).toBeChecked();
+  // Keyboard only.
+  await names.focus();
+  await page.keyboard.press("Space");
+  await expect(names).not.toBeChecked();
+  expect(await backend.calls()).toContainEqual({
+    cmd: "change_project_names_setting",
+    args: { enabled: false },
+  });
+  await expect(page.getByText(/never what the files contain/)).toBeVisible();
+  // Nothing is sent: the names can't be either.
+  await page
+    .getByRole("checkbox", { name: "Send Context to the LLM" })
+    .click({ force: true });
+  await expect(names).toBeDisabled();
+});
+
 const rewriteStatus = (problem: string | null) => [
   {
     feature: "Rewrite",

@@ -602,6 +602,10 @@ pub struct AppSettings {
     /// be read for the context and the learning.
     #[serde(default = "default_true")]
     pub vscode_screen_reader: bool,
+    /// Plan 10: file and branch names of the project open in VS Code or a
+    /// terminal, to write the ones a dictation says.
+    #[serde(default = "default_true")]
+    pub project_names: bool,
     /// Defaults to empty on partial stores; the load path merges in the
     /// default bindings for any missing keys before the settings are used.
     #[serde(default)]
@@ -1406,6 +1410,7 @@ pub fn get_default_settings() -> AppSettings {
         transform_context: Default::default(),
         cloud_asr: Default::default(),
         vscode_screen_reader: true,
+        project_names: true,
         styles: crate::context::Styles::default(),
         snippets: Vec::new(),
         user_name: String::new(),

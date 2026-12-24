@@ -10,6 +10,8 @@ pub mod sites;
 mod uia;
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub use windows::{foreground_window, window_process, window_title};
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -602,7 +604,7 @@ const STARTERS: &[&str] = &[
     "bcc",
 ];
 
-const CODE_EXTENSIONS: &[&str] = &[
+pub(crate) const CODE_EXTENSIONS: &[&str] = &[
     "py", "rs", "ts", "tsx", "js", "jsx", "json", "md", "go", "java", "kt", "cs", "cpp", "c", "h",
     "rb", "php", "sql", "yml", "yaml", "toml", "sh", "ps1", "html", "css", "vue", "swift",
 ];
@@ -648,7 +650,7 @@ const TZ_REGIONS: &[&str] = &[
 /// A random-looking id (`UCqPVdXkT9`, `req_011ab12cd`): a run of 8 letters
 /// and digits or more with almost no vowels and digits or a jumbled case (not
 /// `ChatGPT`, `decode_vp9hdr`), or many digits mixed in.
-fn is_opaque(t: &str) -> bool {
+pub(crate) fn is_opaque(t: &str) -> bool {
     t.split(|c: char| !c.is_alphanumeric()).any(|run| {
         let len = run.chars().count();
         if len < 8 {
@@ -702,11 +704,50 @@ fn is_cut(t: &str) -> bool {
     t.ends_with('…') || t.ends_with("...")
 }
 
+/// The file and the project of a VS Code-like title, `tab - project - app`; a
+/// tab that is no file (a conversation, the settings) says nothing. `None`:
+/// another app.
+fn editor_title(title: &str) -> Option<Vec<String>> {
+    let (shown, app) = title.rsplit_once(" - ")?;
+    if !app.contains("Visual Studio") && !["Cursor", "Windsurf", "VSCodium"].contains(&app) {
+        return None;
+    }
+    let parts: Vec<&str> = shown
+        .split(" - ")
+        .map(|s| s.trim().trim_start_matches('●').trim())
+        .collect();
+    // A title said in words is a conversation's.
+    let is_file = |t: &str| {
+        !t.contains(' ')
+            || t.rsplit_once('.').is_some_and(|(_, ext)| {
+                ext.starts_with(char::is_alphabetic) && ext.chars().all(char::is_alphanumeric)
+            })
+    };
+    let kept = parts.iter().enumerate().filter(|(i, t)| match i {
+        0 => parts.len() == 1 || is_file(t),
+        // A profile's name may follow the project's.
+        i => i + 2 >= parts.len(),
+    });
+    Some(
+        kept.map(|(_, t)| t.to_string())
+            .filter(|t| !t.is_empty())
+            .collect(),
+    )
+}
+
 /// F40: terms of the destination's context — capitalized names (alone or in
 /// groups of up to three), acronyms, code identifiers and file names, plus the
 /// file and project of an editor's title (F28). Noise is dropped before
-/// counting. Most frequent first, at most 20.
-pub fn extract_terms(texts: &[String], title: &str, code: bool, names: &[String]) -> Vec<String> {
+/// counting. An editor's file and project first, then the most frequent, at
+/// most 20. In a terminal, identifiers and file names only: its capitalized
+/// words are mostly the interface of the program it runs.
+pub fn extract_terms(
+    texts: &[String],
+    title: &str,
+    code: bool,
+    terminal: bool,
+    names: &[String],
+) -> Vec<String> {
     let mut found: Vec<(String, usize)> = Vec::new();
     let mut add = |t: String| {
         if is_noise(&t) {
@@ -717,7 +758,11 @@ pub fn extract_terms(texts: &[String], title: &str, code: bool, names: &[String]
             None => found.push((t, 1)),
         }
     };
-    let title_parts: Vec<String> = if code {
+    let mut first = code.then(|| editor_title(title)).flatten();
+    if let Some(first) = &mut first {
+        first.retain(|t| !is_noise(t));
+    }
+    let title_parts: Vec<String> = if code && first.is_none() {
         title
             .split(" - ")
             .take(2)
@@ -753,7 +798,7 @@ pub fn extract_terms(texts: &[String], title: &str, code: bool, names: &[String]
                         .next()
                 })
                 .is_some_and(char::is_uppercase);
-            let capital = clean && word.chars().next().is_some_and(char::is_uppercase);
+            let capital = !terminal && clean && word.chars().next().is_some_and(char::is_uppercase);
             let acronym = capital
                 && word.chars().count() <= 6
                 && word.chars().all(|c| c.is_uppercase() || c.is_ascii_digit());
@@ -790,7 +835,14 @@ pub fn extract_terms(texts: &[String], title: &str, code: bool, names: &[String]
     }
     found.retain(|(t, _)| !names.iter().any(|n| n == t || n.split(' ').any(|p| p == t)));
     found.sort_by(|a, b| b.1.cmp(&a.1));
-    found.into_iter().map(|(t, _)| t).take(20).collect()
+    let mut terms = first.unwrap_or_default();
+    for (t, _) in found {
+        if !terms.contains(&t) {
+            terms.push(t);
+        }
+    }
+    terms.truncate(20);
+    terms
 }
 
 /// What started a report: a dictation, a spoken instruction, Polish or a
@@ -1352,7 +1404,7 @@ mod tests {
 
     fn terms_of(texts: &[&str], title: &str, code: bool) -> Vec<String> {
         let texts: Vec<String> = texts.iter().map(|s| s.to_string()).collect();
-        extract_terms(&texts, title, code, &[])
+        extract_terms(&texts, title, code, false, &[])
     }
 
     #[test]
@@ -1420,6 +1472,82 @@ mod tests {
     }
 
     #[test]
+    fn a_terminal_gives_only_identifiers() {
+        let texts = [
+            "GPT-9.9-Sol élevé · Localiser Zorblax · PM · Kasimir Zbignowski",
+            "Modifié src/asr_context.rs et compute_total dans InvoiceStore",
+        ];
+        let texts: Vec<String> = texts.iter().map(|s| s.to_string()).collect();
+        let mut terms = extract_terms(&texts, "Zorblax", false, true, &[]);
+        terms.sort();
+        assert_eq!(terms, ["InvoiceStore", "asr_context.rs", "compute_total"]);
+        // The same text elsewhere keeps its names, as before.
+        let terms = extract_terms(&texts, "", false, false, &[]);
+        assert!(
+            terms.contains(&"Kasimir Zbignowski".to_string()),
+            "{terms:?}"
+        );
+    }
+
+    #[test]
+    fn a_conversation_title_is_not_a_term() {
+        for (title, expected) in [
+            (
+                "Revue du plan Zorblax - quintavex - Visual Studio Code",
+                vec!["quintavex"],
+            ),
+            (
+                "asr_context.rs - quintavex - Visual Studio Code",
+                vec!["asr_context.rs", "quintavex"],
+            ),
+            (
+                "● asr_context.rs - quintavex - Cursor",
+                vec!["asr_context.rs", "quintavex"],
+            ),
+            ("asr_context.rs - Cursor", vec!["asr_context.rs"]),
+            (
+                "Zorbfile - quintavex - Cursor",
+                vec!["Zorbfile", "quintavex"],
+            ),
+            (
+                "build.gradle - quintavex - Cursor",
+                vec!["build.gradle", "quintavex"],
+            ),
+            (
+                "Notes Zorblax.txt - quintavex - Cursor",
+                vec!["Notes Zorblax.txt", "quintavex"],
+            ),
+            (
+                "Plan Zorblax.md - quintavex - Cursor",
+                vec!["Plan Zorblax.md", "quintavex"],
+            ),
+            ("quintavex - Windsurf", vec!["quintavex"]),
+            ("quintavex - VSCodium", vec!["quintavex"]),
+            ("Visual Studio Code", vec![]),
+            // Not an editor of this family: as before.
+            ("zorblax – quintavex.rs", vec!["zorblax – quintavex.rs"]),
+        ] {
+            assert_eq!(terms_of(&[], title, true), expected, "{title}");
+        }
+    }
+
+    #[test]
+    fn the_file_and_project_come_first() {
+        let labels: Vec<String> = (0..30)
+            .map(|i| format!("Zorb{i}x Zorb{i}x Zorb{i}x"))
+            .map(|l| l.replace(' ', " et "))
+            .collect();
+        let texts: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let terms = terms_of(
+            &texts,
+            "asr_context.rs - quintavex - Visual Studio Code",
+            true,
+        );
+        assert_eq!(terms[..2], ["asr_context.rs", "quintavex"]);
+        assert_eq!(terms.len(), 20);
+    }
+
+    #[test]
     fn real_names_survive_the_noise_filter() {
         let terms = terms_of(
             &[
@@ -1452,6 +1580,7 @@ mod tests {
                 &texts.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
                 title,
                 code,
+                false,
                 &["Bérénice Kowalczyk".to_string()],
             )
         };
