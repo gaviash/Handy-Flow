@@ -1556,7 +1556,6 @@ mod tests {
         assert_eq!(c.messages[0].text, "Paul\nOn se voit jeudi ?\nAda\nOui.");
     }
 
-
     fn slack_msg(id: &str, what: &str) -> Spec {
         el(Kind::ListItem, "tout").id(id).with(vec![
             el(Kind::Button, "Bérénice K.").class("c-message__sender_button"),
@@ -1773,7 +1772,6 @@ mod tests {
             "Appelle le [phone]"
         );
     }
-
 
     #[test]
     fn an_empty_side_thread_never_takes_the_messages_beside_it() {

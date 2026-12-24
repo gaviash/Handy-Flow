@@ -508,7 +508,6 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-
     #[test]
     fn a_code_is_masked_before_the_text_is_cut() {
         let zone = format!("Code OTP : 654321{}", " x".repeat(2_996));
