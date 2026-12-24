@@ -3,6 +3,7 @@
 //! written nor sent: only the text leaves this file.
 
 use super::Area;
+use std::sync::atomic::{AtomicBool, Ordering};
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::DataWriter;
@@ -21,6 +22,18 @@ const PW_RENDERFULLCONTENT: u32 = 2;
 /// What `window` shows inside `area`, line by line. Slow (some 100 ms) and at
 /// the mercy of the window: never on a thread something waits for.
 pub fn read_window(window: isize, area: Option<Area>) -> Result<String, String> {
+    // A window that hangs keeps its reader: never a second one behind it.
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    struct Free;
+    impl Drop for Free {
+        fn drop(&mut self) {
+            BUSY.store(false, Ordering::SeqCst);
+        }
+    }
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err("another window is still being read".into());
+    }
+    let _free = Free;
     // SAFETY: only for this thread, which does nothing else with COM.
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);

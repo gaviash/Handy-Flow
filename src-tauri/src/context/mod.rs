@@ -17,8 +17,8 @@ mod windows;
 pub use ocr::read_window;
 #[cfg(windows)]
 pub use windows::{
-    focused, foreground_window, read_around, read_thread, window_process, window_title, Focused,
-    THREAD_LIMITS,
+    capture_apart, focused, foreground_window, read_around, read_thread, window_process,
+    window_title, Focused, THREAD_LIMITS,
 };
 
 /// A place on the screen: left, top, right, bottom.
@@ -1270,6 +1270,11 @@ pub fn capture_with(
     _reuse: Option<session::PageReading>,
 ) -> (Capture, Option<session::PageReading>) {
     (Capture::default(), None)
+}
+
+#[cfg(not(windows))]
+pub fn capture_apart(_apps: &[String], _domains: &[String]) -> Capture {
+    Capture::default()
 }
 
 #[cfg(not(windows))]

@@ -472,7 +472,7 @@ fn look(settings: &AppSettings, capture: Capture, turn: u32) -> Look {
         // A password field or an excluded place leaves nothing here either.
         let private = capture.sensitive || capture.excluded;
         json!({
-            "app": capture.process, "site": capture.host, "content": capture.content,
+            "app": capture.process, "site": (!private).then_some(&capture.host), "content": capture.content,
             "title": (!private).then_some(&capture.title),
             "field": (!private).then_some(&capture.field_label),
             "on_page": capture.on_page, "window_known": capture.rooted,
@@ -506,6 +506,12 @@ fn look(settings: &AppSettings, capture: Capture, turn: u32) -> Look {
         Ok((read, took)) => (read, took.as_millis() as u64),
         Err(_) => (Err("too slow".to_string()), PATIENCE.as_millis() as u64),
     };
+    // Another tab of this window may have come up meanwhile, an excluded one.
+    let still = Place::of(&place_apart(settings)).same(&Place::of(&capture));
+    let screen = screen.and_then(|text| match still {
+        true => Ok(text),
+        false => Err("the place changed while it was read".into()),
+    });
     note(turn, "read", || {
         json!({
             "conversation": conversation.as_ref().map(|c| json!({
@@ -550,8 +556,15 @@ pub fn look_now(app: &AppHandle) {
     };
     let settings = get_settings(app);
     std::thread::spawn(move || {
-        let _ = tx.send(look(&settings, place_now(&settings), turn));
+        let _ = tx.send(look(&settings, place_apart(&settings), turn));
     });
+}
+
+fn place_apart(settings: &AppSettings) -> Capture {
+    crate::context::capture_apart(
+        &settings.context_excluded_apps,
+        &settings.context_excluded_domains,
+    )
 }
 
 fn place_now(settings: &AppSettings) -> Capture {
@@ -572,6 +585,12 @@ fn look_at(settings: &AppSettings, capture: &Capture, turn: u32) -> Look {
         Some(Ok(l)) if !Place::of(&l.capture).same(&Place::of(capture)) => "the place changed",
         Some(Ok(l)) if l.refused.is_some() => "the first reading was refused",
         Some(Ok(l)) if talks(capture) && l.conversation.is_none() => "no conversation at first",
+        Some(Ok(l))
+            if l.screen.is_none()
+                && needs_screen(l.conversation.as_ref(), capture.field.as_ref()) =>
+        {
+            "no screen at first"
+        }
         Some(Ok(_)) => "",
     };
     note(
@@ -624,10 +643,7 @@ impl Hearing {
             capture.field = around;
         }
         // The settings may have changed while it was read.
-        let settings = AppSettings {
-            weave_conversation: get_settings(&app).weave_conversation,
-            ..settings
-        };
+        let settings = get_settings(&app);
         let allowed = refusal(&settings, &capture).is_none();
         let conversation = seen.conversation.filter(|_| allowed);
         let little = needs_screen(conversation.as_ref(), capture.field.as_ref());
@@ -1084,10 +1100,10 @@ pub fn weaver_consent(app: AppHandle, allowed: bool) {
     let mut settings = get_settings(&app);
     settings.weave_conversation = Some(allowed);
     crate::settings::write_settings(&app, settings);
-    let (shown, turn, capture) = {
+    let (shown, turn, place) = {
         let mut s = lock();
         s.ask_consent = None;
-        (s.shown(), s.engine.turn_now(), s.capture.clone())
+        (s.shown(), s.engine.turn_now(), s.place.clone())
     };
     note(turn, "consent", || json!(allowed));
     show(&app, shown);
@@ -1095,7 +1111,13 @@ pub fn weaver_consent(app: AppHandle, allowed: bool) {
         return;
     }
     std::thread::spawn(move || {
-        let seen = look(&get_settings(&app), capture, turn);
+        let settings = get_settings(&app);
+        let capture = place_apart(&settings);
+        // The user has gone elsewhere: nothing there is about this draft.
+        if !Place::of(&capture).same(&place) {
+            return note(turn, "consent", || json!("no longer at the draft's place"));
+        }
+        let seen = look(&settings, capture, turn);
         let little = needs_screen(seen.conversation.as_ref(), seen.capture.field.as_ref());
         let screen = seen.screen.filter(|_| little);
         let conversation = seen.conversation.filter(|c| c.field_inside != Some(false));

@@ -284,6 +284,12 @@ pub fn capture_with(
     capture_on(Lane::Capture, read_context, apps, domains, reuse)
 }
 
+/// Plan 11: Weaver's own look at the place, on the slow lane: a dictation's
+/// privacy check never waits behind it.
+pub fn capture_apart(apps: &[String], domains: &[String]) -> Capture {
+    capture_on(Lane::Thread, true, apps, domains, None).0
+}
+
 /// Plan 2: the page walk at key press, on its own lane.
 pub fn prefetch_page(apps: &[String], domains: &[String]) -> Option<PageReading> {
     capture_on(Lane::Prefetch, true, apps, domains, None).1
