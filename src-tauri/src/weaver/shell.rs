@@ -503,11 +503,16 @@ fn look(settings: &AppSettings, capture: Capture, turn: u32) -> Look {
         };
     }
     let (_, area) = crate::context::read_around(&capture, 1);
-    let window = capture.window;
+    let (window, place) = (capture.window, Place::of(&capture));
     let (tx, shown) = mpsc::channel();
     std::thread::spawn(move || {
         let started = Instant::now();
-        let _ = tx.send((crate::context::read_window(window, area), started.elapsed()));
+        // Its title tells at once that another tab came up.
+        let read = match place.titled(&crate::context::window_title(window)) {
+            true => crate::context::read_window(window, area),
+            false => Err("the place changed before it was read".into()),
+        };
+        let _ = tx.send((read, started.elapsed()));
     });
     let conversation = talks(&capture)
         .then(|| crate::context::read_thread(&capture, &settings.user_name, LIMITS))

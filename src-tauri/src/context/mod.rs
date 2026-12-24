@@ -62,6 +62,10 @@ pub fn read_thread(
     None
 }
 #[cfg(not(windows))]
+pub fn window_title(_window: isize) -> String {
+    String::new()
+}
+#[cfg(not(windows))]
 pub fn read_around(_c: &Capture, _chars: i32) -> (Option<Field>, Option<Area>) {
     Default::default()
 }

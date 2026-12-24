@@ -370,9 +370,9 @@ fn read(
         let focused = a.GetFocusedElement().ok();
         // An app no list names may be a browser, showing an excluded site.
         let unlisted = focused.as_ref().filter(|_| !super::is_listed(&cap.process));
-        let page = unlisted.and_then(|f| page_root(a, f));
+        let pages = unlisted.map_or(Vec::new(), |f| page_roots(a, f));
         // Chrome's kin, but in no page: the address bar, whose site is unknown.
-        let blind = page.is_none()
+        let blind = pages.is_empty()
             && unlisted
                 .and_then(|f| f.CurrentFrameworkId().ok())
                 .is_some_and(|b| b == "Chrome");
@@ -382,7 +382,7 @@ fn read(
         let root = focused
             .as_ref()
             .filter(|_| walked)
-            .and_then(|f| root_window(a, page.as_ref().unwrap_or(f)));
+            .and_then(|f| root_window(a, pages.last().unwrap_or(f)));
         // Our own window holds nothing to read.
         let own = owner == std::process::id();
         cap.rooted = (root == Some(hwnd) || !walked) && focused.is_some() && !blind && !own;
@@ -395,7 +395,7 @@ fn read(
         cap.host = if browser {
             read_host(a, HWND(hwnd as *mut _), focused.as_ref().filter(|_| here))
         } else {
-            page.filter(|_| here).and_then(|p| address(&p))
+            pages.iter().filter(|_| here).find_map(|p| address(p))
         };
         if browser || cap.host.is_some() {
             let (content, terminal) = classify(&cap.process, cap.host.as_deref());
@@ -458,17 +458,20 @@ unsafe fn address(page: &IUIAutomationElement) -> Option<String> {
 
 /// The site an element's page is from.
 pub(super) unsafe fn page_site(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<String> {
-    address(&page_root(a, el)?)
+    page_roots(a, el).iter().find_map(|p| address(p))
 }
 
-/// The page an element is in, in Chrome and its kin; the outermost one, as
-/// Google Docs types in a page inside the page.
-unsafe fn page_root(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<IUIAutomationElement> {
-    let walker = a.ControlViewWalker().ok()?;
-    let (mut current, mut found) = (el.clone(), None);
+/// The pages an element is in, in Chrome and its kin, the nearest first: a
+/// page may hold another one (Google Docs types in one of its own).
+unsafe fn page_roots(a: &IUIAutomation, el: &IUIAutomationElement) -> Vec<IUIAutomationElement> {
+    let mut found = Vec::new();
+    let Ok(walker) = a.ControlViewWalker() else {
+        return found;
+    };
+    let mut current = el.clone();
     for _ in 0..80 {
         if bstr(current.CurrentAutomationId()) == "RootWebArea" {
-            found = Some(current.clone());
+            found.push(current.clone());
         }
         let Ok(parent) = walker.GetParentElement(&current) else {
             break;
@@ -533,8 +536,8 @@ pub fn read_around(c: &Capture, chars: i32) -> (Option<Field>, Option<super::Are
         // SAFETY: plain queries on live COM interfaces, on the worker thread.
         unsafe {
             let field = same_field(a, &c)?;
-            let page = page_root(a, &field);
-            let area = page.and_then(|p| p.CurrentBoundingRectangle().ok());
+            let pages = page_roots(a, &field);
+            let area = pages.last().and_then(|p| p.CurrentBoundingRectangle().ok());
             let area = area.map(|r| (r.left, r.top, r.right, r.bottom));
             Some((read_field(&field, chars), area))
         }

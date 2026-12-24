@@ -29,6 +29,11 @@ impl Place {
         }
     }
 
+    /// Whether its window is still titled so.
+    pub fn titled(&self, title: &str) -> bool {
+        self.title == plain_title(title)
+    }
+
     pub fn same(&self, other: &Self) -> bool {
         self.window != 0
             && self.window == other.window
@@ -173,6 +178,7 @@ mod tests {
         let place = Place::of(&here());
         let mut c = here();
         c.title = "Boîte (12) - Gmail".into();
+        assert!(place.titled(&c.title) && !place.titled("Banque"));
         assert!(place.same(&Place::of(&c)));
         type Change = fn(&mut Capture);
         let changes: [Change; 4] = [
