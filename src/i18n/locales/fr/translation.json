@@ -519,6 +519,10 @@
           "transform_9": {
             "name": "Transformation 9",
             "description": "Applique une transformation enregistrée au texte sélectionné."
+          },
+          "weaver": {
+            "name": "Weaver",
+            "description": "Maintenez ce raccourci et dites ce qu'il faut écrire (« réponds-lui que jeudi me va »). Weaver écrit le texte entier, Tab le colle."
           }
         },
         "errors": {
@@ -1619,6 +1623,20 @@
       "create": "Nouvelle transformation",
       "full": "Les 9 emplacements sont pris : supprimez-en un pour en créer un autre.",
       "delete": "Supprimer cette transformation"
+    },
+    "weaver": {
+      "title": "Weaver",
+      "conversation": "Lire la conversation à laquelle vous répondez",
+      "conversationHelp": "Weaver l'envoie à votre fournisseur de reformulation pour écrire la réponse. Les applications et sites exclus ne sont jamais lus.",
+      "aboutHelp": "Qui vous êtes, pour Weaver seulement : vos dictées ne le reçoivent jamais. Chiffré sur ce PC.",
+      "about": "À propos de moi",
+      "aboutExample": "Cheffe de projet chez Zorblax. Je travaille avec des transporteurs et des entrepôts.",
+      "signature": "Signature des mails",
+      "signatureExample": "Ada Lovelace\nZorblax",
+      "count": "{{count}} / {{max}}",
+      "save": "Enregistrer",
+      "saved": "Enregistré",
+      "failed": "Non enregistré. Votre texte est toujours là : réessayez."
     }
   },
   "footer": {

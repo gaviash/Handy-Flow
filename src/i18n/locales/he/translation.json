@@ -519,6 +519,10 @@
           "transform_9": {
             "name": "Transformation 9",
             "description": "Applies a saved transformation to the selected text."
+          },
+          "weaver": {
+            "name": "Weaver",
+            "description": "Hold this shortcut and say what to write (“tell her Thursday works”). Weaver writes the whole text, Tab pastes it."
           }
         },
         "errors": {
@@ -1619,6 +1623,20 @@
       "create": "New transformation",
       "full": "All 9 slots are used: delete one to create another.",
       "delete": "Delete this transformation"
+    },
+    "weaver": {
+      "title": "Weaver",
+      "conversation": "Read the conversation you are answering",
+      "conversationHelp": "Weaver sends it to your rewrite provider to write the answer. Excluded apps and sites are never read.",
+      "aboutHelp": "Who you are, for Weaver only: your dictations never get it. Encrypted on this PC.",
+      "about": "About me",
+      "aboutExample": "Project manager at Zorblax. I work with carriers and warehouses.",
+      "signature": "Email signature",
+      "signatureExample": "Ada Lovelace\nZorblax",
+      "count": "{{count}} / {{max}}",
+      "save": "Save",
+      "saved": "Saved",
+      "failed": "Not saved. Your text is still here: try again."
     }
   },
   "footer": {

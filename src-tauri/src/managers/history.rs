@@ -1246,7 +1246,8 @@ mod tests {
 
     #[test]
     fn a_weaver_draft_is_no_dictation() {
-        let conn = setup_conn();
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        HistoryManager::apply_migrations(&mut conn).expect("migrate");
         let now = Utc::now().timestamp();
         insert_entry(&conn, now, "ma dictée", Some("Ma dictée."));
         insert_entry(&conn, now + 1, "dis oui", Some("Brouillon de Weaver."));

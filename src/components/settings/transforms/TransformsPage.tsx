@@ -11,6 +11,7 @@ import {
   useTransformTitle,
   type TransformId,
 } from "../post-processing/TransformCards";
+import { WeaverSettings } from "./WeaverSettings";
 
 const k = (key: string) => `settings.transformsPage.${key}`;
 
@@ -72,6 +73,7 @@ export const TransformsPage: React.FC<{ onShowModels?: () => void }> = ({
         )}
       </StatusHeader>
       <TransformCards open={sub.show} cardRef={sub.cardRef} />
+      <WeaverSettings />
     </div>
   );
 };

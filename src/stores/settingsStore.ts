@@ -258,6 +258,7 @@ const settingUpdaters: {
   },
   vscode_screen_reader: (value) =>
     commands.changeVscodeScreenReaderSetting(value as boolean),
+  weave_conversation: (value) => commands.weaverConsent(value as boolean),
   last_message_in_dictation: (value) =>
     commands.changeLastMessageSetting(value as boolean),
   project_names: (value) =>
