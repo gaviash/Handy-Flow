@@ -188,6 +188,9 @@ const entries = (lists: Record<string, string[]>, pageOnly?: true) =>
 
 export const SETTINGS_INDEX = [...entries(ROWS), ...entries(PAGE_ONLY, true)];
 
+/** Words of a plain text; a dictated query comes with its punctuation. */
+const split = (text: string) => text.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
 const plain = (text: string) =>
   text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 
@@ -207,13 +210,13 @@ export function searchSettings(
   pageName: (entry: SettingEntry) => string,
   i18n: i18n,
 ): SettingEntry[] {
-  const words = plain(query).split(/\s+/).filter(Boolean);
+  const words = split(plain(query));
   if (words.length === 0) return [];
   const rank = (entry: SettingEntry) => {
     const title = plain(i18n.t(entry.title));
     const holds = (text: string) => words.every((w) => text.includes(w));
     if (title.startsWith(words.join(" "))) return 0;
-    const starts = title.split(/[^\p{L}\p{N}]+/u);
+    const starts = split(title);
     if (words.every((w) => starts.some((s) => s.startsWith(w)))) return 1;
     if (holds(title)) return 2;
     const about = descriptionKeys(entry.title)
@@ -222,6 +225,20 @@ export function searchSettings(
     return holds(plain([title, pageName(entry), ...about].join(" "))) ? 3 : 4;
   };
   return [0, 1, 2, 3].flatMap((r) => all.filter((entry) => rank(entry) === r));
+}
+
+/** Gives `el` the focus, though it isn't a control. */
+function focusOn(el: HTMLElement) {
+  el.tabIndex = -1;
+  el.focus({ preventScroll: true });
+}
+
+/** With no setting to show: the top of the page. */
+export function revealPage(root: HTMLElement) {
+  const title = root.querySelector<HTMLElement>("h1") ?? root;
+  title.classList.add("outline-none!");
+  focusOn(title);
+  title.scrollIntoView({ block: "end" });
 }
 
 /** Brings the setting titled `title` into view under `root`, unfolded, ringed
@@ -237,8 +254,7 @@ export function revealSetting(root: HTMLElement, title: string): boolean {
   const row = heading.closest<HTMLElement>(".row-setting") ?? heading;
   const folded = row.closest("details");
   if (folded) folded.open = true;
-  row.tabIndex = -1;
-  row.focus({ preventScroll: true });
+  focusOn(row);
   row.scrollIntoView({ block: "center" });
   row.classList.add("setting-found");
   setTimeout(() => row.classList.remove("setting-found"), 2000);

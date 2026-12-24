@@ -22,7 +22,8 @@ export const SettingsSearch: React.FC<{
   const names = new Map(sections.map((s) => [s.id, t(s.labelKey)]));
   const pageName = ({ section, subTitle }: SettingEntry) =>
     [names.get(section), subTitle && t(subTitle)].filter(Boolean).join(" › ");
-  const found = query.trim()
+  const searching = query.trim() !== "";
+  const found = searching
     ? searchSettings(
         query,
         [
@@ -80,38 +81,42 @@ export const SettingsSearch: React.FC<{
           className="w-full min-w-0 bg-transparent text-[13px] text-side-ink outline-none! placeholder:text-side-ink-2 [&::-webkit-search-cancel-button]:grayscale"
         />
       </label>
-      {query.trim() && (
-        <>
-          <p
-            role="status"
-            className={
-              found.length > 0 ? "sr-only" : "px-[10px] text-sm text-side-ink-2"
-            }
-          >
-            {found.length > 0
-              ? t("sidebar.found", { count: found.length })
-              : t("sidebar.notFound")}
-          </p>
-          <ul className="flex min-h-0 flex-col gap-[2px] overflow-y-auto">
-            {found.map((entry) => (
-              <li key={`${entry.section}/${entry.sub}/${entry.title}`}>
-                <button
-                  type="button"
-                  data-kind={entry.pageOnly ? "page" : "setting"}
-                  onClick={() => open(entry)}
-                  className="w-full rounded-[10px] px-[10px] py-1.5 text-start hover:bg-side-active focus-visible:bg-side-active focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-text"
-                >
-                  <span className="block text-[13px] leading-snug font-medium text-side-ink">
-                    {t(entry.title)}
-                  </span>
+      {/* Always there: a status added with its text may go unread. */}
+      <p
+        role="status"
+        className={
+          searching && found.length === 0
+            ? "px-[10px] text-sm text-side-ink-2"
+            : "sr-only"
+        }
+      >
+        {searching &&
+          (found.length > 0
+            ? t("sidebar.found", { count: found.length })
+            : t("sidebar.notFound"))}
+      </p>
+      {searching && (
+        <ul className="flex min-h-0 flex-col gap-[2px] overflow-y-auto">
+          {found.map((entry) => (
+            <li key={`${entry.section}/${entry.sub}/${entry.title}`}>
+              <button
+                type="button"
+                data-kind={entry.pageOnly ? "page" : "setting"}
+                onClick={() => open(entry)}
+                className="w-full rounded-[10px] px-[10px] py-1.5 text-start hover:bg-side-active focus-visible:bg-side-active"
+              >
+                <span className="block text-[13px] leading-snug font-medium text-side-ink">
+                  {t(entry.title)}
+                </span>
+                {t(entry.title) !== pageName(entry) && (
                   <span className="block text-xs text-side-ink-2">
                     {pageName(entry)}
                   </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
       )}
     </form>
   );

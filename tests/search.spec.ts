@@ -44,6 +44,40 @@ test("accents and capitals don't matter, every word must match", async ({
   );
 });
 
+test("a dictated query is found, with its period and apostrophe", async ({
+  page,
+}) => {
+  await open(page, { settings: { app_language: "fr" } });
+  await field(page).fill("Microphone.");
+  await expect(results(page).first()).toContainText("Microphone");
+  await field(page).fill("d’annulation");
+  await expect(results(page).first()).toContainText("Raccourci d'Annulation");
+});
+
+test("a result with no row of its own leads to the top of its page", async ({
+  page,
+}) => {
+  await open(page);
+  await field(page).fill("palette");
+  await field(page).press("Enter");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "Appearance" }),
+  ).toBeFocused();
+  // A row this user doesn't have: its page's title too.
+  await field(page).fill("chinese script");
+  await field(page).press("Enter");
+  await expect(
+    page.getByRole("heading", { level: 1, name: "General" }),
+  ).toBeFocused();
+  await expect(found(page)).toHaveCount(0);
+});
+
+test("in debug mode, Debug is found", async ({ page }) => {
+  await open(page, { settings: { debug_mode: true } });
+  await field(page).fill("debug");
+  await expect(results(page).first()).toHaveText("Debug");
+});
+
 test("a word that starts with the query comes before one that holds it", async ({
   page,
 }) => {
@@ -208,11 +242,15 @@ test("every setting shown can be found, and opens where it is", async ({
         if (listed.has(title)) continue;
         listed.add(title);
         items()[i].click();
+        const there = () =>
+          page ||
+          document
+            .querySelector(".setting-found")
+            ?.textContent?.includes(title) ||
+          document.querySelector("h1")?.textContent?.trim() === title;
         await wait();
-        const hit = document.querySelector(".setting-found");
-        const h1 = document.querySelector("h1, h2")?.textContent?.trim();
-        if (!page && !hit?.textContent?.includes(title) && h1 !== title)
-          lost.push(title);
+        for (let n = 0; n < 30 && !there(); n++) await wait();
+        if (!there()) lost.push(title);
         type(letter);
         await wait();
       }

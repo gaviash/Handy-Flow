@@ -35,7 +35,11 @@ import {
   WeaverPage,
 } from "./components/settings";
 import { FirstSubPage } from "./components/ui/SubPage";
-import { revealSetting, type SettingEntry } from "@/lib/settingsIndex";
+import {
+  revealPage,
+  revealSetting,
+  type SettingEntry,
+} from "@/lib/settingsIndex";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { FileDropOverlay } from "./components/FileDropOverlay";
 import { Sidebar, SidebarSection, SECTIONS_CONFIG } from "./components/Sidebar";
@@ -179,17 +183,25 @@ function App() {
     };
   }, []);
 
-  // Once its page is there, show the setting the search leads to. A page may
-  // still be reading what it shows: look again for a moment.
+  // Once its page is there, show the setting the search leads to, or the page
+  // when it has no row. A page may still be reading what it shows: look again
+  // for a moment.
   useEffect(() => {
-    if (!target || target.pageOnly) return;
+    if (!target) return;
     let timer: ReturnType<typeof setTimeout>;
-    let tries = 0;
+    let tries = target.pageOnly ? 0 : 20;
     const look = () => {
-      if (pageRef.current && revealSetting(pageRef.current, t(target.title)))
-        // Done: nothing later, such as a new language, leads there again.
-        return setTarget(null);
-      if (++tries < 20) timer = setTimeout(look, 50);
+      const page = pageRef.current;
+      if (!page) return;
+      if (target.pageOnly || !revealSetting(page, t(target.title))) {
+        if (tries-- > 0) {
+          timer = setTimeout(look, 50);
+          return;
+        }
+        revealPage(page);
+      }
+      // Done: nothing later, such as a new language, leads there again.
+      setTarget(null);
     };
     const frame = requestAnimationFrame(look);
     return () => {

@@ -221,7 +221,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }}
                   aria-current={isActive ? "page" : undefined}
                   onClick={() => onSectionChange(section.id)}
-                  className={`relative flex w-full items-center gap-[10px] rounded-[10px] shrink-0 px-[10px] py-1 text-left text-[14px] whitespace-nowrap transition-colors duration-150 ease-glide focus-visible:outline-2 focus-visible:outline-accent-text ${
+                  className={`relative flex w-full items-center gap-[10px] rounded-[10px] h-8 shrink-0 px-[10px] text-left text-[14px] whitespace-nowrap transition-colors duration-150 ease-glide focus-visible:outline-2 focus-visible:outline-accent-text ${
                     isActive
                       ? "font-semibold text-side-ink"
                       : "font-medium text-side-ink-2 hover:bg-side-active hover:text-side-ink"
