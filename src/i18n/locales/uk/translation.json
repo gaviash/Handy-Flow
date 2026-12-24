@@ -527,7 +527,8 @@
           }
         },
         "errors": {
-          "set": "Не вдалося встановити скорочення: {{error}}"
+          "set": "Не вдалося встановити скорочення: {{error}}",
+          "inUse": "These keys already belong to \"{{name}}\". Choose others."
         }
       },
       "language": {

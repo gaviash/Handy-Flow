@@ -1796,12 +1796,49 @@ fn same_keys(binding: &str) -> Vec<String> {
             match key {
                 "control" => "ctrl".to_string(),
                 "option" | "opt" => "alt".to_string(),
+                "esc" => "escape".to_string(),
                 key => key.to_string(),
             }
         })
         .collect();
     keys.sort();
     keys
+}
+
+/// What already answers to `keys`, other than `id`. The left and the right key
+/// are two keys; one without a side is both. `works` tells the keys the
+/// keyboard engine can catch: others, kept from another engine, take nothing.
+/// Nor does the rewrite while it is off.
+pub fn binding_in_use(
+    settings: &AppSettings,
+    id: &str,
+    keys: &str,
+    works: impl Fn(&str) -> bool,
+) -> Option<String> {
+    let sides = |keys: &str| {
+        let keys = keys.to_lowercase();
+        ["_left", "_right"].map(|side| {
+            let mut held: Vec<String> = keys
+                .split('+')
+                .filter_map(|k| k.trim().strip_suffix(side))
+                .flat_map(same_keys)
+                .collect();
+            held.sort();
+            held
+        })
+    };
+    let ([left, right], wanted) = (sides(keys), same_keys(keys));
+    let apart = |one: &[String], other: &[String]| one.iter().any(|k| other.contains(k));
+    settings
+        .bindings
+        .values()
+        .filter(|b| b.id != id && !b.current_binding.trim().is_empty() && works(&b.current_binding))
+        .filter(|b| settings.post_process_enabled || b.id != "transcribe_with_post_process")
+        .find(|b| {
+            let [l, r] = sides(&b.current_binding);
+            same_keys(&b.current_binding) == wanted && !apart(&left, &r) && !apart(&right, &l)
+        })
+        .map(|b| b.id.clone())
 }
 
 /// Shortcuts newer than these settings. One whose keys the user already gave
@@ -3189,6 +3226,48 @@ mod tests {
         let out = format!("{:?}", map);
         assert!(!out.contains("secret"));
         assert!(out.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn keys_given_to_one_shortcut_are_refused_to_another() {
+        let mut s = get_default_settings();
+        s.bindings.get_mut("transcribe").unwrap().current_binding =
+            "ctrl_left+shift_left+space".into();
+        let taken = |id: &str, keys: &str| binding_in_use(&s, id, keys, |_| true);
+        for keys in [
+            "ctrl_left+shift_left+space",
+            "Shift+Ctrl+Space",
+            "shift_left+control+space",
+        ] {
+            assert_eq!(
+                taken("weaver", keys).as_deref(),
+                Some("transcribe"),
+                "{keys}"
+            );
+        }
+        // Its own keys, the other side's, others, and those of nobody.
+        assert_eq!(taken("transcribe", "ctrl_left+shift_left+space"), None);
+        assert_eq!(taken("weaver", "ctrl_right+shift_left+space"), None);
+        assert_eq!(taken("weaver", "ctrl_left+shift_left+w"), None);
+        assert_eq!(taken("weaver", "ctrl_left+shift_left+alt+space"), None);
+        assert_eq!(taken("weaver", ""), None);
+        // Codex: keys the present engine can't catch take nothing.
+        assert_eq!(
+            binding_in_use(&s, "weaver", "ctrl+shift+space", |k| !k.contains("_left")),
+            None
+        );
+        // As each recorder writes it.
+        assert_eq!(taken("weaver", "esc").as_deref(), Some("cancel"));
+        assert_eq!(taken("weaver", "Escape").as_deref(), Some("cancel"));
+        // Codex: the rewrite, once off, frees its keys; back on, it has them.
+        let keys = s.bindings["transcribe_with_post_process"]
+            .current_binding
+            .clone();
+        for (on, owner) in [(true, Some("transcribe_with_post_process")), (false, None)] {
+            s.post_process_enabled = on;
+            let taken = binding_in_use(&s, "transcribe", &keys, |_| true);
+            assert_eq!(taken.as_deref(), owner, "rewrite on: {on}");
+        }
     }
 
     #[test]

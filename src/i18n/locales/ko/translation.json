@@ -527,7 +527,8 @@
           }
         },
         "errors": {
-          "set": "단축키 설정 실패: {{error}}"
+          "set": "단축키 설정 실패: {{error}}",
+          "inUse": "These keys already belong to \"{{name}}\". Choose others."
         }
       },
       "language": {

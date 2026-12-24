@@ -335,7 +335,8 @@ impl HistoryManager {
 
     /// Plan 11: a request to Weaver and its draft. Named as a source, so it
     /// is no dictation: not counted, not an example of style, not the "last
-    /// dictation"; but it leaves with the retention, unlike a file.
+    /// dictation"; but it leaves with the retention, unlike a file. The next
+    /// dictation applies it: a draft alone never has a dictation deleted.
     pub fn save_weaver(&self, request: String, draft: String, app: String) -> Result<HistoryEntry> {
         let now = Utc::now();
         self.insert_entry(
@@ -389,38 +390,7 @@ impl HistoryManager {
     fn insert_entry(&self, mut entry: HistoryEntry, private: bool) -> Result<HistoryEntry> {
         entry.title = self.format_timestamp_title(entry.timestamp);
 
-        let conn = self.get_connection()?;
-        conn.execute(
-            "INSERT INTO transcription_history (
-                file_name,
-                timestamp,
-                saved,
-                title,
-                transcription_text,
-                post_processed_text,
-                post_process_prompt,
-                post_process_requested,
-                source_name,
-                language,
-                language_source,
-                private
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            params![
-                &entry.file_name,
-                entry.timestamp,
-                entry.saved,
-                &entry.title,
-                &entry.transcription_text,
-                &entry.post_processed_text,
-                &entry.post_process_prompt,
-                entry.post_process_requested,
-                &entry.source_name,
-                &entry.language,
-                entry.language_source.map(LanguageSource::as_str),
-                private,
-            ],
-        )?;
-        entry.id = conn.last_insert_rowid();
+        entry.id = insert_on(&self.get_connection()?, &entry, private)?;
 
         debug!("Saved history entry with id {}", entry.id);
 
@@ -545,7 +515,65 @@ impl HistoryManager {
 }
 
 /// The source of Weaver's entries.
+/// To tell a draft from a file, which may bear any name, look at `file_name`:
+/// only drafts have "weaver-".
 const WEAVER: &str = "Weaver";
+
+fn insert_on(conn: &Connection, entry: &HistoryEntry, private: bool) -> Result<i64> {
+    conn.execute(
+        "INSERT INTO transcription_history (
+            file_name,
+            timestamp,
+            saved,
+            title,
+            transcription_text,
+            post_processed_text,
+            post_process_prompt,
+            post_process_requested,
+            source_name,
+            language,
+            language_source,
+            private,
+            app
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![
+            &entry.file_name,
+            entry.timestamp,
+            entry.saved,
+            &entry.title,
+            &entry.transcription_text,
+            &entry.post_processed_text,
+            &entry.post_process_prompt,
+            entry.post_process_requested,
+            &entry.source_name,
+            &entry.language,
+            entry.language_source.map(LanguageSource::as_str),
+            private,
+            &entry.app,
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Unsaved dictations past the newest `limit`, and Weaver drafts past theirs:
+/// a draft never pushes a dictation out. Transcribed files are only ever
+/// deleted explicitly, and don't count toward the limit.
+fn beyond_limit(conn: &Connection, limit: usize) -> Result<Vec<(i64, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, file_name FROM (
+            SELECT id, file_name, ROW_NUMBER() OVER (
+                PARTITION BY source_name ORDER BY timestamp DESC, id DESC
+            ) AS rank
+            FROM transcription_history
+            WHERE saved = 0 AND (source_name IS NULL OR file_name LIKE 'weaver-%')
+        ) WHERE rank > ?1",
+    )?;
+    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+    let rows = stmt.query_map(params![limit], |row| {
+        Ok((row.get("id")?, row.get("file_name")?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
 
 /// A past dictation as the rewrite and the recall see it.
 #[derive(Debug, Clone, PartialEq)]
@@ -721,32 +749,11 @@ impl HistoryManager {
     }
 
     fn cleanup_by_count(&self, limit: usize) -> Result<()> {
-        let conn = self.get_connection()?;
-
-        // Unsaved dictations, newest first. Transcribed files are only ever
-        // deleted explicitly, and don't count toward the limit.
-        let mut stmt = conn.prepare(
-            "SELECT id, file_name FROM transcription_history WHERE saved = 0 AND source_name IS NULL ORDER BY timestamp DESC"
-        )?;
-
-        let rows = stmt.query_map([], |row| {
-            Ok((row.get::<_, i64>("id")?, row.get::<_, String>("file_name")?))
-        })?;
-
-        let mut entries: Vec<(i64, String)> = Vec::new();
-        for row in rows {
-            entries.push(row?);
+        let entries = beyond_limit(&self.get_connection()?, limit)?;
+        let deleted_count = self.delete_entries_and_files(&entries)?;
+        if deleted_count > 0 {
+            debug!("Cleaned up {} old history entries by count", deleted_count);
         }
-
-        if entries.len() > limit {
-            let entries_to_delete = &entries[limit..];
-            let deleted_count = self.delete_entries_and_files(entries_to_delete)?;
-
-            if deleted_count > 0 {
-                debug!("Cleaned up {} old history entries by count", deleted_count);
-            }
-        }
-
         Ok(())
     }
 
@@ -769,7 +776,7 @@ impl HistoryManager {
         // Unsaved dictations older than the cutoff; transcribed files are only
         // ever deleted explicitly.
         let mut stmt = conn.prepare(
-            "SELECT id, file_name FROM transcription_history WHERE saved = 0 AND (source_name IS NULL OR source_name = 'Weaver') AND timestamp < ?1",
+            "SELECT id, file_name FROM transcription_history WHERE saved = 0 AND (source_name IS NULL OR file_name LIKE 'weaver-%') AND timestamp < ?1",
         )?;
 
         let rows = stmt.query_map(params![cutoff_timestamp], |row| {
@@ -1262,6 +1269,62 @@ mod tests {
         assert_eq!(stats_on(&conn).unwrap().0, 1, "not counted");
         let last = HistoryManager::get_latest_completed_entry_with_conn(&conn);
         assert_eq!(last.unwrap().unwrap().transcription_text, "ma dictée");
+    }
+
+    #[test]
+    fn a_weaver_draft_keeps_its_app_and_leaves_with_the_limit() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        HistoryManager::apply_migrations(&mut conn).expect("migrate");
+        let add = |name: &str, timestamp: i64, source: Option<&str>, saved: bool| {
+            let entry = HistoryEntry {
+                id: 0,
+                file_name: format!("{name}-{timestamp}"),
+                timestamp,
+                saved,
+                title: String::new(),
+                transcription_text: "dis oui".into(),
+                post_processed_text: None,
+                post_process_prompt: None,
+                post_process_requested: false,
+                source_name: source.map(str::to_string),
+                language: None,
+                language_source: None,
+                app: source.map(|_| "Gmail".to_string()),
+                learning_end: None,
+            };
+            insert_on(&conn, &entry, false).unwrap()
+        };
+        let old_draft = add("weaver", 1, Some(WEAVER), false);
+        let old_dictation = add("handy", 2, None, false);
+        let new_dictation = add("handy", 3, None, false);
+        let starred = add("weaver", 4, Some(WEAVER), true);
+        // Codex: a recording dropped in, whose name happens to be "Weaver".
+        let file = add("handy-file", 5, Some(WEAVER), false);
+        let new_draft = add("weaver", 6, Some(WEAVER), false);
+
+        let app = |id: i64| -> Option<String> {
+            conn.query_row(
+                "SELECT app FROM transcription_history WHERE id = ?1",
+                params![id],
+                |row| row.get(0),
+            )
+            .unwrap()
+        };
+        let mut gone: Vec<i64> = beyond_limit(&conn, 1)
+            .unwrap()
+            .iter()
+            .map(|e| e.0)
+            .collect();
+        gone.sort();
+        // One of each stays: drafts never push a dictation out.
+        assert_eq!(
+            (gone, app(new_draft).as_deref(), app(new_dictation)),
+            (vec![old_draft, old_dictation], Some("Gmail"), None)
+        );
+        for limit in [2, usize::MAX] {
+            let gone = beyond_limit(&conn, limit).unwrap();
+            assert!(gone.is_empty(), "{limit}: {starred} {file}");
+        }
     }
 
     #[test]

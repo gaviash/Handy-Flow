@@ -15,6 +15,10 @@ pub enum Kind {
     Text,
     Link,
     ListItem,
+    /// A table's row, or a grid's.
+    Row,
+    /// A table's cell; a grid's is a `Group`.
+    Cell,
     Group,
     Button,
     /// A field someone types in.
@@ -244,6 +248,8 @@ impl<'a, N: Node> Walk<'a, N> {
         let heading = self.heading.is_some_and(|h| h.matches(n));
         let before = out.len();
         let mut leaf = true;
+        // Where the texts of each cell of a row end.
+        let mut cells = Vec::new();
         if !heading {
             let mut child = if backward {
                 n.last_child()
@@ -253,15 +259,43 @@ impl<'a, N: Node> Walk<'a, N> {
             leaf = child.is_none();
             while let Some(c) = child {
                 self.texts(&c, backward, depth - 1, out);
+                if kind == Kind::Row && c.kind() == Kind::Cell {
+                    cells.push(out.len());
+                }
                 if !self.complete {
                     break;
                 }
                 child = if backward { c.prev() } else { c.next() };
             }
         }
+        // One cell alone is no table: messages are laid out so.
+        if cells.len() > 1 {
+            let mut from = before;
+            let mut row = Vec::new();
+            for to in cells {
+                let mut cell: Vec<&str> = out[from..to].iter().map(|(t, _)| t.as_str()).collect();
+                if backward {
+                    cell.reverse();
+                }
+                row.push(cell.join(" "));
+                from = to;
+            }
+            if backward {
+                row.reverse();
+            }
+            let said = from > before;
+            // What sits between the cells, if anything, stays after them.
+            let rest = out.split_off(from);
+            out.truncate(before);
+            if said {
+                out.push((row.join(" | "), false));
+            }
+            out.extend(rest);
+            return;
+        }
         let named = match kind {
             Kind::Text => out.len() == before,
-            Kind::Link | Kind::ListItem => leaf,
+            Kind::Link | Kind::ListItem | Kind::Cell => leaf,
             _ => false,
         };
         if heading || named {
@@ -1456,6 +1490,70 @@ mod tests {
         ] {
             assert_eq!(redact_thread(said), sent);
         }
+    }
+
+    /// Gavri, 24/12: the table of a mail was not in what Weaver read. Chrome
+    /// keeps a cell's text in its name, with nothing inside.
+    #[test]
+    fn a_table_is_read_row_by_row() {
+        let cell = |s: &str| el(Kind::Cell, s);
+        let row = |cells| el(Kind::Row, "never the row's own name").with(cells);
+        let page = |around: fn(Spec) -> Vec<Spec>| {
+            let table = group(vec![
+                row(vec![cell("Étape"), cell("Qui"), cell("Notes")]),
+                row(vec![
+                    cell("").with(vec![text("Devis"), el(Kind::Link, "traiteur")]),
+                    cell(""),
+                    cell("Fini"),
+                ]),
+                row(vec![cell(""), cell("")]),
+            ]);
+            doc(vec![group(around(table))])
+        };
+        let expected = "Suite\nÉtape | Qui | Notes\nDevis traiteur |  | Fini\nVoilà";
+        // Above the field, read upwards, and below it.
+        for (above, d) in [
+            (
+                true,
+                page(|t| vec![text("Suite"), t, text("Voilà"), field()]),
+            ),
+            (
+                false,
+                page(|t| vec![field(), text("Suite"), t, text("Voilà")]),
+            ),
+        ] {
+            let c = zone(&d, "").expect("a zone");
+            assert_eq!(c.origin, Origin::Zone { above });
+            assert_eq!(c.messages[0].text, expected);
+        }
+    }
+
+    /// Codex: Gmail's inbox is a grid, its rows are other conversations.
+    #[test]
+    fn a_grid_of_other_messages_is_not_read_as_a_table() {
+        let row = |who: &str, what: &str| {
+            el(Kind::Row, "tout").with(vec![el(Kind::Group, who), el(Kind::Group, what)])
+        };
+        let d = doc(vec![group(vec![
+            group(vec![row("Paul", "Salaire"), row("Ada", "Devis")]),
+            el(Kind::Row, "une ligne sans case"),
+            field(),
+        ])]);
+        assert_eq!(zone(&d, ""), None);
+    }
+
+    /// WhatsApp lays its messages out as rows of one cell each.
+    #[test]
+    fn a_message_laid_out_as_a_cell_keeps_its_lines() {
+        let bubble =
+            |lines: Vec<Spec>| el(Kind::Row, "tout").with(vec![el(Kind::Cell, "tout").with(lines)]);
+        let d = doc(vec![group(vec![
+            bubble(vec![text("Paul"), text("On se voit jeudi ?")]),
+            bubble(vec![text("Ada"), text("Oui.")]),
+            field(),
+        ])]);
+        let c = zone(&d, "").expect("a zone");
+        assert_eq!(c.messages[0].text, "Paul\nOn se voit jeudi ?\nAda\nOui.");
     }
 
     // Codex, lot 1.

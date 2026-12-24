@@ -46,7 +46,8 @@ interface SettingsStore {
   refreshAudioDevices: () => Promise<void>;
   refreshOutputDevices: () => Promise<void>;
   updateBinding: (id: string, binding: string) => Promise<void>;
-  resetBinding: (id: string) => Promise<void>;
+  /** Resolves to why it was refused, if it was. */
+  resetBinding: (id: string) => Promise<string | undefined>;
   getSetting: <K extends keyof Settings>(key: K) => Settings[K] | undefined;
   isUpdatingKey: (key: string) => boolean;
   playTestSound: (soundType: "start" | "stop") => Promise<void>;
@@ -527,7 +528,7 @@ export const useSettingsStore = create<SettingsStore>()(
         console.error(`Failed to update binding ${id}:`, error);
 
         // Rollback on error
-        if (originalBinding && get().settings) {
+        if (originalBinding !== undefined && get().settings) {
           set((state) => ({
             settings: state.settings
               ? {
@@ -559,10 +560,13 @@ export const useSettingsStore = create<SettingsStore>()(
       setUpdating(updateKey, true);
 
       try {
-        await commands.resetBinding(id);
+        const result = await commands.resetBinding(id);
         await refreshSettings();
+        if (result.status === "error") return result.error;
+        if (!result.data.success) return result.data.error ?? "failed";
       } catch (error) {
         console.error(`Failed to reset binding ${id}:`, error);
+        return String(error);
       } finally {
         setUpdating(updateKey, false);
       }

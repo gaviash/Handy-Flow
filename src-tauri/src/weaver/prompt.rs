@@ -62,16 +62,20 @@ pub struct Ask<'a> {
 /// before and after the cursor; the screen.
 const LAST: usize = 6_000;
 const EARLIER: usize = 10_000;
-const BEFORE: usize = 8_000;
-const AFTER: usize = 3_000;
+const BEFORE: usize = 5_500;
+const AFTER: usize = 1_500;
 const SCREEN: usize = 9_000;
 
-/// Cuts the oldest messages first, the last one only beyond `last`.
+/// Cuts the oldest messages first, the last one only beyond `last` and the
+/// room the others leave.
 pub fn fit(mut c: Conversation, last: usize, earlier: usize) -> Conversation {
+    let size = |s: &str| s.chars().count();
+    let all: usize = c.messages.iter().map(|m| size(&m.text)).sum();
     let Some(newest) = c.messages.last_mut() else {
         return c;
     };
-    let size = |s: &str| s.chars().count();
+    let others = all - size(&newest.text);
+    let last = last + earlier.saturating_sub(others);
     let whole = size(&newest.text);
     newest.text = match c.origin {
         Origin::Recipe => match whole > last {
@@ -79,8 +83,8 @@ pub fn fit(mut c: Conversation, last: usize, earlier: usize) -> Conversation {
             true => head_and_tail(&newest.text, last * 2 / 3, last / 3 - 5),
             false => std::mem::take(&mut newest.text),
         },
-        Origin::Zone { above: true } => tail(&newest.text, last + earlier),
-        Origin::Zone { above: false } => head(&newest.text, last + earlier),
+        Origin::Zone { above: true } => tail(&newest.text, last),
+        Origin::Zone { above: false } => head(&newest.text, last),
     };
     c.complete &= size(&newest.text) == whole;
     let mut left = earlier;
@@ -350,8 +354,14 @@ mod tests {
             3_000,
             3_000,
         );
-        assert!(long.messages[1].text.chars().count() <= 3_010);
+        assert!(long.messages[1].text.chars().count() <= 6_000);
         assert_eq!(long.messages[0].text, "vieux");
+        // The room the others leave is its own: nothing cut without need.
+        let alone = thread(vec![
+            msg("A", Who::Other, "vieux"),
+            msg("B", Who::Other, &"mot ".repeat(1_490)),
+        ]);
+        assert_eq!(fit(alone.clone(), 3_000, 3_000), alone);
     }
 
     #[test]
@@ -523,13 +533,14 @@ mod tests {
             thread(vec![
                 msg("A", Who::Other, "un"),
                 msg("B", Who::Other, "deux"),
-                msg("C", Who::Other, &"x".repeat(3_001)),
+                msg("C", Who::Other, &"x".repeat(6_001)),
             ]),
             3_000,
             3_000,
         );
         assert_eq!(c.messages.len(), 3);
-        assert!(c.messages[2].text.chars().count() <= 3_000);
+        let all: usize = c.messages.iter().map(|m| m.text.chars().count()).sum();
+        assert!((5_900..=6_000).contains(&all), "{all}");
         assert!(!c.complete);
     }
 

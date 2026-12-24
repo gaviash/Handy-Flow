@@ -48,7 +48,8 @@ export const PostProcessingSettings: React.FC<{
   onShowModels?: () => void;
 }> = ({ onShowModels }) => {
   const { t } = useTranslation();
-  const { getSetting, updateSetting, isUpdating } = useSettings();
+  const { getSetting, updateSetting, isUpdating, refreshSettings } =
+    useSettings();
   const osType = useOsType();
   const sub = useSubPage<Topic>();
   const statuses = useFeatureStatuses();
@@ -100,7 +101,11 @@ export const PostProcessingSettings: React.FC<{
         </div>
         <Switch
           checked={enabled}
-          onChange={(on) => updateSetting("post_process_enabled", on)}
+          onChange={async (on) => {
+            await updateSetting("post_process_enabled", on);
+            // Back on, it may have lost its keys to another shortcut.
+            await refreshSettings();
+          }}
           disabled={isUpdating("post_process_enabled")}
           ariaLabel={t("settings.debug.postProcessingToggle.label")}
         />

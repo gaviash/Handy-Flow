@@ -28,6 +28,59 @@ test("Weaver has a page of its own, no longer among the transformations", async 
   await expect(page.getByRole("textbox", { name: /^About me/ })).toHaveCount(0);
 });
 
+test("keys of another shortcut are refused, with its name", async ({
+  page,
+}) => {
+  await open(page, {
+    settings: { keyboard_implementation: "tauri" },
+    errors: { change_binding: "in_use:transcribe" },
+  });
+  await page.getByText("Ctrl + Alt + W").click();
+  await page.keyboard.press("Control+Shift+Space");
+  await expect(
+    page.getByText(/These keys already belong to/).first(),
+  ).toBeVisible();
+  await expect(page.getByText("Ctrl + Alt + W")).toBeVisible();
+});
+
+test("a refused shortcut leaves a transformation without keys", async ({
+  page,
+}) => {
+  await open(page, {
+    settings: {
+      keyboard_implementation: "tauri",
+      transforms: [{ name: "Plus court", instruction: "Make it shorter." }],
+    },
+    errors: { change_binding: "in_use:transcribe" },
+  });
+  await page
+    .getByRole("button", { name: "Transformations", exact: true })
+    .click();
+  await page.getByRole("button", { name: /Plus court/ }).click();
+  const keys = page.getByRole("button", {
+    name: "Transformation 1",
+    exact: true,
+  });
+  const before = await keys.innerText();
+  await keys.click();
+  await page.keyboard.press("Control+Shift+K");
+  await expect(
+    page.getByText(/These keys already belong to/).first(),
+  ).toBeVisible();
+  await expect(keys).toHaveText(before);
+});
+
+test("a reset to keys in use says so too", async ({ page }) => {
+  await open(page, { errors: { reset_binding: "in_use:transcribe" } });
+  await page
+    .getByRole("button", { name: /^Reset/ })
+    .first()
+    .click();
+  await expect(
+    page.getByText(/These keys already belong to/).first(),
+  ).toBeVisible();
+});
+
 test("without a model, the page leads to Models", async ({ page }) => {
   await open(page);
   await page.getByRole("button", { name: "Open Models" }).click();

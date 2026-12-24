@@ -33,6 +33,20 @@ impl Node for Element {
             UIA_TextControlTypeId => Kind::Text,
             UIA_HyperlinkControlTypeId => Kind::Link,
             UIA_ListItemControlTypeId => Kind::ListItem,
+            // Chrome gives the cells of a table and of a grid the same role. A
+            // grid's can be selected: a list to pick from, as Gmail's inbox,
+            // where each row is another conversation.
+            UIA_DataItemControlTypeId if self.role() == "row" => Kind::Row,
+            UIA_DataItemControlTypeId => {
+                let picked = unsafe {
+                    self.el
+                        .GetCurrentPropertyValue(UIA_IsSelectionItemPatternAvailablePropertyId)
+                };
+                match picked.and_then(|v| bool::try_from(&v)) {
+                    Ok(false) => Kind::Cell,
+                    _ => Kind::Group,
+                }
+            }
             UIA_EditControlTypeId | UIA_ComboBoxControlTypeId => Kind::Edit,
             UIA_DocumentControlTypeId => return Kind::Document,
             UIA_ButtonControlTypeId
@@ -156,6 +170,19 @@ mod tests {
         CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
     };
 
+    /// How the page's tables name themselves.
+    fn roles(field: &Element) {
+        fn show(e: &Element) {
+            println!("ROLE {:?} [{}] {:?}", e.role(), e.name(), e.kind());
+            let mut child = e.first_child();
+            while let Some(c) = child {
+                show(&c);
+                child = c.next();
+            }
+        }
+        show(&field.parent().unwrap());
+    }
+
     /// Real check, on invented pages only: `scripts/uia-desk.py` runs it on a
     /// Windows desktop of its own, with a Chrome of its own.
     #[test]
@@ -192,6 +219,13 @@ mod tests {
                 let site = unsafe { super::super::windows::page_site(&a, &field) };
                 println!("SITE {site:?} in {:?}", started.elapsed());
                 assert_eq!(site, std::env::var("UIA_SITE").ok());
+                if std::env::var("UIA_ROLES").is_ok() {
+                    roles(&Element {
+                        a: a.clone(),
+                        walker: unsafe { a.ControlViewWalker() }.unwrap(),
+                        el: field.clone(),
+                    });
+                }
                 for _ in 0..2 {
                     let started = Instant::now();
                     let c = read(&a, &field, "", recipe, &BUILT_IN.mine, &me, &LIMITS);

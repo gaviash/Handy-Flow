@@ -23,7 +23,7 @@ const SIZE: (f64, f64) = (552.0, 452.0);
 /// How long Tab and Escape belong to a draft nobody pastes.
 const HELD: Duration = Duration::from_secs(120);
 /// Characters read on each side of the cursor.
-const FIELD_CHARS: i32 = 10_000;
+const FIELD_CHARS: i32 = 7_000;
 /// More than a dictation gets: it is read while the user speaks.
 const LIMITS: Limits = Limits {
     nodes: 5_000,

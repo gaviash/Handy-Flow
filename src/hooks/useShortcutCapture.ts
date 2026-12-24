@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { notify } from "@/stores/noticeStore";
 import { commands } from "@/bindings";
@@ -19,6 +20,19 @@ interface HandyKeysEvent {
   is_key_down: boolean;
   hotkey_string: string;
 }
+
+/** Says why a shortcut was refused. */
+export const notifyRefusal = (t: TFunction, error: string) => {
+  // From change_binding: another shortcut answers to these keys.
+  const owner = /in_use:(\w+)/.exec(error)?.[1];
+  notify({
+    title: owner
+      ? t("settings.general.shortcut.errors.inUse", {
+          name: t(`settings.general.shortcut.bindings.${owner}.name`),
+        })
+      : t("settings.general.shortcut.errors.set", { error }),
+  });
+};
 
 /**
  * Records a new binding via handy-keys events, or this window's key events
@@ -73,11 +87,7 @@ export const useShortcutCapture = (
         if (!inert) await updateBinding(bindingId, binding);
       } catch (error) {
         console.error("Failed to change binding:", error);
-        notify({
-          title: t("settings.general.shortcut.errors.set", {
-            error: String(error),
-          }),
-        });
+        notifyRefusal(t, String(error));
       }
       await finish();
     },

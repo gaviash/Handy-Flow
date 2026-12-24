@@ -527,7 +527,8 @@
           }
         },
         "errors": {
-          "set": "Échec de la définition du raccourci : {{error}}"
+          "set": "Échec de la définition du raccourci : {{error}}",
+          "inUse": "Ces touches sont déjà prises par « {{name}} ». Choisissez-en d'autres."
         }
       },
       "language": {

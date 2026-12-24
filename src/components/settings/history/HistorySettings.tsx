@@ -611,6 +611,8 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
       ? entry.post_processed_text
       : entry.transcription_text;
   const hasTranscription = displayedText.trim().length > 0;
+  // A Weaver draft, as history.rs names it, has no recording.
+  const hasAudio = !entry.file_name.startsWith("weaver-");
   // What the rewrite removed and added; null when too reworded to compare.
   const changes = useMemo(
     () =>
@@ -811,7 +813,7 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
       </div>
       <div className="flex justify-between items-center gap-3">
         <div className="flex flex-wrap items-center gap-2 min-w-0 text-xs text-ink-3">
-          <AudioPlayer onLoadRequest={handleLoadAudio} />
+          {hasAudio && <AudioPlayer onLoadRequest={handleLoadAudio} />}
           <p className="shrink-0 tabular-nums">{formattedDate}</p>
           {entry.app && (
             <span className="truncate" title={entry.app}>
@@ -829,7 +831,9 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
               className="flex items-center gap-1 min-w-0 text-sm text-ink-3"
               title={entry.source_name}
             >
-              <FileAudio width={14} height={14} className="shrink-0" />
+              {hasAudio && (
+                <FileAudio width={14} height={14} className="shrink-0" />
+              )}
               <span className="truncate">{entry.source_name}</span>
             </span>
           )}
@@ -861,12 +865,14 @@ const HistoryEntryComponent: React.FC<HistoryEntryProps> = ({
                 <X width={16} height={16} />
               </IconButton>
             ) : (
-              <IconButton
-                onClick={() => retryTranscription(entry.id)}
-                title={t("settings.history.retranscribe")}
-              >
-                <RotateCcw width={16} height={16} />
-              </IconButton>
+              hasAudio && (
+                <IconButton
+                  onClick={() => retryTranscription(entry.id)}
+                  title={t("settings.history.retranscribe")}
+                >
+                  <RotateCcw width={16} height={16} />
+                </IconButton>
+              )
             )}
             <IconButton
               onClick={handleDeleteEntry}
