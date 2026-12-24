@@ -172,7 +172,13 @@ pub fn message(a: &Ask) -> String {
         );
     }
     let around = a.field.map_or(String::new(), |f| {
-        let (before, after) = (tail(&safe(&f.before), 1_500), head(&safe(&f.after), 500));
+        let (before, after) = (safe(&f.before), safe(&f.after));
+        // A secret may lie on both sides of the cursor: then it goes unmarked.
+        let whole = safe(&format!("{}{}", f.before, f.after));
+        if whole != format!("{before}{after}") {
+            return tail(&whole, 2_000);
+        }
+        let (before, after) = (tail(&before, 1_500), head(&after, 500));
         if before.trim().is_empty() && after.trim().is_empty() {
             return String::new();
         }
@@ -461,6 +467,17 @@ mod tests {
         };
         assert!(!message(&Ask {
             field: Some(&field),
+            ..ask("x")
+        })
+        .contains("482913"));
+        let split = Field {
+            before: "code : ".into(),
+            after: "482913".into(),
+            caret_known: true,
+            ..Default::default()
+        };
+        assert!(!message(&Ask {
+            field: Some(&split),
             ..ask("x")
         })
         .contains("482913"));

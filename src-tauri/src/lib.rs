@@ -36,6 +36,7 @@ mod paste_tx;
 pub mod portable;
 #[cfg(target_os = "linux")]
 mod primary_selection;
+mod profile;
 mod providers;
 mod recall;
 mod secure_input;

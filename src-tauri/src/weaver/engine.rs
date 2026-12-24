@@ -46,8 +46,10 @@ pub enum Event {
     /// The shortcut: a new request, or a change to the draft shown.
     Press,
     Released,
-    Heard,
-    Refused(Reason),
+    /// The request of this turn is understood. A turn cancelled meanwhile
+    /// speaks to nobody.
+    Heard(u32),
+    Refused(u32, Reason),
     Text(Call, String),
     /// The model ended its answer normally.
     End(Call),
@@ -74,6 +76,8 @@ pub enum Effect {
 /// Silence allowed once a text has started, and the whole answer's time.
 const SILENCE: Duration = Duration::from_secs(8);
 const TOTAL: Duration = Duration::from_secs(90);
+/// A model may think, saying nothing, this long.
+const THINKING: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct Engine {
@@ -83,6 +87,8 @@ pub struct Engine {
     pub first: Duration,
     call: Call,
     stream: String,
+    /// The last sign of life of the call, when it was made, and the turn.
+    alive: Instant,
     asked: Instant,
     heard: Instant,
 }
@@ -98,6 +104,7 @@ impl Engine {
                 model: Model::Main,
             },
             stream: String::new(),
+            alive: now,
             asked: now,
             heard: now,
         }
@@ -105,8 +112,14 @@ impl Engine {
 
     pub fn step(&mut self, event: Event, now: Instant) -> Vec<Effect> {
         use Phase::*;
+        // Past its time a turn is over, whatever comes next.
+        let late = self.phase == Writing && now >= self.heard + TOTAL;
+        if late && matches!(event, Event::Text(..) | Event::End(_) | Event::Tick) {
+            self.phase = Failed(self.unfinished());
+            return vec![Effect::Stop];
+        }
         match (self.phase, event) {
-            (Listening | Reading, Event::Press | Event::DictationStarted) => vec![],
+            (Listening | Reading, Event::Press) | (Listening, Event::DictationStarted) => vec![],
             (_, Event::Press) => {
                 let stop = self.stop();
                 self.turn(Model::Main);
@@ -118,16 +131,16 @@ impl Engine {
                 self.phase = Reading;
                 vec![]
             }
-            (Reading, Event::Heard) => {
+            (Reading, Event::Heard(turn)) if turn == self.call.turn => {
                 self.heard = now;
                 self.ask(now)
             }
-            (Reading, Event::Refused(why)) => {
+            (Reading, Event::Refused(turn, why)) if turn == self.call.turn => {
                 self.phase = Failed(why);
                 vec![]
             }
             (Writing, Event::Text(call, text)) if call == self.call => {
-                self.asked = now;
+                self.alive = now;
                 self.stream.push_str(&text);
                 self.reply = parse(&self.stream);
                 vec![]
@@ -149,17 +162,11 @@ impl Engine {
             (Writing, Event::Broken(call, why)) if call == self.call => self.fail(why, now),
             (Writing, Event::Tick) => {
                 let quiet = if self.shown() { SILENCE } else { self.first };
-                if now < self.asked + quiet && now < self.heard + TOTAL {
+                let thinking = !self.shown() && now < self.asked + THINKING;
+                if now < self.alive + quiet && (self.shown() || thinking) {
                     return vec![];
                 }
-                self.fail(
-                    if self.shown() {
-                        Reason::Cut
-                    } else {
-                        Reason::Provider
-                    },
-                    now,
-                )
+                self.fail(self.unfinished(), now)
             }
             (Failed(Reason::Provider | Reason::Cut | Reason::NoText), Event::Retry) => {
                 self.turn(Model::Spare);
@@ -176,6 +183,18 @@ impl Engine {
                 stop
             }
             _ => vec![],
+        }
+    }
+
+    pub fn turn_now(&self) -> u32 {
+        self.call.turn
+    }
+
+    fn unfinished(&self) -> Reason {
+        if self.shown() {
+            Reason::Cut
+        } else {
+            Reason::Provider
         }
     }
 
@@ -202,6 +221,7 @@ impl Engine {
     fn ask(&mut self, now: Instant) -> Vec<Effect> {
         self.phase = Phase::Writing;
         self.asked = now;
+        self.alive = now;
         self.stream.clear();
         self.reply = Reply::default();
         vec![Effect::Ask(self.call)]
@@ -262,7 +282,7 @@ mod tests {
                 turn: 1,
                 model: Model::Main,
             };
-            assert_eq!(r.go(Event::Heard), vec![Effect::Ask(main)]);
+            assert_eq!(r.go(Event::Heard(1)), vec![Effect::Ask(main)]);
             assert_eq!(r.e.phase, Phase::Writing);
             (r, main)
         }
@@ -382,8 +402,11 @@ mod tests {
     #[test]
     fn a_refusal_sends_nothing() {
         for (event, from) in [
-            (Event::Refused(Reason::Private), Reason::Private),
-            (Event::Refused(Reason::NothingHeard), Reason::NothingHeard),
+            (Event::Refused(1, Reason::Private), Reason::Private),
+            (
+                Event::Refused(1, Reason::NothingHeard),
+                Reason::NothingHeard,
+            ),
         ] {
             let mut r = Run::new();
             r.go(Event::Press);
@@ -406,6 +429,49 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_cancelled_turn_never_speaks_for_the_next() {
+        let mut r = Run::new();
+        r.go(Event::Press);
+        r.go(Event::Released);
+        r.go(Event::Escape);
+        r.go(Event::Press);
+        r.go(Event::Released);
+        assert_eq!(r.go(Event::Heard(1)), vec![]);
+        assert_eq!(r.go(Event::Refused(1, Reason::Private)), vec![]);
+        assert_eq!(r.e.phase, Phase::Reading);
+        assert_eq!(r.go(Event::Heard(2)).len(), 1);
+    }
+
+    #[test]
+    fn a_dictation_started_while_reading_closes_weaver() {
+        let mut r = Run::new();
+        r.go(Event::Press);
+        r.go(Event::Released);
+        r.go(Event::DictationStarted);
+        assert_eq!(r.go(Event::Heard(1)), vec![]);
+        assert_eq!(r.e.phase, Phase::Closed);
+    }
+
+    #[test]
+    fn a_model_may_think_a_while_not_forever() {
+        let (mut r, call) = Run::writing();
+        for _ in 0..4 {
+            assert_eq!(r.wait(7), vec![]);
+            r.go(Event::Text(call, String::new()));
+        }
+        assert_eq!(r.wait(2), vec![Effect::Stop, Effect::Ask(SPARE)]);
+    }
+
+    #[test]
+    fn a_draft_too_late_is_not_ready() {
+        let (mut r, call) = Run::writing();
+        r.go(Event::Text(call, DRAFT.into()));
+        r.now += Duration::from_secs(90);
+        assert_eq!(r.go(Event::End(call)), vec![Effect::Stop]);
+        assert_eq!(r.e.phase, Phase::Failed(Reason::Cut));
+    }
+
     /// The rules of the TLA+ model, on the engine itself, over every order.
     #[test]
     fn every_order_of_events() {
@@ -416,7 +482,7 @@ mod tests {
         while let Some((engine, now, pastes)) = todo.pop_front() {
             // Time only counts while writing.
             let clock =
-                (engine.phase == Phase::Writing).then(|| (now - engine.asked, now - engine.heard));
+                (engine.phase == Phase::Writing).then(|| (now - engine.alive, now - engine.heard));
             let key = format!(
                 "{:?}|{:?}|{:?}|{pastes}|{clock:?}",
                 engine.phase, engine.reply, engine.call
@@ -430,8 +496,9 @@ mod tests {
             let mut events = vec![
                 (Event::Press, 0),
                 (Event::Released, 0),
-                (Event::Heard, 0),
-                (Event::Refused(Reason::NothingHeard), 0),
+                (Event::Heard(1), 0),
+                (Event::Heard(2), 0),
+                (Event::Refused(1, Reason::NothingHeard), 0),
                 (Event::Tick, 0),
                 (Event::Tick, 9),
                 (Event::Retry, 0),
@@ -465,9 +532,7 @@ mod tests {
                 if matches!(e.phase, Phase::Ready | Phase::Pasted) {
                     assert!(e.reply.complete, "{trace}");
                 }
-                if event == Event::DictationStarted
-                    && !matches!(engine.phase, Phase::Listening | Phase::Reading)
-                {
+                if event == Event::DictationStarted && engine.phase != Phase::Listening {
                     assert_eq!(e.phase, Phase::Closed, "{trace}");
                 }
                 if event == Event::Escape {

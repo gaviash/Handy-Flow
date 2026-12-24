@@ -911,15 +911,17 @@ struct StreamReader {
 }
 
 impl StreamReader {
-    /// The texts in these bytes; an empty one when the model only thinks.
-    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<String>, String> {
+    /// Hands over the texts in these bytes, those before an error included; an
+    /// empty one when the model only thinks.
+    fn feed(&mut self, bytes: &[u8], on_text: &mut impl FnMut(String)) -> Result<(), String> {
         self.rest.extend_from_slice(bytes);
-        let mut texts = Vec::new();
         while let Some(end) = self.rest.iter().position(|b| *b == b'\n') {
             let line: Vec<u8> = self.rest.drain(..=end).collect();
-            texts.extend(self.line(&line)?);
+            if let Some(text) = self.line(&line)? {
+                on_text(text);
+            }
         }
-        Ok(texts)
+        Ok(())
     }
 
     fn line(&mut self, line: &[u8]) -> Result<Option<String>, String> {
@@ -931,9 +933,9 @@ impl StreamReader {
             self.end.get_or_insert(StreamEnd::Done);
             return Ok(None);
         }
-        let Ok(event) = serde_json::from_str::<Value>(data) else {
-            return Ok(None);
-        };
+        // A piece lost would leave a hole in the text.
+        let event = serde_json::from_str::<Value>(data)
+            .map_err(|_| "The answer came damaged".to_string())?;
         self.event(&event)
     }
 
@@ -942,8 +944,13 @@ impl StreamReader {
             // Its message may quote the request: only the kind is told.
             let kind = [&error["code"], &error["type"]]
                 .into_iter()
-                .find(|v| v.is_string() || v.is_number())
-                .map_or("unknown".to_string(), |v| v.to_string());
+                .map(|v| v.as_str().map_or(v.to_string(), str::to_string))
+                .find(|v| {
+                    v != "null"
+                        && v.len() <= 40
+                        && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                })
+                .unwrap_or("unknown".to_string());
             return Err(format!("The answer stopped (error {kind})"));
         }
         let choice = &event["choices"][0];
@@ -1035,7 +1042,11 @@ pub async fn stream_chat(
     };
 
     // As for a rewrite: an endpoint may refuse the reasoning fields.
-    let key = format!("{}|{reasoning_level:?}", endpoint_key(provider, model));
+    // Its own memory: what a stream refuses says nothing about a rewrite.
+    let key = format!(
+        "stream|{}|{reasoning_level:?}",
+        endpoint_key(provider, model)
+    );
     let mut level = reasoning_level.filter(|_| !is_known_rejected(&key));
     let (mut call, response) = loop {
         let mut call = ChatCall::new(provider, model, level, sizes.0, sizes.1);
@@ -1044,7 +1055,7 @@ pub async fn stream_chat(
             .await
             .map_err(|e| report_reqwest_error("HTTP request failed", &e))?;
         let status = response.status();
-        if matches!(status.as_u16(), 400 | 422) && level.is_some() {
+        if matches!(status.as_u16(), 400 | 422) && level.is_some() && body(level)? != body(None)? {
             call.ended = "retry_without_reasoning";
             level = None;
             continue;
@@ -1070,9 +1081,13 @@ pub async fn stream_chat(
             call.read("unreadable");
             report_reqwest_error("The answer stopped", &e)
         })?;
-        for text in reader.feed(&chunk)? {
+        reader.feed(&chunk, &mut |text| {
             streamed = true;
             on_text(text);
+        })?;
+        // Said to be over: the connection may stay open.
+        if reader.end.is_some() {
+            break;
         }
     }
     let rest = std::mem::take(&mut reader.rest);
@@ -1808,9 +1823,8 @@ mod tests {
         let mut reader = StreamReader::default();
         let mut text = String::new();
         for chunk in chunks {
-            match reader.feed(chunk) {
-                Ok(parts) => text.extend(parts),
-                Err(e) => return (Err(e), reader.end),
+            if let Err(e) = reader.feed(chunk, &mut |t| text += &t) {
+                return (Err(e), reader.end);
             }
         }
         (Ok(text), reader.end)
@@ -1855,8 +1869,21 @@ mod tests {
     fn an_error_inside_a_stream_never_quotes_the_request() {
         for line in [&b"data: {\"error\":{\"message\":\"PRIVATE\",\"code\":429}}\n"[..], b"data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"PRIVATE\"}}\n"] {
             let error = read_all(&[line]).0.unwrap_err();
+            assert!(error.contains("429") || error.contains("overloaded_error"), "{error}");
             assert!(!error.contains("PRIVATE"), "{error}");
         }
+    }
+
+    #[test]
+    fn a_damaged_piece_is_an_error_and_the_text_before_it_stays() {
+        let mut reader = StreamReader::default();
+        let mut text = String::new();
+        let bytes = b"data: {\"choices\":[{\"delta\":{\"content\":\"Oui\"}}]}\ndata: {\"choi\ndata: {\"error\":{\"code\":\"PRIVATE text of the page\"}}\n";
+        let error = reader.feed(bytes, &mut |t| text += &t).unwrap_err();
+        assert_eq!(text, "Oui");
+        assert!(!error.contains("choi"));
+        let error = reader.feed(b"", &mut |_| {}).unwrap_err();
+        assert!(!error.contains("PRIVATE"), "{error}");
     }
 
     async fn stream(

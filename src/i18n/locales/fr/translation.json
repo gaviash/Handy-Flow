@@ -1739,5 +1739,38 @@
   },
   "expert": {
     "title": "Réglages experts"
+  },
+  "weaver": {
+    "name": "Weaver",
+    "listening": "J'écoute",
+    "reading": "Je lis ce à quoi vous répondez",
+    "writing": "J'écris",
+    "ready": "Brouillon prêt",
+    "pastedAt": "Collé à {{time}}",
+    "sentToApp": "Envoyé à l'application. Si rien n'est apparu, copiez-le.",
+    "failed": {
+      "nothing_heard": "Rien entendu. Maintenez le raccourci et recommencez.",
+      "private": "Weaver ne marche pas dans un champ mot de passe, ni dans une application ou un site exclu.",
+      "provider": "Aucun modèle n'a répondu.",
+      "cut": "Le texte s'est arrêté avant la fin. Vous pouvez le copier, pas le coller.",
+      "no_text": "Aucun texte à coller."
+    },
+    "seen": {
+      "conversation": "Conversation lue",
+      "page": "Texte de la page lu",
+      "field": "Champ lu",
+      "selection": "Sélection lue",
+      "none": "Sans contexte"
+    },
+    "unread": "Je n'ai pas pu lire la conversation. Sélectionnez-la et recommencez pour une réponse plus juste.",
+    "consent": "Envoyer la conversation affichée à {{provider}} ? Weaver répond mieux avec. Les applications et sites exclus ne sont jamais lus.",
+    "consentYes": "Envoyer",
+    "consentNo": "Ne jamais envoyer",
+    "clickField": "Brouillon prêt. Cliquez où le coller.",
+    "copy": "Copier",
+    "copied": "Copié",
+    "paste": "coller",
+    "close": "fermer",
+    "retry": "Réessayer"
   }
 }

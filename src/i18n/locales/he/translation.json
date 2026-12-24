@@ -1739,5 +1739,38 @@
   },
   "expert": {
     "title": "Expert settings"
+  },
+  "weaver": {
+    "name": "Weaver",
+    "listening": "Listening",
+    "reading": "Reading what you're answering",
+    "writing": "Writing",
+    "ready": "Draft ready",
+    "pastedAt": "Pasted at {{time}}",
+    "sentToApp": "Sent to the app. If nothing appeared, copy it.",
+    "failed": {
+      "nothing_heard": "Nothing heard. Hold the shortcut and try again.",
+      "private": "Weaver doesn't work in a password field, or in an excluded app or site.",
+      "provider": "No model answered.",
+      "cut": "The text stopped before its end. You can copy it, not paste it.",
+      "no_text": "No text to paste."
+    },
+    "seen": {
+      "conversation": "Conversation read",
+      "page": "Page text read",
+      "field": "Field read",
+      "selection": "Selection read",
+      "none": "No context"
+    },
+    "unread": "I couldn't read the conversation. Select it and ask again for a closer answer.",
+    "consent": "Send the conversation shown to {{provider}}? Weaver answers better with it. Excluded apps and sites are never read.",
+    "consentYes": "Send it",
+    "consentNo": "Never send it",
+    "clickField": "Draft ready. Click where to paste it.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "paste": "paste",
+    "close": "close",
+    "retry": "Try again"
   }
 }
