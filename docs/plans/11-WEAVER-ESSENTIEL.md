@@ -246,3 +246,5 @@ Gardé, accepté par Codex : Tab dans un autre brouillon du même onglet quand W
 **Corrigé au passage :** Handy prenait sa propre fenêtre pour un site inconnu et la faisait classer par le modèle.
 
 **Où c'est :** `context/ocr.rs`, `weaver/shell.rs` (`look`, `look_at`), `weaver/journal.rs`, `context/thread.rs` (`refusal`). Bancs : `bench-uia/ocr.py`, `bench-weaver/lab_claude.py`.
+
+**Revues Codex (six tours).** Corrigé : lieu et titre revérifiés avant et après la lecture de l'écran ; rien n'est lu sans accord ; voie de lecture propre à Weaver ; 1,5 s au plus après la parole ; journal écrit sur son propre fil. Laissé : texte d'une page exclue intégrée dans une page autorisée (déjà le cas pour toute lecture, rare) ; le champ est relu après la parole (environ 20 ms, voulu : l'utilisateur a pu taper) ; une fenêtre bloquée suspend l'OCR jusqu'à son retour.
