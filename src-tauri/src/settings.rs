@@ -1784,7 +1784,11 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
 fn same_keys(binding: &str) -> Vec<String> {
     let mut keys: Vec<String> = binding
         .split('+')
-        .map(|k| k.trim().to_lowercase().replace("control", "ctrl"))
+        .map(|k| match k.trim().to_lowercase().as_str() {
+            "control" => "ctrl".to_string(),
+            "option" => "alt".to_string(),
+            key => key.to_string(),
+        })
         .collect();
     keys.sort();
     keys
@@ -3181,10 +3185,10 @@ mod tests {
     fn a_new_shortcut_never_takes_keys_in_use() {
         let mut s = get_default_settings();
         s.bindings.remove("weaver");
-        s.bindings.get_mut("transcribe").unwrap().current_binding = "Alt+Control+W".into();
+        s.bindings.get_mut("transcribe").unwrap().current_binding = "Option+Control+W".into();
         assert!(add_missing_bindings(&mut s));
         assert_eq!(s.bindings["weaver"].current_binding, "");
-        assert_eq!(s.bindings["transcribe"].current_binding, "Alt+Control+W");
+        assert_eq!(s.bindings["transcribe"].current_binding, "Option+Control+W");
         assert!(!add_missing_bindings(&mut s));
         let mut free = get_default_settings();
         free.bindings.remove("weaver");

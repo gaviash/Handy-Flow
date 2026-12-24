@@ -33,6 +33,10 @@ pub fn focused() -> Option<Focused> {
     None
 }
 #[cfg(not(windows))]
+pub fn foreground_window() -> Option<isize> {
+    None
+}
+#[cfg(not(windows))]
 pub fn foreground() -> (isize, String, String) {
     Default::default()
 }

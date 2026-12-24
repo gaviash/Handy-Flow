@@ -312,12 +312,15 @@ fn ask(app: &AppHandle, call: Call) -> tauri::async_runtime::JoinHandle<()> {
 /// The shortcut went down. The recorder is starting.
 pub fn press(app: &AppHandle) {
     crate::learning::end_observation();
+    // Before the lock: the title of our own window is asked of the main
+    // thread, which may be waiting for this very lock (a paste's last check).
+    let (window, process, title) = crate::context::foreground();
     {
         let mut s = lock();
         if matches!(s.engine.phase, Phase::Listening | Phase::Reading) {
             return;
         }
-        let (window, process, title) = crate::context::foreground();
+
         s.capture = Capture {
             process,
             title,
@@ -636,6 +639,7 @@ pub fn key(app: &AppHandle, id: &str, pressed: bool) -> bool {
     }
     if pressed {
         let (app, close) = (app.clone(), id == CLOSE_KEY);
+        let meant_for = crate::context::foreground_window();
         std::thread::spawn(move || {
             // Pressed just as a dictation took the floor: it is for it.
             if close && crate::shortcut::is_cancel_requested() {
@@ -650,7 +654,9 @@ pub fn key(app: &AppHandle, id: &str, pressed: bool) -> bool {
                     lock().here = false;
                     keys(&app);
                     std::thread::sleep(Duration::from_millis(80));
-                    crate::clipboard::give_back(&app, close);
+                    if meant_for.is_some() && crate::context::foreground_window() == meant_for {
+                        crate::clipboard::give_back(&app, close);
+                    }
                 }
             }
         });
@@ -660,6 +666,8 @@ pub fn key(app: &AppHandle, id: &str, pressed: bool) -> bool {
 
 fn focus_is(window: isize, element: &[i32]) -> bool {
     crate::context::focused().is_some_and(|f| f.window == window && f.element == element)
+        // Reading the field took a moment: still the same window?
+        && crate::context::foreground_window() == Some(window)
 }
 
 fn paste_draft(app: &AppHandle, text: String) {
