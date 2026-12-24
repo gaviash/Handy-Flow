@@ -11,6 +11,7 @@ use crate::settings::AppSettings;
 use index::Index;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// What was read at key press about the app dictated into: enough to tell its
 /// project at release without touching the disk.
@@ -147,7 +148,7 @@ fn hints_from(
     }
     let names = seen.project(capture, home).and_then(|root| names(&root));
     names
-        .map(|ix| heard::heard(&ix, transcription))
+        .map(|ix| heard::heard(&ix, transcription, Duration::from_millis(50)))
         .unwrap_or_default()
         .into_iter()
         .map(|h| format!("{} (heard as \"{}\")", h.name, h.said))

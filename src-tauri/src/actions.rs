@@ -1482,7 +1482,9 @@ impl ShortcutAction for TranscribeAction {
                         crate::context::prefetch_page(&apps, &domains)
                     });
                 }
-                crate::project::prepare(&settings);
+                if self.post_process && !self.instruct {
+                    crate::project::prepare(&settings);
+                }
                 // Plan 2 (W3): the pill shows the destination's icon, and
                 // follows the foreground window until recording stops.
                 // Stop and Escape both change the capture generation: the

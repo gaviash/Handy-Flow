@@ -4,6 +4,7 @@
 //! extension counts: ordinary words never become a file name.
 
 use super::index::{key, Index, Kind, Name};
+use std::time::{Duration, Instant};
 
 /// A name of the project and the words of the dictation that said it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,10 +38,6 @@ const SPOKEN_SEPARATORS: &[&str] = &["point", "dot", "slash", "tiret", "undersco
 /// Words a name may be cut into.
 const NAME_WORDS: usize = 6;
 
-/// Places of one dictation where a name is looked for: some 10 ms each at
-/// worst, with twenty thousand names much alike.
-const MAX_PLACES: usize = 8;
-
 struct Word<'a> {
     text: &'a str,
     key: String,
@@ -73,9 +70,10 @@ fn words(text: &str) -> Vec<Word<'_>> {
 }
 
 impl Word<'_> {
-    /// A sentence ends before this word.
+    /// A sentence or a part of one ends before this word.
     fn opens(&self) -> bool {
-        self.gap.contains(['.', '!', '?', '\n']) && self.gap.contains(char::is_whitespace)
+        self.gap.contains(['.', '!', '?', ',', ';', ':', '\n'])
+            && self.gap.contains(char::is_whitespace)
     }
 
     fn separates(&self) -> bool {
@@ -114,8 +112,11 @@ fn closest<'a>(
 /// Words `from..to`, how far the closest name is, and that name.
 type Span<'a> = (usize, usize, usize, Option<&'a Name>);
 
-/// The project's names said in `transcription`, in the order they were said.
-pub fn heard<'a>(ix: &'a Index, transcription: &str) -> Vec<Heard> {
+/// The project's names said in `transcription`, in the order they were said;
+/// none when looking takes longer than `budget` (some 2 ms per look at worst,
+/// with twenty thousand names much alike): the rewrite waits for this.
+pub fn heard<'a>(ix: &'a Index, transcription: &str, budget: Duration) -> Vec<Heard> {
+    let started = Instant::now();
     let words = words(transcription);
     let mut found: Vec<Span<'a>> = Vec::new();
     let mut keep = |spans: Vec<Span<'a>>| {
@@ -136,7 +137,6 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str) -> Vec<Heard> {
                 .iter()
                 .any(|n| n.extension.iter().copied().eq(key.chars()))
     };
-    let mut places = 0;
     // Said with its extension: `actions.rs`, "actions point rs".
     for e in 1..words.len() {
         let dotted = words[e].gap == ".";
@@ -144,14 +144,16 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str) -> Vec<Heard> {
             && ["point", "dot"].contains(&words[e - 1].key.as_str())
             && !words[e - 1].opens()
             && !words[e].opens();
-        if !(dotted || spoken) || !is_extension(&words[e].key) || places == MAX_PLACES {
+        if !(dotted || spoken) || !is_extension(&words[e].key) {
             continue;
         }
-        places += 1;
         let to = if dotted { e } else { e - 1 };
         let extension: Vec<char> = words[e].key.chars().collect();
         let mut spans = Vec::new();
         for from in (to.saturating_sub(NAME_WORDS)..to).rev() {
+            if started.elapsed() > budget {
+                return Vec::new();
+            }
             if !words[from].separates() {
                 let name = closest(ix, &words[from..to], |n| n.extension == extension);
                 spans.extend(name.map(|(d, n)| (from, e + 1, d, n)));
@@ -171,12 +173,14 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str) -> Vec<Heard> {
         let unknown = cue > 0 && NOT_ONE_WE_KNOW.contains(&words[cue - 1].key.as_str());
         let named = words.get(from).is_some_and(|w| {
             // "La file d'attente".
-            w.key.chars().count() > 1 && !w.separates() && !NOT_A_NAME.contains(&w.key.as_str())
+            w.key.chars().count() > 1
+                && !w.opens()
+                && !w.separates()
+                && !NOT_A_NAME.contains(&w.key.as_str())
         });
-        if unknown || !named || places == MAX_PLACES {
+        if unknown || !named {
             continue;
         }
-        places += 1;
         // Another extension than the project's was said: another file.
         let extended = |i: usize| {
             kind == Kind::File
@@ -195,6 +199,9 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str) -> Vec<Heard> {
             }
             if extended(to) || words[to - 1].separates() {
                 continue;
+            }
+            if started.elapsed() > budget {
+                return Vec::new();
             }
             // "Le fichier audio": one everyday word says nothing, and keeps
             // "audio a…" from being the closest.
@@ -225,6 +232,8 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str) -> Vec<Heard> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const LONG: Duration = Duration::from_secs(60);
 
     fn index(files: &[&str], branches: &[&str]) -> Index {
         let branches = branches.iter().map(|b| Name::new(b, Kind::Branch));
@@ -264,7 +273,7 @@ mod tests {
     }
 
     fn check(text: &str, expected: &[(&str, &str)]) {
-        let got = heard(&project(), text);
+        let got = heard(&project(), text, LONG);
         let got: Vec<(&str, &str)> = got
             .iter()
             .map(|h| (h.name.as_str(), h.said.as_str()))
@@ -402,7 +411,7 @@ mod tests {
     fn a_cue_only_gives_its_kind() {
         let ix = index(&["lesson_retries.rs"], &["lesson-retries"]);
         let names =
-            |t: &str| -> Vec<String> { heard(&ix, t).into_iter().map(|h| h.name).collect() };
+            |t: &str| -> Vec<String> { heard(&ix, t, LONG).into_iter().map(|h| h.name).collect() };
         assert_eq!(names("la branche lesson retries"), ["lesson-retries"]);
         assert_eq!(names("le fichier lesson retries"), ["lesson_retries.rs"]);
     }
@@ -415,6 +424,8 @@ mod tests {
             "Le fichier audio est trop long.",
             "Le fichier audio a disparu.",
             "Je regarde les actions. Point RS.",
+            "Ouvre le fichier, asr context, puis le reste.",
+            "Le fichier asr, context et le reste.",
             "Ouvre le fichier texte.",
             "Crée un fichier Excel.",
             "Je prépare un cours Kubernetes.",
@@ -447,27 +458,20 @@ mod tests {
     #[test]
     fn twins_give_nothing() {
         let ix = index(&["asr_context.rs", "asr_context.md"], &[]);
-        assert_eq!(heard(&ix, "ouvre le fichier asr context"), []);
-        assert_eq!(heard(&ix, "ouvre asr context point md").len(), 1);
+        assert_eq!(heard(&ix, "ouvre le fichier asr context", LONG), []);
+        assert_eq!(heard(&ix, "ouvre asr context point md", LONG).len(), 1);
     }
 
     #[test]
-    fn a_long_dictation_stays_fast() {
-        let files: Vec<String> = (0..20_000)
-            .map(|i| format!("zorblax_{}_{i}.rs", ["parser", "store", "page"][i % 3]))
-            .collect();
+    fn out_of_time_gives_nothing() {
+        let files: Vec<String> = (0..20_000).map(|i| format!("zorblax_{i}.rs")).collect();
         let ix = index(&files.iter().map(String::as_str).collect::<Vec<_>>(), &[]);
-        // Three announced names in 500 words, twenty thousand names much alike.
-        let text = format!(
-            "{}{}",
-            "alors le fichier zorblax parser douze ne marche pas ".repeat(3),
-            "et on continue de parler longtemps sans rien nommer ".repeat(52)
-        );
-        let started = std::time::Instant::now();
-        let _ = heard(&ix, &text);
-        // Measured at 40 ms once optimized, thirty times slower in tests.
+        let text = "alors le fichier zorblax 12 ne marche pas ".repeat(200);
+        let started = Instant::now();
+        assert_eq!(heard(&ix, &text, Duration::ZERO), []);
+        // The rest is one look at the names, unoptimized.
         assert!(
-            started.elapsed().as_millis() < 5_000,
+            started.elapsed() < Duration::from_secs(2),
             "{:?}",
             started.elapsed()
         );

@@ -708,13 +708,11 @@ fn editor_title(title: &str) -> Option<Vec<String>> {
         .split(" - ")
         .map(|s| s.trim().trim_start_matches('●').trim())
         .collect();
+    // A title said in words is a conversation's.
     let is_file = |t: &str| {
-        t.rsplit_once('.').is_some_and(|(stem, ext)| {
-            !stem.is_empty()
-                && ext.len() <= 5
-                && ext.starts_with(|c: char| c.is_ascii_alphabetic())
-                && ext.chars().all(|c| c.is_ascii_alphanumeric())
-        })
+        !t.contains(' ')
+            || t.rsplit_once('.')
+                .is_some_and(|(_, ext)| CODE_EXTENSIONS.contains(&ext))
     };
     let kept = parts.iter().enumerate().filter(|(i, t)| match i {
         0 => parts.len() == 1 || is_file(t),
@@ -1498,6 +1496,18 @@ mod tests {
                 vec!["asr_context.rs", "quintavex"],
             ),
             ("asr_context.rs - Cursor", vec!["asr_context.rs"]),
+            (
+                "Zorbfile - quintavex - Cursor",
+                vec!["Zorbfile", "quintavex"],
+            ),
+            (
+                "build.gradle - quintavex - Cursor",
+                vec!["build.gradle", "quintavex"],
+            ),
+            (
+                "Plan Zorblax.md - quintavex - Cursor",
+                vec!["Plan Zorblax.md", "quintavex"],
+            ),
             ("quintavex - Windsurf", vec!["quintavex"]),
             ("quintavex - VSCodium", vec!["quintavex"]),
             ("Visual Studio Code", vec![]),

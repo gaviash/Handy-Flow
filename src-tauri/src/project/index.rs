@@ -342,7 +342,8 @@ struct Building;
 
 impl Building {
     fn start() -> Option<Self> {
-        (!BUILDING.swap(true, Ordering::AcqRel)).then_some(Building)
+        // Not `then_some`: it would make a guard, and drop it, even when refused.
+        (!BUILDING.swap(true, Ordering::AcqRel)).then(|| Building)
     }
 }
 
@@ -624,7 +625,7 @@ mod tests {
             ..PLENTY
         };
         assert!(build(dir.path(), &none).slow);
-        assert!(!build(dir.path(), &PLENTY).slow);
+        assert_eq!(build(dir.path(), &PLENTY).names.len(), 5);
         let plain = tempfile::tempdir().unwrap();
         write(plain.path(), &["aaa.rs", "one/two/three/ddd.rs"]);
         let shallow = Limits { depth: 2, ..PLENTY };
@@ -662,6 +663,8 @@ mod tests {
     #[test]
     fn one_build_at_a_time() {
         let first = Building::start().expect("free");
+        assert!(Building::start().is_none());
+        // A refusal gives nothing back.
         assert!(Building::start().is_none());
         drop(first);
         assert!(Building::start().is_some());

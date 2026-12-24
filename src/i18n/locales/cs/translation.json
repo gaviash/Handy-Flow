@@ -930,7 +930,7 @@
         },
         "projectNames": {
           "label": "Open Project's Names",
-          "description": "In VS Code or a terminal, lists the project's file and branch names to spell the ones you announce (\"the file…\", \"the branch…\"). Only names you say are sent, never what the files contain."
+          "description": "In VS Code or a terminal, lists the project's file and branch names to spell the ones you announce (\"the file…\", \"the branch…\") or say with their extension. From this list, only the names you say are sent, never what the files contain."
         },
         "excludedApps": {
           "label": "Excluded Apps",
