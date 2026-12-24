@@ -168,9 +168,6 @@ struct ChatCompletionRequest {
 #[derive(Debug, Deserialize)]
 struct ChatCompletionResponse {
     choices: Vec<ChatChoice>,
-    /// Any shape: only the timings read it.
-    #[serde(default)]
-    usage: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -205,9 +202,6 @@ struct AnthropicMessagesRequest {
 struct AnthropicMessagesResponse {
     content: Vec<AnthropicContentBlock>,
     stop_reason: Option<String>,
-    /// Any shape: only the timings read it.
-    #[serde(default)]
-    usage: Value,
 }
 
 #[derive(Debug, Deserialize)]
@@ -631,6 +625,29 @@ impl<'a> ChatCall<'a> {
         self.ended = ended;
     }
 
+    /// Reads a success as `T`. The tokens are read apart, so nothing odd in
+    /// `usage` can fail a reply.
+    async fn reply<T: serde::de::DeserializeOwned>(
+        &mut self,
+        response: reqwest::Response,
+    ) -> Result<T, String> {
+        let bytes = response.bytes().await;
+        self.read("unreadable");
+        let bytes = bytes.map_err(|e| report_reqwest_error("Failed to parse API response", &e))?;
+        // serde_json's own words may quote the reply.
+        let reply = serde_json::from_slice(&bytes).map_err(|_| {
+            let details =
+                "Failed to parse API response (kind: decode): error decoding response body";
+            error!("{details}");
+            details.to_string()
+        })?;
+        self.ended = "";
+        if let Ok(all) = serde_json::from_slice::<Value>(&bytes) {
+            self.usage = usage_of(&all["usage"]);
+        }
+        Ok(reply)
+    }
+
     fn line(&self) -> String {
         let ms = |d: Option<Duration>| d.map_or("-".into(), |d| format!("{} ms", d.as_millis()));
         let count = |n: Option<u64>| n.map_or("-".into(), |n| n.to_string());
@@ -814,11 +831,7 @@ async fn chat_with_schema(
         ));
     }
 
-    let completion = response.json::<ChatCompletionResponse>().await;
-    call.read(if completion.is_ok() { "" } else { "unreadable" });
-    let completion =
-        completion.map_err(|e| report_reqwest_error("Failed to parse API response", &e))?;
-    call.usage = usage_of(&completion.usage);
+    let completion: ChatCompletionResponse = call.reply(response).await?;
 
     let Some(choice) = completion.choices.into_iter().next() else {
         return Ok(None);
@@ -951,10 +964,7 @@ async fn send_anthropic_message(
         ));
     }
 
-    let message = response.json::<AnthropicMessagesResponse>().await;
-    call.read(if message.is_ok() { "" } else { "unreadable" });
-    let message = message.map_err(|e| report_reqwest_error("Failed to parse API response", &e))?;
-    call.usage = usage_of(&message.usage);
+    let message: AnthropicMessagesResponse = call.reply(response).await?;
 
     // A response cut off at the token budget is incomplete; pasting it would
     // silently drop the end of the dictation.
@@ -1409,6 +1419,7 @@ mod tests {
             r#","usage":"free""#,
             r#","usage":{"prompt_tokens":"12","input_tokens":[]}"#,
             r#","usage":{"prompt_tokens":12,"input_tokens":12}"#,
+            r#","usage":{"prompt_tokens":12},"usage":1"#,
         ] {
             let openai = format!(r#"{{"choices":[{{"message":{{"content":"Hi"}}}}]{usage}}}"#);
             let url = serve_one_response("200 OK", &openai).await;
@@ -1423,6 +1434,20 @@ mod tests {
                 Ok(Some("Hi".into()))
             );
         }
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_reply_fails_with_the_same_words() {
+        let url = serve_responses(&[("200 OK", "nope"); 3]).await;
+        let error = reqwest::get(&url)
+            .await
+            .unwrap()
+            .json::<ChatCompletionResponse>()
+            .await
+            .unwrap_err();
+        let words = Err(report_reqwest_error("Failed to parse API response", &error));
+        assert_eq!(ask(&provider("custom", &url), None).await, words);
+        assert_eq!(ask(&anthropic_format_provider(&url), None).await, words);
     }
 
     #[tokio::test]

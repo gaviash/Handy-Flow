@@ -807,7 +807,8 @@ enum PostProcessOutcome {
     Rejected,
 }
 
-/// `by_fallback` is set when the secours is the one asked last (timings only).
+/// `by_fallback` is set when another model than the main one was asked last
+/// (timings only).
 async fn post_process_transcription(
     settings: &AppSettings,
     transcription: &str,
@@ -894,6 +895,7 @@ async fn post_process_transcription(
                     "Rewrite model is rate-limited; retrying with {}",
                     crate::adaptive::GROQ_SPARE_MODEL
                 );
+                by_fallback.store(true, Ordering::Relaxed);
                 reply = crate::llm_client::send_chat_completion_with_schema(
                     &provider,
                     api_key,
@@ -2301,13 +2303,13 @@ impl ShortcutAction for TranscribeAction {
                                         if owns_ui() {
                                             set_tray_state(&ah_clone, TrayIconState::Idle);
                                         }
-                                        info!("{}", timings_line(&timings));
                                         emit_transcription_complete(
                                             &ah_clone,
                                             outcome,
                                             sample_count,
                                             stop_time,
                                         );
+                                        info!("{}", timings_line(&timings));
                                     })
                                     .map(|_| ())
                                     .unwrap_or_else(|e| {
@@ -2754,18 +2756,25 @@ mod tests {
     }
 
     fn serve_status(status: &'static str, body: &'static str) -> String {
+        serve_each(vec![(status, body)])
+    }
+
+    /// Answers one request per response, in order.
+    fn serve_each(responses: Vec<(&'static str, &'static str)>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0; 8192];
-            let _ = stream.read(&mut request);
-            let response = format!(
-                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
-                body.len(),
-                body
-            );
-            stream.write_all(response.as_bytes()).unwrap();
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut request = [0; 8192];
+                let _ = stream.read(&mut request);
+                let response = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+            }
         });
         format!("http://{address}")
     }
@@ -2797,11 +2806,31 @@ mod tests {
             run_noting_fallback(&post_process_settings(&serve_once(OK)), "relais ok"),
             (done(), false)
         );
+        // Its own model id: a quota note is shared by the tests running alongside.
+        let on_model =
+            |mut settings: AppSettings, id: &str| {
+                let main = settings.features.rewrite.provider_id.clone();
+                settings.provider_models.get_mut(&main).unwrap().push(
+                    crate::features::ModelEntry {
+                        id: id.into(),
+                        speech: false,
+                        reasoning: false,
+                        decision: false,
+                    },
+                );
+                settings.features.rewrite.model = id.into();
+                settings
+            };
         // The main model fails.
-        assert_eq!(
-            run_noting_fallback(&with_fallback(OK), "relais ok"),
-            (done(), true)
+        let settings = on_model(with_fallback(OK), "main-fails");
+        assert_eq!(run_noting_fallback(&settings, "relais ok"), (done(), true));
+        // Groq's main model is out of quota: its spare model answers.
+        let url = serve_each(vec![("429 Too Many Requests", "{}"), ("200 OK", OK)]);
+        let settings = on_model(
+            post_process_settings(&url),
+            crate::adaptive::GROQ_MAIN_MODEL,
         );
+        assert_eq!(run_noting_fallback(&settings, "relais ok"), (done(), true));
         // The main model has no key: the secours is asked first.
         let mut settings = with_fallback(OK);
         settings
