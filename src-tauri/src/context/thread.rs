@@ -23,6 +23,7 @@ pub fn open_place(s: &AppSettings, c: &Capture) -> bool {
     let blind = host.is_none() && super::is_browser(&c.process);
     s.context_enabled
         && s.context_send_enabled
+        && c.rooted
         && !(c.sensitive || c.excluded || c.unchecked() || c.terminal || blind)
         && !super::is_excluded(
             &c.process,
@@ -125,6 +126,7 @@ mod tests {
             host: Some("mail.google.com".into()),
             content: Some(Content::Email),
             password_checked: true,
+            rooted: true,
             ..Default::default()
         }
     }
@@ -152,7 +154,8 @@ mod tests {
     #[test]
     fn private_blind_or_other_places_are_not_read() {
         type Change = fn(&mut Capture);
-        let changes: [Change; 8] = [
+        let changes: [Change; 9] = [
+            |c| c.rooted = false,
             |c| c.sensitive = true,
             |c| c.excluded = true,
             |c| c.password_checked = false,

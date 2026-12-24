@@ -12,9 +12,7 @@ mod uia;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{
-    focused, foreground_window, read_thread, window_process, window_title, Focused,
-};
+pub use windows::{focused, foreground_window, read_thread, window_process, window_title, Focused};
 
 /// The foreground window, its process and its title.
 #[cfg(windows)]
@@ -313,6 +311,10 @@ pub struct Capture {
     /// The page itself has the focus, no field.
     #[serde(skip)]
     pub on_page: bool,
+    /// The focused element is known to be in `window`: two windows of one
+    /// browser share a process, and only one may be excluded.
+    #[serde(skip)]
+    pub rooted: bool,
 }
 
 impl Capture {

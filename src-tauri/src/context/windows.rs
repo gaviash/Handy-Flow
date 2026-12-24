@@ -362,9 +362,11 @@ fn read(
     // SAFETY: all calls go through live COM interfaces on the worker thread.
     unsafe {
         let focused = a.GetFocusedElement().ok();
+        let root = focused.as_ref().and_then(|f| root_window(a, f));
+        cap.rooted = root == Some(hwnd);
         let here = focused.as_ref().is_some_and(|f| {
             let pid = f.CurrentProcessId().map_or(0, |p| p as u32);
-            in_window(pid, owner, || root_window(a, f), hwnd)
+            in_window(pid, owner, root, hwnd)
         });
         let password = focused.as_ref().and_then(|f| f.CurrentIsPassword().ok());
         cap.password_checked = password.is_some();
@@ -440,8 +442,8 @@ unsafe fn page_host(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<Stri
 /// Whether an element of process `pid` belongs to the window `hwnd` of
 /// process `owner`. A web view's elements are another process's (Outlook,
 /// Teams): then the window they sit in tells.
-fn in_window(pid: u32, owner: u32, root: impl FnOnce() -> Option<isize>, hwnd: isize) -> bool {
-    match root() {
+fn in_window(pid: u32, owner: u32, root: Option<isize>, hwnd: isize) -> bool {
+    match root {
         Some(root) => root == hwnd,
         // The window doesn't tell: the process alone, as before.
         None => pid == owner,
@@ -472,7 +474,7 @@ const THREAD_LIMITS: super::conversation::Limits = super::conversation::Limits {
 pub struct Focused {
     pub window: isize,
     pub element: Vec<i32>,
-    /// A field to write a text in: no search box, no password.
+    /// A web field to write a text of several lines in; no password.
     pub writable: bool,
 }
 
@@ -482,15 +484,16 @@ pub fn focused() -> Option<Focused> {
         // SAFETY: plain queries on live COM interfaces, on the worker thread.
         unsafe {
             let el = a.GetFocusedElement().ok()?;
+            // Several lines: a text to write, not a search box.
             let edit = el
                 .CurrentControlType()
-                .is_ok_and(|t| t == UIA_EditControlTypeId);
-            let search = ["searchbox", "combobox"].contains(&bstr(el.CurrentAriaRole()).as_str());
+                .is_ok_and(|t| t == UIA_EditControlTypeId)
+                && bstr(el.CurrentAriaProperties()).contains("multiline=true");
             let password = !el.CurrentIsPassword().is_ok_and(|b| !b.as_bool());
             Some(Focused {
                 window,
                 element: runtime_id(&el),
-                writable: edit && !search && !password,
+                writable: edit && !password,
             })
         }
     })
@@ -951,14 +954,14 @@ mod tests {
 
     #[test]
     fn a_web_view_field_belongs_to_its_window() {
-        assert!(super::in_window(7, 7, || Some(100), 100));
-        assert!(super::in_window(7, 7, || None, 100));
+        assert!(super::in_window(7, 7, Some(100), 100));
+        assert!(super::in_window(7, 7, None, 100));
         // Two windows of one browser share a process: one may be excluded.
-        assert!(!super::in_window(7, 7, || Some(200), 100));
+        assert!(!super::in_window(7, 7, Some(200), 100));
         // Another process, in this window.
-        assert!(super::in_window(8, 7, || Some(100), 100));
-        assert!(!super::in_window(8, 7, || Some(200), 100));
-        assert!(!super::in_window(8, 7, || None, 100));
+        assert!(super::in_window(8, 7, Some(100), 100));
+        assert!(!super::in_window(8, 7, Some(200), 100));
+        assert!(!super::in_window(8, 7, None, 100));
     }
 
     #[test]

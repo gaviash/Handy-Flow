@@ -590,7 +590,7 @@ fn may_copy_selection(field: Option<&crate::context::Field>) -> bool {
 pub(crate) fn transformable_selection(
     app: &AppHandle,
     capture: &crate::context::Capture,
-    check: impl Fn() -> bool,
+    check: crate::clipboard::Check,
 ) -> Option<String> {
     // Ctrl+C would interrupt a terminal's running command.
     if !selection_allowed(capture) {
@@ -633,7 +633,9 @@ impl ShortcutAction for TransformAction {
                 &settings.context_excluded_apps,
                 &settings.context_excluded_domains,
             );
-            let Some(selection) = transformable_selection(&app, &capture, || true) else {
+            let Some(selection) =
+                transformable_selection(&app, &capture, crate::clipboard::anywhere())
+            else {
                 notices::raise(
                     &app,
                     Notice::new(selection_notice(&capture), NoticeSource::Dictation),
@@ -1970,9 +1972,11 @@ impl ShortcutAction for TranscribeAction {
                             // F123: a spoken instruction transforms the selection; nothing
                             // else is pasted, and the result is not joined or observed.
                             let (field, instruct_result) = if instruct {
-                                let Some(selection) =
-                                    transformable_selection(&ah, &capture, || true)
-                                else {
+                                let Some(selection) = transformable_selection(
+                                    &ah,
+                                    &capture,
+                                    crate::clipboard::anywhere(),
+                                ) else {
                                     if rm.was_cancelled_since(cancel_generation) {
                                         discard_cancelled_wav(&wav_path_for_verify);
                                         utils::hide_recording_overlay(&ah);

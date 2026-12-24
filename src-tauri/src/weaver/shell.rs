@@ -102,7 +102,10 @@ impl State {
     /// to write in that was clicked since.
     fn at(&self, f: &Focused) -> bool {
         f.window == self.place.window
-            && if self.capture.on_page {
+            // While what is around is still read, the window is all that's known.
+            && if self.engine.phase == Phase::Reading {
+                true
+            } else if self.capture.on_page {
                 f.writable
             } else {
                 f.element == self.place.element
@@ -259,16 +262,16 @@ fn ask(app: &AppHandle, call: Call) -> tauri::async_runtime::JoinHandle<()> {
         ) {
             return apply(&app, Event::Broken(call, Reason::Private));
         }
+        // No longer allowed: neither the conversation, nor a draft made from it.
+        let revoked = conversation.is_some() && !wants_thread(&settings, &capture);
         let question = question(
             &app,
             &settings,
             &capture,
             &request,
             &selection,
-            conversation
-                .as_ref()
-                .filter(|_| wants_thread(&settings, &capture)),
-            previous.as_deref(),
+            conversation.as_ref().filter(|_| !revoked),
+            previous.as_deref().filter(|_| !revoked),
         );
         {
             let mut s = lock();
@@ -423,10 +426,11 @@ impl Hearing {
             let (app, capture) = (app.clone(), capture.clone());
             let here = Place::of(&capture);
             tauri::async_runtime::spawn_blocking(move || {
-                crate::actions::transformable_selection(&app, &capture, || {
-                    crate::context::focused()
-                        .is_some_and(|f| f.window == here.window && f.element == here.element)
-                })
+                crate::actions::transformable_selection(
+                    &app,
+                    &capture,
+                    std::sync::Arc::new(move || focus_is(here.window, &here.element)),
+                )
             })
             .await
             .ok()
@@ -554,7 +558,7 @@ fn watch(app: &AppHandle) {
                 lock().watched = true;
             }
             Phase::Pasted if lock().since.elapsed() > Duration::from_millis(2_500) => escape(&app),
-            Phase::Writing | Phase::Ready | Phase::Failed(_) => {
+            Phase::Reading | Phase::Writing | Phase::Ready | Phase::Failed(_) => {
                 if phase == Phase::Writing {
                     apply(&app, Event::Tick);
                 }
@@ -587,8 +591,8 @@ fn keys(app: &AppHandle) {
             let s = lock();
             let close = match s.engine.phase {
                 // The recorder has its own Escape until the speech is known.
-                Phase::Closed | Phase::Listening | Phase::Reading | Phase::Pasted => false,
-                Phase::Writing | Phase::Ready | Phase::Failed(_) => {
+                Phase::Closed | Phase::Listening | Phase::Pasted => false,
+                Phase::Reading | Phase::Writing | Phase::Ready | Phase::Failed(_) => {
                     s.here && !crate::shortcut::is_cancel_requested()
                 }
             };
@@ -633,25 +637,29 @@ pub fn key(app: &AppHandle, id: &str, pressed: bool) -> bool {
     if pressed {
         let (app, close) = (app.clone(), id == CLOSE_KEY);
         std::thread::spawn(move || {
-            if close {
-                // Pressed just as a dictation took the floor: it is for it.
-                if crate::shortcut::is_cancel_requested() {
-                    return crate::utils::cancel_current_operation(&app);
-                }
-                return escape(&app);
+            // Pressed just as a dictation took the floor: it is for it.
+            if close && crate::shortcut::is_cancel_requested() {
+                return crate::utils::cancel_current_operation(&app);
             }
             let here = crate::context::focused().is_some_and(|f| lock().at(&f));
-            apply(&app, Event::Tab { here });
-            if !here {
-                // Caught between two looks at the focus: it was the app's.
-                lock().here = false;
-                keys(&app);
-                std::thread::sleep(Duration::from_millis(80));
-                crate::clipboard::press_tab(&app);
+            match (here, close) {
+                (true, true) => escape(&app),
+                (true, false) => apply(&app, Event::Tab { here }),
+                (false, _) => {
+                    // Caught between two looks at the focus: it was the app's.
+                    lock().here = false;
+                    keys(&app);
+                    std::thread::sleep(Duration::from_millis(80));
+                    crate::clipboard::give_back(&app, close);
+                }
             }
         });
     }
     true
+}
+
+fn focus_is(window: isize, element: &[i32]) -> bool {
+    crate::context::focused().is_some_and(|f| f.window == window && f.element == element)
 }
 
 fn paste_draft(app: &AppHandle, text: String) {
@@ -686,11 +694,11 @@ fn paste_draft(app: &AppHandle, text: String) {
         let selected = match seen {
             Some(s) if !s.is_empty() || replaces.is_empty() => s,
             _ if replaces.is_empty() => String::new(),
-            _ => crate::actions::transformable_selection(&app, &now, || {
-                crate::context::focused()
-                    .is_some_and(|f| f.window == now.window && f.element == now.element)
-            })
-            .unwrap_or_default(),
+            _ => {
+                let (window, element) = (now.window, now.element.clone());
+                let still = std::sync::Arc::new(move || focus_is(window, &element));
+                crate::actions::transformable_selection(&app, &now, still).unwrap_or_default()
+            }
         };
         let allowed = can_paste(&place, &replaces, &now, &selected);
         let typed = now.field.as_ref().filter(|f| f.caret_known);
@@ -699,14 +707,16 @@ fn paste_draft(app: &AppHandle, text: String) {
             _ => text,
         };
         let pasted = allowed.map_err(|why| format!("{why:?}")).and_then(|()| {
-            let still = {
-                let (window, element) = (now.window, now.element.clone());
-                move || {
-                    lock().engine.turn_now() == turn
-                        && crate::context::focused()
-                            .is_some_and(|f| f.window == window && f.element == element)
-                }
-            };
+            let (window, element) = (now.window, now.element.clone());
+            // Asked again at the very moment the keys go: this draft, not
+            // closed since, in this field.
+            let still: crate::clipboard::Check = std::sync::Arc::new(move || {
+                let ours = {
+                    let s = lock();
+                    s.engine.turn_now() == turn && s.engine.phase == Phase::Pasted
+                };
+                ours && focus_is(window, &element)
+            });
             crate::clipboard::paste_draft(
                 text.clone(),
                 app.clone(),

@@ -439,6 +439,10 @@ pub fn init_shortcuts(app: &AppHandle) -> Result<(), String> {
             .get(&id)
             .cloned()
             .unwrap_or(default_binding);
+        // No keys given: nothing to register.
+        if binding.current_binding.trim().is_empty() {
+            continue;
+        }
 
         if let Err(e) = state.register(&binding) {
             error!(

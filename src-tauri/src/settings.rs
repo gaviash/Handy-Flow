@@ -1780,13 +1780,23 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
     })
 }
 
+/// The same for "Ctrl+Alt+W" and "alt+control+w".
+fn same_keys(binding: &str) -> Vec<String> {
+    let mut keys: Vec<String> = binding
+        .split('+')
+        .map(|k| k.trim().to_lowercase().replace("control", "ctrl"))
+        .collect();
+    keys.sort();
+    keys
+}
+
 /// Shortcuts newer than these settings. One whose keys the user already gave
 /// to something else comes without any: theirs must not stop working.
 fn add_missing_bindings(settings: &mut AppSettings) -> bool {
-    let taken: std::collections::HashSet<String> = settings
+    let taken: std::collections::HashSet<Vec<String>> = settings
         .bindings
         .values()
-        .map(|b| b.current_binding.to_lowercase())
+        .map(|b| same_keys(&b.current_binding))
         .collect();
     let mut added = false;
     for (key, value) in get_default_settings().bindings {
@@ -1795,7 +1805,7 @@ fn add_missing_bindings(settings: &mut AppSettings) -> bool {
         }
         debug!("Adding missing binding: {key}");
         let mut value = value;
-        if taken.contains(&value.current_binding.to_lowercase()) {
+        if taken.contains(&same_keys(&value.current_binding)) {
             value.current_binding.clear();
         }
         settings.bindings.insert(key, value);
@@ -3171,10 +3181,10 @@ mod tests {
     fn a_new_shortcut_never_takes_keys_in_use() {
         let mut s = get_default_settings();
         s.bindings.remove("weaver");
-        s.bindings.get_mut("transcribe").unwrap().current_binding = "Ctrl+Alt+W".into();
+        s.bindings.get_mut("transcribe").unwrap().current_binding = "Alt+Control+W".into();
         assert!(add_missing_bindings(&mut s));
         assert_eq!(s.bindings["weaver"].current_binding, "");
-        assert_eq!(s.bindings["transcribe"].current_binding, "Ctrl+Alt+W");
+        assert_eq!(s.bindings["transcribe"].current_binding, "Alt+Control+W");
         assert!(!add_missing_bindings(&mut s));
         let mut free = get_default_settings();
         free.bindings.remove("weaver");

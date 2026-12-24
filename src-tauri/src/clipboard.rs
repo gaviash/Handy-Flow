@@ -21,7 +21,7 @@ use crate::utils::{is_gnome_wayland, is_kde_wayland, is_wayland};
 // shortcut: VS Code copies the whole line when nothing is selected, so Polish
 // without a selection there polishes that line; detect it if users hit it.
 #[cfg(windows)]
-pub fn copy_selection(app_handle: &AppHandle, check: impl Fn() -> bool) -> Option<String> {
+pub fn copy_selection(app_handle: &AppHandle, check: Check) -> Option<String> {
     use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
     // The shortcut's own Alt/Shift would turn Ctrl+C into another chord.
     let held = || {
@@ -50,7 +50,10 @@ pub fn copy_selection(app_handle: &AppHandle, check: impl Fn() -> bool) -> Optio
     // Tells "nothing selected" apart from a copy equal to the old clipboard.
     const MARK: &str = "\u{2063}handy-flow-copy\u{2063}";
     write_text_to_clipboard(app_handle, MARK).ok()?;
-    let sent = with_enigo(app_handle, |enigo| {
+    let sent = with_enigo(app_handle, move |enigo| {
+        if !check() {
+            return Err(MOVED.to_string());
+        }
         enigo
             .key(Key::Control, Direction::Press)
             .map_err(|e| e.to_string())?;
@@ -84,13 +87,23 @@ pub fn copy_selection(app_handle: &AppHandle, check: impl Fn() -> bool) -> Optio
 }
 
 #[cfg(not(windows))]
-pub fn copy_selection(_app_handle: &AppHandle) -> Option<String> {
+pub fn copy_selection(_app_handle: &AppHandle, _check: Check) -> Option<String> {
     None
 }
 
 /// Serializes pastes: overlapping ones would restore each other's transcript as
 /// the user's clipboard. Only taken by `paste`, which never runs on the main thread.
 static PASTE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Whether the keys may still be sent; asked at the last moment, where they are.
+pub type Check = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// For whoever sends to whatever has the focus, as always.
+pub fn anywhere() -> Check {
+    std::sync::Arc::new(|| true)
+}
+
+const MOVED: &str = "The focus has moved";
 
 /// Runs `f` with the shared Enigo on the main thread (macOS TIS APIs require it)
 /// and waits for the result. Runs inline if already on the main thread, so no deadlock.
@@ -150,6 +163,7 @@ fn paste_via_clipboard(
     paste_method: &PasteMethod,
     paste_delay_ms: u64,
     paste_delay_after_ms: u64,
+    check: Check,
 ) -> Result<(), String> {
     let clipboard = app_handle.clipboard();
     let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
@@ -197,7 +211,7 @@ fn paste_via_clipboard(
     let paste_result = (|| -> Result<(), String> {
         // Send paste key combo
         #[cfg(target_os = "linux")]
-        let key_combo_sent = try_send_key_combo_linux(paste_method);
+        let key_combo_sent = check() && try_send_key_combo_linux(paste_method);
 
         #[cfg(not(target_os = "linux"))]
         let key_combo_sent = false;
@@ -206,6 +220,7 @@ fn paste_via_clipboard(
         if !key_combo_sent {
             let paste_method = *paste_method;
             with_enigo(app_handle, move |enigo| match paste_method {
+                _ if !check() => Err(MOVED.to_string()),
                 // The legacy path cannot detect a mistimed chord, so it keeps the
                 // conservative 100ms modifier hold.
                 PasteMethod::CtrlV => input::send_paste_ctrl_v(enigo, 100),
@@ -995,14 +1010,14 @@ fn sends_keys(paste_method: PasteMethod) -> bool {
 /// thread: it sleeps between steps (input injection hops via `with_enigo`).
 pub fn paste(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
     let settings = get_settings(&app_handle);
-    paste_with(text, app_handle, settings, || true)
+    paste_with(text, app_handle, settings, anywhere())
 }
 
 /// The junction rules already chose the spaces: no extra trailing one.
 pub fn paste_spaced(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
     let mut settings = get_settings(&app_handle);
     settings.append_trailing_space = false;
-    paste_with(text, app_handle, settings, || true)
+    paste_with(text, app_handle, settings, anywhere())
 }
 
 /// Plan 11: pastes a draft, if `check` still holds once it is its turn.
@@ -1010,7 +1025,7 @@ pub fn paste_draft(
     text: String,
     app_handle: AppHandle,
     settings: AppSettings,
-    check: impl FnOnce() -> bool,
+    check: Check,
 ) -> Result<PasteOutcome, String> {
     paste_with(text, app_handle, settings, check)
 }
@@ -1028,15 +1043,18 @@ pub fn copy_private(app_handle: &AppHandle, text: &str) {
     }
 }
 
-/// Gives a Tab back to the app it was meant for.
-pub fn press_tab(app_handle: &AppHandle) {
-    let sent = with_enigo(app_handle, |enigo| {
+/// Gives a Tab, or an Escape, back to the app it was meant for.
+pub fn give_back(app_handle: &AppHandle, escape: bool) {
+    let sent = with_enigo(app_handle, move |enigo| {
         enigo
-            .key(Key::Tab, Direction::Click)
+            .key(
+                if escape { Key::Escape } else { Key::Tab },
+                Direction::Click,
+            )
             .map_err(|e| e.to_string())
     });
     if let Err(e) = sent {
-        log::warn!("Tab not given back: {e}");
+        log::warn!("Key not given back: {e}");
     }
 }
 
@@ -1044,7 +1062,7 @@ pub fn press_tab(app_handle: &AppHandle) {
 /// clipboard, whatever the clipboard setting.
 pub fn paste_secret(text: String, app_handle: AppHandle) -> Result<PasteOutcome, String> {
     let settings = secret_settings(get_settings(&app_handle));
-    paste_with(text, app_handle, settings, || true)
+    paste_with(text, app_handle, settings, anywhere())
 }
 
 fn secret_settings(mut settings: AppSettings) -> AppSettings {
@@ -1058,11 +1076,11 @@ fn paste_with(
     text: String,
     app_handle: AppHandle,
     settings: AppSettings,
-    check: impl FnOnce() -> bool,
+    check: Check,
 ) -> Result<PasteOutcome, String> {
     let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     if !check() {
-        return Err("The focus has moved".to_string());
+        return Err(MOVED.to_string());
     }
 
     // Windows drops the keystrokes Handy sends to an elevated window and may
@@ -1070,7 +1088,7 @@ fn paste_with(
     // paste still runs as usual; only what Handy reports changes.
     let blocked =
         sends_keys(settings.paste_method) && crate::utils::foreground_window_is_elevated();
-    let result = paste_as_configured(text, app_handle, settings);
+    let result = paste_as_configured(text, app_handle, settings, check);
     if !blocked {
         return result.map(|()| PasteOutcome::Pasted);
     }
@@ -1084,6 +1102,7 @@ fn paste_as_configured(
     text: String,
     app_handle: AppHandle,
     settings: AppSettings,
+    check: Check,
 ) -> Result<(), String> {
     let paste_method = settings.paste_method;
     let paste_delay_ms = settings.paste_delay_ms;
@@ -1123,13 +1142,16 @@ fn paste_as_configured(
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             if settings.reliable_paste {
                 // Runs entirely on the main thread, as it requires.
-                let (text, app) = (text.clone(), app_handle.clone());
+                let (text, app, check) = (text.clone(), app_handle.clone(), check.clone());
                 let (auto_submit, auto_submit_key, clipboard_handling) = (
                     settings.auto_submit,
                     settings.auto_submit_key,
                     settings.clipboard_handling,
                 );
                 let reliable_result = with_enigo(&app_handle, move |enigo| {
+                    if !check() {
+                        return Err(MOVED.to_string());
+                    }
                     crate::paste_tx::try_reliable_paste(
                         &text,
                         &app,
@@ -1153,6 +1175,7 @@ fn paste_as_configured(
                 &paste_method,
                 paste_delay_ms,
                 paste_delay_after_ms,
+                check,
             )?
         }
         PasteMethod::ExternalScript => {
