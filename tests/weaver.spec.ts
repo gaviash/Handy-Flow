@@ -4,6 +4,7 @@ import type { WeaverState } from "../src/weaver/WeaverPanel";
 
 /** Plan 11: Weaver's panel, with its engine simulated. */
 const BASE: WeaverState = {
+  turn: 1,
   phase: "listening",
   reason: null,
   app: "Gmail",
@@ -111,10 +112,8 @@ test("copy, retry, close and consent reach the backend", async ({ page }) => {
   await page.getByRole("button", { name: /close/ }).click();
   expect(await w.sent("weaver_close")).toHaveLength(1);
   await w.show({ ...READY, seen: "none", ask_consent: "Groq" });
-  await expect(
-    page.getByText(/Send the conversation shown to Groq/),
-  ).toBeVisible();
-  await page.getByRole("button", { name: "Never send it" }).click();
+  await expect(page.getByText(/to Groq, now and from now on/)).toBeVisible();
+  await page.getByRole("button", { name: "Never" }).click();
   expect(await w.sent("weaver_consent")).toEqual([{ allowed: false }]);
 });
 
@@ -177,6 +176,7 @@ test("only the card is painted, and the request stays whole", async ({
   const w = await open(page);
   await w.show({
     ...READY,
+    request: "réponds-lui que jeudi me va, ".repeat(8),
     text: "mot ".repeat(600),
     ask_consent: "Groq",
     unread_reply: true,
@@ -191,5 +191,27 @@ test("only the card is painted, and the request stays whole", async ({
   const cut = await page
     .locator(".weaver-request")
     .evaluate((el) => el.scrollHeight - el.clientHeight);
-  expect(cut).toBeLessThanOrEqual(0);
+  // Two lines of the request, no less.
+  expect(cut).toBeGreaterThan(0);
+  const box = (await page.locator(".weaver-request").boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(42);
+  // Zoomed in with all of it, everything can still be scrolled to.
+  await page.setViewportSize({ width: 276, height: 226 });
+  await page.getByRole("button", { name: "Never" }).click();
+  await page.getByRole("button", { name: /close/ }).click();
+  expect(await w.sent("weaver_close")).toHaveLength(1);
+});
+
+test("what one turn copied or showed says nothing of the next", async ({
+  page,
+}) => {
+  const w = await open(page);
+  await w.show(READY);
+  await page.getByRole("button", { name: "Copy" }).click();
+  await expect(status(page)).toHaveText("Copied");
+  await page.getByRole("button", { name: "Conversation read" }).click();
+  await expect(page.getByText("<demande>")).toBeVisible();
+  await w.show({ ...READY, turn: 2, sent: "autre" });
+  await expect(status(page)).toHaveText("Draft ready");
+  await expect(page.getByText("Jeudi me convient.")).toBeVisible();
 });

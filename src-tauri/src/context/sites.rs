@@ -4,9 +4,12 @@
 
 use super::conversation::redact_thread;
 use super::{Capture, Content};
+use once_cell::sync::Lazy;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, MutexGuard};
+use tauri::AppHandle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -179,6 +182,144 @@ fn save(path: &std::path::Path, sites: &Sites) -> Result<(), String> {
     std::fs::write(&tmp, json)
         .and_then(|()| std::fs::rename(&tmp, path))
         .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+static SITES: Lazy<Mutex<Sites>> = Lazy::new(Default::default);
+
+pub fn lock() -> MutexGuard<'static, Sites> {
+    SITES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn path(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let dir = crate::portable::app_data_dir(app).ok()?;
+    Some(dir.join("site_kinds.json"))
+}
+
+pub fn init(app: &AppHandle) {
+    if let Some(path) = path(app) {
+        *lock() = load(&path);
+    }
+}
+
+/// Changes the list, keeps it, and tells the Context page.
+fn change(app: &AppHandle, f: impl FnOnce(&mut Sites, i64)) -> Result<(), String> {
+    let path = path(app).ok_or("No data folder")?;
+    let mut sites = lock();
+    let before = sites.known.clone();
+    f(&mut sites, chrono::Utc::now().timestamp());
+    if let Err(e) = save(&path, &sites) {
+        sites.known = before;
+        return Err(e);
+    }
+    drop(sites);
+    let _ = tauri::Emitter::emit(app, "sites-changed", ());
+    Ok(())
+}
+
+/// Asks what an unknown place is for, in the background. `wait` gives the
+/// conversation read around the field, if it comes.
+pub fn ask(
+    app: &AppHandle,
+    c: Capture,
+    wait: impl FnOnce() -> Option<super::conversation::Conversation> + Send + 'static,
+) {
+    use crate::features::{at_quota, feature_target, Feature, Reasoning};
+    let settings = crate::settings::get_settings(app);
+    let Some(key) = site_key(&c.process, c.host.as_deref()) else {
+        return;
+    };
+    let target = feature_target(&settings, Feature::Rewrite)
+        .filter(|(p, _, model, _)| p.id != "apple_intelligence" && !at_quota(&p.id, model));
+    let allowed = target.is_some() && super::thread::wanted(&settings, &c);
+    if !lock().reserve(&key, &c, allowed) {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let zone = tauri::async_runtime::spawn_blocking(wait).await;
+        let zone = zone.ok().flatten().map_or(String::new(), |c| {
+            let texts: Vec<_> = c.messages.into_iter().map(|m| m.text).collect();
+            texts.join("\n")
+        });
+        // The user may have said no since.
+        let still = super::thread::wanted(&crate::settings::get_settings(&app), &c);
+        let Some((provider, api_key, model, _)) = target.filter(|_| still) else {
+            return;
+        };
+        let question = question(&c, &c.field_label, &zone);
+        let report = super::set_report(super::ContextReport {
+            kind: super::ReportKind::Site,
+            capture: Some(c),
+            ..Default::default()
+        });
+        super::record_sent(Some(report), &question);
+        let call = crate::llm_client::send_chat_completion_with_schema(
+            &provider,
+            api_key,
+            &model,
+            question,
+            Some(PROMPT.to_string()),
+            None,
+            Some(Reasoning::Off),
+        );
+        match tokio::time::timeout(std::time::Duration::from_secs(15), call).await {
+            Ok(Ok(reply)) => {
+                let kind = reply.as_deref().and_then(answer);
+                log::info!("Unknown site recognized: {kind:?}");
+                if let Err(e) = change(&app, |s, now| s.record(&key, kind, now)) {
+                    log::warn!("Recognized sites not saved: {e}");
+                }
+            }
+            // The body of an error may quote the page.
+            Ok(Err(e)) => log::warn!(
+                "Unknown site not recognized: {}",
+                crate::clef::status_line(&e)
+            ),
+            Err(_) => log::warn!("Unknown site not recognized: timeout"),
+        }
+    });
+}
+
+/// A recognized site or app, for the Context page.
+#[derive(Debug, Clone, Serialize, Type)]
+pub struct SiteEntry {
+    pub key: String,
+    pub content: Content,
+    pub by: By,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn get_sites() -> Vec<SiteEntry> {
+    let sites = lock();
+    let known = sites.known.iter().filter_map(|(key, s)| {
+        Some(SiteEntry {
+            key: key.clone(),
+            content: s.content?,
+            by: s.by,
+        })
+    });
+    known.collect()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_site_kind(app: AppHandle, key: String, content: Content) -> Result<(), String> {
+    change(&app, |s, now| s.set_by_user(&key, content, now))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn forget_site(app: AppHandle, key: String) -> Result<(), String> {
+    change(&app, |s, _| s.forget(&key))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn change_last_message_setting(app: AppHandle, allowed: bool) {
+    let mut settings = crate::settings::get_settings(&app);
+    settings.last_message_in_dictation = Some(allowed);
+    crate::settings::write_settings(&app, settings);
 }
 
 #[cfg(test)]

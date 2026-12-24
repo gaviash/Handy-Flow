@@ -959,7 +959,8 @@
             "dictation": "Dictée",
             "instruction": "Instruction vocale",
             "polish": "Polish",
-            "transform": "Transformation"
+            "transform": "Transformation",
+            "site": "Site inconnu"
           },
           "asr": {
             "title": "Modèle de reconnaissance (transcription)",
@@ -1577,7 +1578,23 @@
       "exclusionsHelp": "Dans ces applications et ces sites, rien n'est lu ni envoyé, le texte n'est pas collé automatiquement et les corrections ne sont pas apprises.",
       "exclusionsSummary": "Applications : {{apps}} · sites : {{sites}}",
       "lastAt": "Dernière dictée : {{time}}",
-      "expert": "sources, limites, VS Code"
+      "expert": "sources, limites, VS Code",
+      "conversation": {
+        "question": "Laisser Handy Flow lire le dernier message reçu ?",
+        "description": "Dans un mail ou un chat, il part avec votre dictée chez votre fournisseur de reformulation, pour mieux l'écrire. Sur un site que Handy Flow ne connaît pas, ce qui est affiché est envoyé une fois, pour savoir si c'est un mail ou un chat. Les applications et sites exclus ne sont jamais lus, et rien n'est gardé.",
+        "yes": "Oui, le lire",
+        "no": "Non",
+        "choose": "Choisir",
+        "label": "Lire le dernier message reçu",
+        "sites": "Sites et applications reconnus",
+        "sitesHelp": "Handy Flow a demandé une fois à quoi ils servent, et écrit en conséquence. Corrigez, ou retirez-en un pour qu'il redemande.",
+        "sitesEmpty": "Aucun pour l'instant. Un site ou une application que Handy Flow ne connaît pas apparaît ici après votre première dictée, si vous le laissez lire les conversations.",
+        "sitesSummary_one": "{{count}} reconnu",
+        "sitesSummary_other": "{{count}} reconnus",
+        "forget": "Retirer",
+        "forgetSite": "Retirer {{name}}",
+        "saveFailed": "Ce changement n'a pas été enregistré"
+      }
     },
     "enhancement": {
       "subtitle": "Un modèle de langage réécrit votre dictée avant de la coller.",
@@ -1767,9 +1784,9 @@
       "none": "Sans contexte"
     },
     "unread": "Je n'ai pas pu lire la conversation. Sélectionnez-la et recommencez pour une réponse plus juste.",
-    "consent": "Envoyer la conversation affichée à {{provider}} ? Weaver répond mieux avec. Les applications et sites exclus ne sont jamais lus.",
-    "consentYes": "Envoyer",
-    "consentNo": "Ne jamais envoyer",
+    "consent": "Weaver peut-il envoyer à {{provider}} la conversation à laquelle vous répondez, maintenant et les prochaines fois ? Modifiable dans Contexte. Les applications et sites exclus ne sont jamais lus.",
+    "consentYes": "Autoriser",
+    "consentNo": "Jamais",
     "clickField": "Brouillon prêt. Cliquez où le coller.",
     "copy": "Copier",
     "copied": "Copié",

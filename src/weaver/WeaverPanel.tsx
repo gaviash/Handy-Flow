@@ -15,6 +15,8 @@ type Phase =
 
 /** What Rust says of the current turn (`weaver-state`). */
 export type WeaverState = {
+  /** The turn: what is copied or shown of one says nothing of the next. */
+  turn: number;
   phase: Phase;
   reason: "nothing_heard" | "private" | "provider" | "cut" | "no_text" | null;
   app: string;
@@ -47,8 +49,8 @@ const k = (key: string) => `weaver.${key}`;
 export const WeaverPanel: React.FC = () => {
   const { t } = useTranslation();
   const [state, setState] = useState<WeaverState | null>(null);
-  const [showSent, setShowSent] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [shownTurn, setShownTurn] = useState<number | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
 
@@ -61,12 +63,8 @@ export const WeaverPanel: React.FC = () => {
 
   const phase = state?.phase;
   useEffect(() => {
-    setCopied(false);
-    if (phase === "listening") {
-      setShowSent(false);
-      follow.current = true;
-    }
-  }, [phase, state?.text]);
+    if (phase === "listening") follow.current = true;
+  }, [phase]);
 
   // The text is followed as it comes, until the user scrolls up to read.
   useEffect(() => {
@@ -76,7 +74,8 @@ export const WeaverPanel: React.FC = () => {
   }, [state?.text, phase]);
 
   if (!state) return null;
-  const { text, reason } = state;
+  const { text, reason, turn } = state;
+  const showSent = shownTurn === turn && state.sent !== null;
   const status =
     phase === "failed"
       ? t(k(`failed.${reason ?? "provider"}`))
@@ -87,7 +86,7 @@ export const WeaverPanel: React.FC = () => {
         : t(k(phase!));
   const copy = async () => {
     await invoke("weaver_copy");
-    setCopied(true);
+    setCopied(`${turn}|${phase}`);
   };
 
   return (
@@ -103,7 +102,7 @@ export const WeaverPanel: React.FC = () => {
             className="weaver-seen"
             aria-expanded={showSent}
             disabled={!state.sent}
-            onClick={() => setShowSent(!showSent)}
+            onClick={() => setShownTurn(showSent ? null : turn)}
           >
             {state.seen === "none" ? (
               <EyeOff size={14} aria-hidden />
@@ -172,7 +171,7 @@ export const WeaverPanel: React.FC = () => {
 
       <footer className="weaver-foot">
         <p role="status" className={`weaver-status is-${phase}`}>
-          {copied
+          {copied === `${turn}|${phase}`
             ? t(k("copied"))
             : phase === "ready" && state.no_field
               ? t(k("clickField"))

@@ -22,8 +22,8 @@ Rules:
 3. Plain text, no Markdown. Blank lines between paragraphs. A list only when it helps.
 4. The length the request calls for: short for a chat, complete for a document. No filler.
 5. Write as the user, in the first person. Write in the style described by <preferences>, unless the request says otherwise. Write the names and terms of <orthographes> exactly.
-6. Sign only with <signature>, when there is one and <champ> has no signature yet. Otherwise no signature.
-7. Your text is inserted at [curseur] in <champ>: never repeat what is already there, a greeting included.
+6. Sign only with <signature>, when there is one and <champ> has no signature yet. Otherwise stop at the closing words: no name, no placeholder for a name.
+7. Your text is inserted at [curseur] in <champ>: never repeat what is already there, a greeting included. In an email it goes in the body: no subject line.
 8. When the request is about a conversation and there is no <conversation>, write from the request alone.
 
 Answer with <texte titre=\"a few words\">the text</texte> and nothing else, except one short sentence after it if the user must know something (an assumption, something missing).";
@@ -173,10 +173,10 @@ pub fn message(a: &Ask) -> String {
     }
     let around = a.field.map_or(String::new(), |f| {
         let (before, after) = (safe(&f.before), safe(&f.after));
-        // A secret may lie on both sides of the cursor: then it goes unmarked.
+        // A secret may lie on both sides of the cursor: then the field stays here.
         let whole = safe(&format!("{}{}", f.before, f.after));
         if whole != format!("{before}{after}") {
-            return tail(&whole, 2_000);
+            return String::new();
         }
         let (before, after) = (tail(&before, 1_500), head(&after, 500));
         if before.trim().is_empty() && after.trim().is_empty() {

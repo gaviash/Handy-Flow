@@ -6,12 +6,18 @@ pub mod conversation;
 pub mod icon;
 pub mod session;
 pub mod sites;
+pub mod thread;
 #[cfg(windows)]
 mod uia;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{foreground_window, window_process, window_title};
+pub use windows::{foreground_window, read_thread, window_process, window_title};
+
+#[cfg(not(windows))]
+pub fn read_thread(_c: &Capture, _user_name: &str) -> Option<conversation::Conversation> {
+    None
+}
 
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -148,7 +154,16 @@ fn host_matches(host: &str, pattern: &str) -> bool {
 /// (content, terminal) for a process (lowercase, no `.exe`) and optional host.
 /// The site wins over the browser that shows it.
 pub fn classify(process: &str, host: Option<&str>) -> (Content, bool) {
-    let rules = rules();
+    classify_with(&rules(), &sites::lock(), process, host)
+}
+
+/// The built-in lists first, then what was learned of unknown sites and apps.
+fn classify_with(
+    rules: &Rules,
+    sites: &sites::Sites,
+    process: &str,
+    host: Option<&str>,
+) -> (Content, bool) {
     let terminal = rules.terminals.iter().any(|t| t == process);
     let by_host = host.and_then(|h| {
         rules
@@ -162,9 +177,13 @@ pub fn classify(process: &str, host: Option<&str>) -> (Content, bool) {
             .iter()
             .find(|r| r.processes.iter().any(|p| p == process))
     };
+    let learned = |key: Option<String>| key.and_then(|k| sites.content(&k));
     let content = by_host
-        .or_else(by_process)
-        .map_or(Content::Other, |r| r.content);
+        .map(|r| r.content)
+        .or_else(|| learned(host.map(str::to_string)))
+        .or_else(|| by_process().map(|r| r.content))
+        .or_else(|| learned(sites::site_key(process, None)))
+        .unwrap_or(Content::Other);
     (content, terminal)
 }
 
@@ -261,6 +280,11 @@ pub struct Capture {
     /// The foreground window at release (plan 3: the observation checks it).
     #[serde(skip)]
     pub window: isize,
+    /// Plan 9: the focused field's UIA id and label.
+    #[serde(skip)]
+    pub element: Vec<i32>,
+    #[serde(skip)]
+    pub field_label: String,
 }
 
 impl Capture {
@@ -439,6 +463,10 @@ pub struct LlmContext {
     pub past: Vec<String>,
     /// The user's learned style rules (filled by actions).
     pub rules: Vec<String>,
+    /// Plan 9: the last message received, for a dictation only (filled by
+    /// actions). Apart from `names`, which History keeps.
+    #[serde(skip)]
+    pub received: Option<conversation::Received>,
 }
 
 /// Longest selection Polish and voice instructions transform (F121).
@@ -477,6 +505,7 @@ pub fn llm_context(capture: &Capture) -> Option<LlmContext> {
         site: capture.host.clone(),
         past: Vec::new(),
         rules: Vec::new(),
+        received: None,
     })
 }
 
@@ -855,6 +884,8 @@ pub enum ReportKind {
     Instruction,
     Polish,
     Transform,
+    /// Plan 9: an unknown site, shown once to the model.
+    Site,
 }
 
 /// What the speech model was given for one transcription (spec §7).
@@ -1219,6 +1250,7 @@ mod tests {
             site: Some("outlook.office.com".into()),
             past: vec!["hier".into()],
             rules: vec!["règle".into()],
+            received: None,
         };
         let all = c.clone();
         keep_parts(&mut c, &LlmContextParts::default());
@@ -1286,6 +1318,23 @@ mod tests {
         assert_eq!(classify("codex", None), (Content::Other, false));
         assert_eq!(Content::Email.style(), Style::Email);
         assert_eq!(Content::Ai.style(), Style::Other);
+    }
+
+    #[test]
+    fn a_built_in_site_is_never_relearned_and_an_unknown_one_is() {
+        let rules: Rules = serde_json::from_str(DEFAULT_RULES).unwrap();
+        let mut sites = sites::Sites::default();
+        sites.set_by_user("mail.google.com", Content::Document, 0);
+        sites.set_by_user("chat.exemple.com", Content::WorkChat, 0);
+        sites.set_by_user("app:zorbchat", Content::PersonalChat, 0);
+        sites.set_by_user("app:slack", Content::Document, 0);
+        let kind = |process, host| classify_with(&rules, &sites, process, host).0;
+        assert_eq!(kind("chrome", Some("mail.google.com")), Content::Email);
+        assert_eq!(kind("chrome", Some("chat.exemple.com")), Content::WorkChat);
+        assert_eq!(kind("zorbchat", None), Content::PersonalChat);
+        assert_eq!(kind("slack", None), Content::WorkChat);
+        assert_eq!(kind("chrome", Some("autre.exemple.com")), Content::Other);
+        assert_eq!(kind("chrome", None), Content::Other);
     }
 
     #[test]

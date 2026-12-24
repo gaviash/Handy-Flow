@@ -959,7 +959,8 @@
             "dictation": "Dictation",
             "instruction": "Voice instruction",
             "polish": "Polish",
-            "transform": "Transformation"
+            "transform": "Transformation",
+            "site": "Unknown site"
           },
           "asr": {
             "title": "Speech model (transcription)",
@@ -1577,7 +1578,23 @@
       "exclusionsHelp": "In these apps and sites, nothing is read or sent, the text is not pasted automatically, and corrections are not learned.",
       "exclusionsSummary": "Apps: {{apps}} · sites: {{sites}}",
       "lastAt": "Last dictation: {{time}}",
-      "expert": "sources, limits, VS Code"
+      "expert": "sources, limits, VS Code",
+      "conversation": {
+        "question": "Let Handy Flow read the last message you received?",
+        "description": "In a mail or a chat, it goes to your rewrite provider with your dictation, to write it better. On a site Handy Flow doesn't know, what is shown is sent once, to tell whether it is a mail or a chat. Excluded apps and sites are never read, and nothing is kept.",
+        "yes": "Yes, read it",
+        "no": "No",
+        "choose": "Choose",
+        "label": "Read the last message received",
+        "sites": "Recognized sites and apps",
+        "sitesHelp": "Handy Flow asked once what these are for, and writes accordingly. Correct it, or remove one to have it asked again.",
+        "sitesEmpty": "None yet. A site or an app Handy Flow doesn't know appears here after your first dictation in it, if you let it read conversations.",
+        "sitesSummary_one": "{{count}} recognized",
+        "sitesSummary_other": "{{count}} recognized",
+        "forget": "Remove",
+        "forgetSite": "Remove {{name}}",
+        "saveFailed": "This change wasn't saved"
+      }
     },
     "enhancement": {
       "subtitle": "A language model rewrites your dictation before pasting it.",
@@ -1767,9 +1784,9 @@
       "none": "No context"
     },
     "unread": "I couldn't read the conversation. Select it and ask again for a closer answer.",
-    "consent": "Send the conversation shown to {{provider}}? Weaver answers better with it. Excluded apps and sites are never read.",
-    "consentYes": "Send it",
-    "consentNo": "Never send it",
+    "consent": "May Weaver send the conversation you are answering to {{provider}}, now and from now on? You can change it in Context. Excluded apps and sites are never read.",
+    "consentYes": "Allow",
+    "consentNo": "Never",
     "clickField": "Draft ready. Click where to paste it.",
     "copy": "Copy",
     "copied": "Copied",

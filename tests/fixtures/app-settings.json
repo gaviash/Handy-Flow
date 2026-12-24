@@ -214,6 +214,7 @@
   "keyboard_implementation": "handy_keys",
   "language_detection": "when_needed",
   "language_detection_window_secs": 5,
+  "last_message_in_dictation": null,
   "lazy_stream_close": false,
   "learned_sound_enabled": true,
   "learning_enabled": true,
@@ -355,6 +356,7 @@
   ],
   "post_process_selected_prompt_id": "adaptive_house",
   "post_process_timeout_secs": 8,
+  "project_names": true,
   "provider_models": {},
   "recording_retention_period": "days30",
   "reliable_paste": true,
@@ -415,7 +417,6 @@
   "vad_backend": "silero",
   "vad_enabled": true,
   "vscode_screen_reader": true,
-  "project_names": true,
   "whats_new_last_seen_version": "0.3.10",
   "word_correction_threshold": 0.18
 }

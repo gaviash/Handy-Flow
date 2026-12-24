@@ -606,6 +606,10 @@ pub struct AppSettings {
     /// terminal, to write the ones a dictation says.
     #[serde(default = "default_true")]
     pub project_names: bool,
+    /// Plan 9: the last message received goes with a dictation, and an unknown
+    /// site's page is shown once to the model. `None`: not answered yet, so no.
+    #[serde(default)]
+    pub last_message_in_dictation: Option<bool>,
     /// Defaults to empty on partial stores; the load path merges in the
     /// default bindings for any missing keys before the settings are used.
     #[serde(default)]
@@ -1411,6 +1415,7 @@ pub fn get_default_settings() -> AppSettings {
         cloud_asr: Default::default(),
         vscode_screen_reader: true,
         project_names: true,
+        last_message_in_dictation: None,
         styles: crate::context::Styles::default(),
         snippets: Vec::new(),
         user_name: String::new(),

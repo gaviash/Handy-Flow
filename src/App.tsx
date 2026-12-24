@@ -167,6 +167,23 @@ function App() {
     };
   }, []);
 
+  // Plan 9: the question about conversations waits on the Context page. Local,
+  // so it never takes the place of a dictation's own notice.
+  useEffect(() => {
+    const unlisten = listen("conversation-choice", () =>
+      notify({
+        key: "conversation-choice",
+        level: "info",
+        title: t("settings.context.conversation.question"),
+        action: {
+          label: t("settings.context.conversation.choose"),
+          onClick: () => setCurrentSection("context"),
+        },
+      }),
+    );
+    return () => void unlisten.then((f) => f());
+  }, [t]);
+
   // Handy Adaptive (F95): learned words, grouped, with an undo.
   useEffect(() => {
     const unlisten = listen<LearnedNews[]>("learned-words", ({ payload }) => {

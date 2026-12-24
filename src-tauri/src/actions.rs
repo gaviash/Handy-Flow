@@ -1604,6 +1604,7 @@ impl ShortcutAction for TranscribeAction {
         let ctx_settings = get_settings(app);
         // Taken now, so a later dictation's session is never this one's.
         let session = crate::context::session::take();
+        let reads_thread = self.post_process && !self.instruct;
         let capture_task = tauri::async_runtime::spawn_blocking(move || {
             let read = |reuse| {
                 crate::context::capture_with(
@@ -1638,7 +1639,11 @@ impl ShortcutAction for TranscribeAction {
                 }
             });
             let _ = screen_tx.send(screen);
-            capture
+            // Plan 9: the conversation shown now, read while the speech is
+            // recognized. Nothing waits for it.
+            let thread =
+                reads_thread.then(|| crate::context::thread::start(&ctx_settings, &capture));
+            (capture, thread)
         });
 
         let ah = app.clone();
@@ -1790,7 +1795,7 @@ impl ShortcutAction for TranscribeAction {
                             );
 
                             let context_time = Instant::now();
-                            let capture = capture_task.await.unwrap_or_default();
+                            let (capture, thread) = capture_task.await.unwrap_or_default();
                             if rm.was_cancelled_since(cancel_generation) {
                                 discard_cancelled_wav(&wav_path_for_verify);
                                 utils::hide_recording_overlay(&ah);
@@ -1848,6 +1853,18 @@ impl ShortcutAction for TranscribeAction {
                                 &transcription,
                                 &ctx_settings.rewrite_context,
                             );
+                            // Plan 9: the last message received, if it is read by now.
+                            let conversation = thread.as_ref().and_then(|t| t.try_recv().ok());
+                            let site_capture = capture.clone();
+                            if let (Some(c), Some(Some(read)), true) = (
+                                llm_context.as_mut(),
+                                &conversation,
+                                post_process && !instruct,
+                            ) {
+                                c.received =
+                                    crate::context::thread::received(&ctx_settings, &capture, read);
+                                debug!("conversation: ready, sent: {}", c.received.is_some());
+                            }
                             // Plan 10: the project's names this dictation says.
                             if let Some(c) =
                                 llm_context.as_mut().filter(|_| post_process && !instruct)
@@ -2323,6 +2340,15 @@ impl ShortcutAction for TranscribeAction {
                                             stop_time,
                                         );
                                         info!("{}", timings_line(&timings));
+                                        // Plan 9: once pasted, what an unknown site is for.
+                                        if let Some(thread) = thread {
+                                            crate::context::thread::after_paste(
+                                                &ah_clone,
+                                                site_capture,
+                                                conversation,
+                                                thread,
+                                            );
+                                        }
                                     })
                                     .map(|_| ())
                                     .unwrap_or_else(|e| {

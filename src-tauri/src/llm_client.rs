@@ -941,14 +941,19 @@ impl StreamReader {
 
     fn event(&mut self, event: &Value) -> Result<Option<String>, String> {
         if let Some(error) = event.get("error").filter(|e| !e.is_null()) {
-            // Its message may quote the request: only the kind is told.
+            // Its words may quote the request: only a number, or a known kind.
+            const KINDS: [&str; 5] = [
+                "overloaded_error",
+                "rate_limit_error",
+                "api_error",
+                "server_error",
+                "rate_limit_exceeded",
+            ];
             let kind = [&error["code"], &error["type"]]
                 .into_iter()
-                .map(|v| v.as_str().map_or(v.to_string(), str::to_string))
-                .find(|v| {
-                    v != "null"
-                        && v.len() <= 40
-                        && v.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                .find_map(|v| match v.as_str() {
+                    Some(s) => KINDS.contains(&s).then(|| s.to_string()),
+                    None => v.as_u64().map(|n| n.to_string()),
                 })
                 .unwrap_or("unknown".to_string());
             return Err(format!("The answer stopped (error {kind})"));
@@ -958,12 +963,11 @@ impl StreamReader {
             .into_iter()
             .find_map(Value::as_str);
         match reason {
-            Some("length" | "max_tokens" | "content_filter" | "refusal") => {
-                self.end = Some(StreamEnd::Cut)
-            }
-            Some(_) => {
+            Some("stop" | "eos" | "end_turn" | "stop_sequence") => {
                 self.end.get_or_insert(StreamEnd::Done);
             }
+            // A length limit, a filter, a tool: not a whole text.
+            Some(_) => self.end = Some(StreamEnd::Cut),
             None if event["type"] == "message_stop" => {
                 self.end.get_or_insert(StreamEnd::Done);
             }
@@ -1074,27 +1078,33 @@ pub async fn stream_chat(
     };
 
     let mut reader = StreamReader::default();
+    let json = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .is_some_and(|t| t.as_bytes().starts_with(b"application/json"));
+    if json {
+        // An endpoint that doesn't stream answers in one piece.
+        let whole: Value = call.reply(response).await?;
+        reader.event(&whole)?.into_iter().for_each(on_text);
+        return reader
+            .end
+            .ok_or_else(|| "The answer stopped before its end".to_string());
+    }
     let mut chunks = response.bytes_stream();
-    let mut streamed = false;
+
     while let Some(chunk) = chunks.next().await {
         let chunk = chunk.map_err(|e| {
             call.read("unreadable");
             report_reqwest_error("The answer stopped", &e)
         })?;
-        reader.feed(&chunk, &mut |text| {
-            streamed = true;
-            on_text(text);
-        })?;
+        reader.feed(&chunk, &mut on_text)?;
         // Said to be over: the connection may stay open.
         if reader.end.is_some() {
             break;
         }
     }
     let rest = std::mem::take(&mut reader.rest);
-    let last = match serde_json::from_slice::<Value>(&rest) {
-        Ok(whole) if !streamed => reader.event(&whole)?,
-        _ => reader.line(&rest)?,
-    };
+    let last = reader.line(&rest)?;
     last.into_iter().for_each(on_text);
     let end = reader.end;
     call.read(match end {
@@ -1330,7 +1340,8 @@ mod tests {
             .iter()
             .map(|(status, body)| {
                 format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {status}\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    if body.starts_with('{') { "application/json" } else { "text/event-stream" },
                     body.len()
                 )
             })
@@ -1950,9 +1961,11 @@ mod tests {
 
     #[tokio::test]
     async fn an_endpoint_that_does_not_stream_still_answers() {
-        let whole = r#"{"choices":[{"message":{"content":"Oui"},"finish_reason":"stop"}]}"#;
+        let whole = r#"{"choices":[{"message":{"content":"Oui"},"finish_reason":"stop"}]}"#
+            .to_string()
+            + "\n";
         assert_eq!(
-            stream("200 OK", whole, &[], None, "custom").await,
+            stream("200 OK", &whole, &[], None, "custom").await,
             (Ok(StreamEnd::Done), "Oui".into())
         );
     }

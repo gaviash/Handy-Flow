@@ -50,7 +50,8 @@ fn read(path: &Path) -> Result<Profile, String> {
     }
     // Another Windows account's file, or a damaged one: kept, never overwritten.
     log::warn!("Profile unreadable, set aside");
-    std::fs::rename(path, path.with_extension("bad"))
+    let kept = format!("bad-{}", chrono::Utc::now().format("%Y%m%d-%H%M%S%.f"));
+    std::fs::rename(path, path.with_extension(kept))
         .map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(Profile::default())
 }
@@ -127,21 +128,31 @@ mod tests {
         let path = d.join("profile.bin");
         std::fs::write(&path, b"another account's file").unwrap();
         assert_eq!(read(&path), Ok(Profile::default()));
-        assert_eq!(
-            std::fs::read(path.with_extension("bad")).unwrap(),
-            b"another account's file"
-        );
-        // The next save doesn't touch what was set aside.
+        // A second one doesn't take the place of the first.
+        std::fs::write(&path, b"damaged").unwrap();
+        assert_eq!(read(&path), Ok(Profile::default()));
         write(&path, &ada()).unwrap();
-        assert!(path.with_extension("bad").exists());
+        let mut kept: Vec<_> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .filter(|p| p != &path)
+            .map(|p| std::fs::read(p).unwrap())
+            .collect();
+        kept.sort();
+        assert_eq!(kept, [&b"another account's file"[..], b"damaged"]);
         std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
     fn a_failed_save_loses_nothing() {
-        let missing =
-            std::env::temp_dir().join(format!("handy-no-{}/profile.bin", std::process::id()));
-        assert!(write(&missing, &ada()).is_err());
+        let d = dir("failed");
+        let path = d.join("profile.bin");
+        write(&path, &ada()).unwrap();
+        // The file written aside can't be: a folder has its name.
+        std::fs::create_dir(path.with_extension("tmp")).unwrap();
+        assert!(write(&path, &Profile::default()).is_err());
+        assert_eq!(read(&path), Ok(ada()));
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     #[test]

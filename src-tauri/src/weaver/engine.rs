@@ -114,7 +114,12 @@ impl Engine {
         use Phase::*;
         // Past its time a turn is over, whatever comes next.
         let late = self.phase == Writing && now >= self.heard + TOTAL;
-        if late && matches!(event, Event::Text(..) | Event::End(_) | Event::Tick) {
+        if late
+            && matches!(
+                event,
+                Event::Text(..) | Event::End(_) | Event::Broken(..) | Event::Tick
+            )
+        {
             self.phase = Failed(self.unfinished());
             return vec![Effect::Stop];
         }
@@ -140,9 +145,13 @@ impl Engine {
                 vec![]
             }
             (Writing, Event::Text(call, text)) if call == self.call => {
-                self.alive = now;
                 self.stream.push_str(&text);
-                self.reply = parse(&self.stream);
+                let reply = parse(&self.stream);
+                // Thinking counts as life only before the first word.
+                if !self.shown() || reply != self.reply {
+                    self.alive = now;
+                }
+                self.reply = reply;
                 vec![]
             }
             (Writing, Event::End(call)) if call == self.call => {
@@ -461,6 +470,27 @@ mod tests {
             r.go(Event::Text(call, String::new()));
         }
         assert_eq!(r.wait(2), vec![Effect::Stop, Effect::Ask(SPARE)]);
+    }
+
+    #[test]
+    fn empty_pieces_after_the_text_are_silence() {
+        let (mut r, call) = Run::writing();
+        r.go(Event::Text(call, "<texte>Jeudi".into()));
+        r.wait(7);
+        r.go(Event::Text(call, String::new()));
+        assert_eq!(r.wait(1), vec![Effect::Stop]);
+        assert_eq!(r.e.phase, Phase::Failed(Reason::Cut));
+    }
+
+    #[test]
+    fn no_spare_once_the_time_is_over() {
+        let (mut r, call) = Run::writing();
+        r.now += Duration::from_secs(90);
+        assert_eq!(
+            r.go(Event::Broken(call, Reason::Provider)),
+            vec![Effect::Stop]
+        );
+        assert_eq!(r.e.phase, Phase::Failed(Reason::Provider));
     }
 
     #[test]

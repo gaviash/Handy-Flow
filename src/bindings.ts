@@ -559,6 +559,47 @@ async changeVscodeScreenReaderSetting(enabled: boolean) : Promise<void> {
 async changeProjectNamesSetting(enabled: boolean) : Promise<void> {
     await TAURI_INVOKE("change_project_names_setting", { enabled });
 },
+async getSites() : Promise<SiteEntry[]> {
+    return await TAURI_INVOKE("get_sites");
+},
+async setSiteKind(key: string, content: Content) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_site_kind", { key, content }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async forgetSite(key: string) : Promise<Result<null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("forget_site", { key }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async changeLastMessageSetting(allowed: boolean) : Promise<void> {
+    await TAURI_INVOKE("change_last_message_setting", { allowed });
+},
+async getProfile() : Promise<Result<Profile, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_profile") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Returns the profile as kept.
+ */
+async saveProfile(profile: Profile) : Promise<Result<Profile, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_profile", { profile }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async changeLanguageDetectionSetting(mode: LanguageDetectionMode) : Promise<Result<null, string>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("change_language_detection_setting", { mode }) };
@@ -1619,6 +1660,11 @@ vscode_screen_reader?: boolean;
  */
 project_names?: boolean; 
 /**
+ * Plan 9: the last message received goes with a dictation, and an unknown
+ * site's page is shown once to the model. `None`: not answered yet, so no.
+ */
+last_message_in_dictation?: boolean | null; 
+/**
  * Defaults to empty on partial stores; the load path merges in the
  * default bindings for any missing keys before the settings are used.
  */
@@ -1773,6 +1819,7 @@ export type AutoUnavailableReason =
 { kind: "no_match" }
 export type AvailableAccelerators = { transcribe: string[]; gpu_devices: GpuDeviceOption[] }
 export type BindingResponse = { success: boolean; binding: ShortcutBinding | null; error: string | null }
+export type By = "ai" | "user"
 /**
  * One reading of the destination at release.
  */
@@ -2211,6 +2258,7 @@ export type PrefError = "empty" | "too_long" | "multi_line" | "too_many" | "dupl
  * list, `index` 0).
  */
 export type PrefRejected = { index: number; error: PrefError }
+export type Profile = { about: string; signature: string }
 export type ProviderCaps = { id: string; 
 /**
  * The features this provider can serve.
@@ -2260,7 +2308,11 @@ export type RecordingStateEvent = { phase: RecordingPhase }
  * What started a report: a dictation, a spoken instruction, Polish or a
  * saved transformation of the selection.
  */
-export type ReportKind = "dictation" | "instruction" | "polish" | "transform"
+export type ReportKind = "dictation" | "instruction" | "polish" | "transform" | 
+/**
+ * Plan 9: an unknown site, shown once to the model.
+ */
+"site"
 /**
  * A retired ONNX model found on disk.
  */
@@ -2330,6 +2382,10 @@ export type ShortcutActivation =
  */
 "hold_or_toggle"
 export type ShortcutBinding = { id: string; name: string; description: string; default_binding: string; current_binding: string }
+/**
+ * A recognized site or app, for the Context page.
+ */
+export type SiteEntry = { key: string; content: Content; by: By }
 /**
  * A user snippet (F120): said on its own, `trigger` inserts `text`.
  */
