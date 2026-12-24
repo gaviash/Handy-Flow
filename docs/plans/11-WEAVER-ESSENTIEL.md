@@ -248,3 +248,15 @@ Gardé, accepté par Codex : Tab dans un autre brouillon du même onglet quand W
 **Où c'est :** `context/ocr.rs`, `weaver/shell.rs` (`look`, `look_at`), `weaver/journal.rs`, `context/thread.rs` (`refusal`). Bancs : `bench-uia/ocr.py`, `bench-weaver/lab_claude.py`.
 
 **Revues Codex (six tours).** Corrigé : lieu et titre revérifiés avant et après la lecture de l'écran ; rien n'est lu sans accord ; voie de lecture propre à Weaver ; 1,5 s au plus après la parole ; journal écrit sur son propre fil. Laissé : texte d'une page exclue intégrée dans une page autorisée (déjà le cas pour toute lecture, rare) ; le champ est relu après la parole (environ 20 ms, voulu : l'utilisateur a pu taper) ; une fenêtre bloquée suspend l'OCR jusqu'à son retour.
+
+## L. Tableaux, longs messages et raccourcis (24/12, deuxième essai de Gavri)
+
+**Ce que le journal a montré.** Un mail de 11 058 caractères lu sans son tableau, puis coupé à 6 000. Chrome met le texte d'une case dans le nom d'un élément `DataItem` sans enfant ; le lecteur ne lisait jamais le nom d'un conteneur.
+
+**Fait :**
+1. Tableaux lus ligne par ligne, `a | b | c` (`Kind::Cell`). Une ligne d'une seule case n'est pas un tableau : WhatsApp présente ainsi ses messages. Vaut aussi pour le dernier message joint aux dictées.
+2. Un long message prend la place que les autres laissent ; total de la conversation inchangé (16 000).
+3. Autour du curseur : 5 500 avant, 1 500 après (au lieu de 8 000 et 3 000).
+4. Un raccourci déjà pris est refusé, avec le nom de son propriétaire, à la saisie comme à la remise à zéro.
+
+**Vérifié** dans un vrai Chrome sur un tableau inventé (`bench-uia/table.html`).
