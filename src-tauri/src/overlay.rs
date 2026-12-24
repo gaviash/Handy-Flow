@@ -199,38 +199,71 @@ fn force_overlay_topmost(overlay_window: &tauri::webview::WebviewWindow) {
     });
 }
 
-fn get_monitor_with_cursor(app_handle: &AppHandle) -> Option<tauri::Monitor> {
-    if let Some(mouse_location) = input::get_cursor_position(app_handle) {
-        if let Ok(monitors) = app_handle.available_monitors() {
-            for monitor in monitors {
-                // On Windows both the cursor (enigo -> GetCursorPos) and the
-                // monitor bounds are physical pixels, so compare them directly.
-                #[cfg(target_os = "windows")]
-                if is_mouse_within_monitor(mouse_location, monitor.position(), monitor.size()) {
-                    return Some(monitor);
-                }
+/// Which screen holds the first of `points` that is on one.
+fn first_hit(
+    points: &[(i32, i32)],
+    screens: &[(PhysicalPosition<i32>, PhysicalSize<u32>)],
+) -> Option<usize> {
+    points.iter().find_map(|point| {
+        screens
+            .iter()
+            .position(|(position, size)| is_mouse_within_monitor(*point, position, size))
+    })
+}
 
-                // macOS/Linux: enigo returns logical coords, so scale the bounds down.
-                #[cfg(not(target_os = "windows"))]
-                {
-                    let scale = monitor.scale_factor();
-                    let pos = PhysicalPosition::new(
+/// The middle of the window being typed in, in physical pixels.
+#[cfg(target_os = "windows")]
+fn active_window_center() -> Option<(i32, i32)> {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+
+    let window = HWND(crate::context::foreground_window()? as *mut _);
+    let mut r = RECT::default();
+    // SAFETY: a plain query; a window closed meanwhile is an error.
+    unsafe { GetWindowRect(window, &mut r) }.ok()?;
+    Some(((r.left + r.right) / 2, (r.top + r.bottom) / 2))
+}
+
+/// The screen the text goes to: the active window's on Windows, else the
+/// mouse's.
+fn target_monitor(app_handle: &AppHandle) -> Option<tauri::Monitor> {
+    let monitors = app_handle.available_monitors().unwrap_or_default();
+    let screens: Vec<_> = monitors
+        .iter()
+        .map(|monitor| {
+            // On Windows windows, cursor (enigo -> GetCursorPos) and monitor
+            // bounds are all physical pixels, so compare them directly.
+            #[cfg(target_os = "windows")]
+            {
+                (*monitor.position(), *monitor.size())
+            }
+
+            // macOS/Linux: enigo returns logical coords, so scale the bounds down.
+            #[cfg(not(target_os = "windows"))]
+            {
+                let scale = monitor.scale_factor();
+                (
+                    PhysicalPosition::new(
                         (monitor.position().x as f64 / scale) as i32,
                         (monitor.position().y as f64 / scale) as i32,
-                    );
-                    let size = PhysicalSize::new(
+                    ),
+                    PhysicalSize::new(
                         (monitor.size().width as f64 / scale) as u32,
                         (monitor.size().height as f64 / scale) as u32,
-                    );
-                    if is_mouse_within_monitor(mouse_location, &pos, &size) {
-                        return Some(monitor);
-                    }
-                }
+                    ),
+                )
             }
-        }
-    }
+        })
+        .collect();
 
-    app_handle.primary_monitor().ok().flatten()
+    let mut points = Vec::new();
+    #[cfg(target_os = "windows")]
+    points.extend(active_window_center());
+    points.extend(input::get_cursor_position(app_handle));
+
+    first_hit(&points, &screens)
+        .and_then(|i| monitors.into_iter().nth(i))
+        .or_else(|| app_handle.primary_monitor().ok().flatten())
 }
 
 fn is_mouse_within_monitor(
@@ -272,7 +305,7 @@ pub(crate) fn calculate_overlay_position(
     width: f64,
     height: f64,
 ) -> Option<(f64, f64)> {
-    let monitor = get_monitor_with_cursor(app_handle)?;
+    let monitor = target_monitor(app_handle)?;
     let scale = monitor.scale_factor();
     let monitor_x = monitor.position().x as f64 / scale;
     let monitor_y = monitor.position().y as f64 / scale;
@@ -368,8 +401,8 @@ fn place_windows_overlay(
 ) -> Result<(), String> {
     use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER};
 
-    let monitor = get_monitor_with_cursor(app_handle)
-        .ok_or_else(|| "failed to determine the monitor containing the cursor".to_string())?;
+    let monitor = target_monitor(app_handle)
+        .ok_or_else(|| "failed to determine the monitor to show the overlay on".to_string())?;
     let text_scale = windows_text_scale_factor();
     let (x, y, width, height) = windows_overlay_bounds(
         *monitor.position(),
@@ -949,6 +982,21 @@ mod tests {
         assert!(is_mouse_within_monitor((-1, 1239), &position, &size));
         assert!(!is_mouse_within_monitor((0, 0), &position, &size));
         assert!(!is_mouse_within_monitor((-1, 1240), &position, &size));
+    }
+
+    #[test]
+    fn the_screen_of_the_active_window_wins() {
+        let full = PhysicalSize::new(1920, 1080);
+        let screens = [
+            (PhysicalPosition::new(0, 0), full),
+            (PhysicalPosition::new(-1920, -84), full),
+        ];
+        let (window, mouse) = ((-900, 400), (500, 500));
+        assert_eq!(first_hit(&[window, mouse], &screens), Some(1));
+        // No active window, or one off every screen: the mouse's.
+        assert_eq!(first_hit(&[mouse], &screens), Some(0));
+        assert_eq!(first_hit(&[(9_000, 0), mouse], &screens), Some(0));
+        assert_eq!(first_hit(&[(9_000, 0)], &screens), None);
     }
 
     #[cfg(target_os = "windows")]
