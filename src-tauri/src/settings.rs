@@ -614,6 +614,10 @@ pub struct AppSettings {
     /// first request.
     #[serde(default)]
     pub weave_conversation: Option<bool>,
+    /// Plan 11: each step of Weaver written in clear in the log folder, to
+    /// find out what went wrong.
+    #[serde(default)]
+    pub weaver_journal: bool,
     /// Defaults to empty on partial stores; the load path merges in the
     /// default bindings for any missing keys before the settings are used.
     #[serde(default)]
@@ -1427,6 +1431,7 @@ pub fn get_default_settings() -> AppSettings {
         project_names: true,
         last_message_in_dictation: None,
         weave_conversation: None,
+        weaver_journal: false,
         styles: crate::context::Styles::default(),
         snippets: Vec::new(),
         user_name: String::new(),

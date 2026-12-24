@@ -15,22 +15,37 @@ pub fn recipe(process: &str, host: Option<&str>) -> Option<&'static Recipe> {
     })
 }
 
-/// Whether a place may be read at all: what the settings say now, and what
-/// the capture could check.
-pub fn open_place(s: &AppSettings, c: &Capture) -> bool {
+/// Why a place may not be read, from what the settings say now and what the
+/// capture could check; `None`: it may.
+pub fn refusal(s: &AppSettings, c: &Capture) -> Option<&'static str> {
     let host = c.host.as_deref();
-    // A browser whose site can't be read may show an excluded one.
-    let blind = host.is_none() && super::is_browser(&c.process);
-    s.context_enabled
-        && s.context_send_enabled
-        && c.rooted
-        && !(c.sensitive || c.excluded || c.unchecked() || c.terminal || blind)
-        && !super::is_excluded(
-            &c.process,
-            host,
-            &s.context_excluded_apps,
-            &s.context_excluded_domains,
-        )
+    let excluded = || {
+        let (apps, domains) = (&s.context_excluded_apps, &s.context_excluded_domains);
+        super::is_excluded(&c.process, host, apps, domains)
+    };
+    if !(s.context_enabled && s.context_send_enabled) {
+        Some("context is off")
+    } else if c.sensitive {
+        Some("password field")
+    } else if c.excluded || excluded() {
+        Some("excluded app or site")
+    } else if c.unchecked() {
+        Some("the password check did not answer")
+    } else if c.terminal {
+        Some("terminal")
+    } else if host.is_none() && super::is_browser(&c.process) {
+        // It may show an excluded site.
+        Some("the browser's site could not be read")
+    } else if !c.rooted {
+        Some("the field's window is not known")
+    } else {
+        None
+    }
+}
+
+/// Whether a place may be read at all.
+pub fn open_place(s: &AppSettings, c: &Capture) -> bool {
+    refusal(s, c).is_none()
 }
 
 /// Whether this dictation reads the conversation around its field.
@@ -51,7 +66,7 @@ pub fn start(s: &AppSettings, c: &Capture, wanted: bool) -> mpsc::Receiver<Optio
         let (c, name) = (c.clone(), s.user_name.clone());
         std::thread::spawn(move || {
             let started = std::time::Instant::now();
-            let read = super::read_thread(&c, &name);
+            let read = super::read_thread(&c, &name, super::THREAD_LIMITS);
             log::debug!(
                 "conversation: {}, {} messages, {} chars, {:?}",
                 read.as_ref()

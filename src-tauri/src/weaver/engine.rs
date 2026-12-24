@@ -57,6 +57,9 @@ pub enum Event {
     Broken(Call, Reason),
     Tick,
     Retry,
+    /// More is known than when this turn was asked (the user has just allowed
+    /// the conversation): the draft is written again.
+    Again(u32),
     Escape,
     DictationStarted,
     /// Tab; `here`: the field the draft is for has the focus.
@@ -181,6 +184,16 @@ impl Engine {
                 self.turn(Model::Spare);
                 self.heard = now;
                 self.ask(now)
+            }
+            (
+                Writing | Ready | Failed(Reason::Provider | Reason::Cut | Reason::NoText),
+                Event::Again(turn),
+            ) if turn == self.call.turn => {
+                let mut effects = self.stop();
+                self.turn(Model::Main);
+                self.heard = now;
+                effects.extend(self.ask(now));
+                effects
             }
             (Ready, Event::Tab { here: true }) => {
                 self.phase = Pasted;
@@ -320,6 +333,32 @@ mod tests {
         );
         assert_eq!(r.e.phase, Phase::Pasted);
         assert_eq!(r.go(Event::Tab { here: true }), vec![]);
+    }
+
+    #[test]
+    fn a_draft_is_written_again_once_the_conversation_is_allowed() {
+        let again = Call {
+            turn: 2,
+            model: Model::Main,
+        };
+        let (mut r, old) = Run::ready();
+        assert_eq!(r.go(Event::Again(1)), vec![Effect::Ask(again)]);
+        assert_eq!(r.e.phase, Phase::Writing);
+        // The first answer no longer speaks to anybody.
+        r.go(Event::Text(old, DRAFT.into()));
+        assert_eq!(r.e.reply.text, None);
+        // Still being written: that answer stops first.
+        let (mut r, _) = Run::writing();
+        assert_eq!(
+            r.go(Event::Again(1)),
+            vec![Effect::Stop, Effect::Ask(again)]
+        );
+        // Too late for a draft pasted, closed, or of another turn.
+        let (mut r, _) = Run::ready();
+        assert_eq!(r.go(Event::Again(7)), vec![]);
+        r.go(Event::Tab { here: true });
+        assert_eq!(r.go(Event::Again(1)), vec![]);
+        assert_eq!(r.e.phase, Phase::Pasted);
     }
 
     #[test]
@@ -532,6 +571,8 @@ mod tests {
                 (Event::Tick, 0),
                 (Event::Tick, 9),
                 (Event::Retry, 0),
+                (Event::Again(1), 0),
+                (Event::Again(2), 0),
                 (Event::Escape, 0),
                 (Event::DictationStarted, 0),
                 (Event::Tab { here: true }, 0),

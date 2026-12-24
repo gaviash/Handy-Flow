@@ -613,10 +613,14 @@ async weaverClose() : Promise<void> {
     await TAURI_INVOKE("weaver_close");
 },
 /**
- * Asked in the panel, changed in Context: for the next requests.
+ * Asked in the panel, changed on Weaver's page. The draft shown was written
+ * without what is now allowed: it is written again with it.
  */
 async weaverConsent(allowed: boolean) : Promise<void> {
     await TAURI_INVOKE("weaver_consent", { allowed });
+},
+async changeWeaverJournalSetting(enabled: boolean) : Promise<void> {
+    await TAURI_INVOKE("change_weaver_journal_setting", { enabled });
 },
 async changeLanguageDetectionSetting(mode: LanguageDetectionMode) : Promise<Result<null, string>> {
     try {
@@ -1687,6 +1691,11 @@ last_message_in_dictation?: boolean | null;
  * first request.
  */
 weave_conversation?: boolean | null; 
+/**
+ * Plan 11: each step of Weaver written in clear in the log folder, to
+ * find out what went wrong.
+ */
+weaver_journal?: boolean; 
 /**
  * Defaults to empty on partial stores; the load path merges in the
  * default bindings for any missing keys before the settings are used.

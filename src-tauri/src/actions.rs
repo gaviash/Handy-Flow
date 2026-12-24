@@ -1499,6 +1499,9 @@ impl ShortcutAction for TranscribeAction {
                 if self.post_process && !self.instruct {
                     crate::project::prepare(&settings);
                 }
+                if self.weave {
+                    crate::weaver::shell::look_now(app);
+                }
                 // Plan 2 (W3): the pill shows the destination's icon, and
                 // follows the foreground window until recording stops.
                 // Stop and Escape both change the capture generation: the
@@ -1660,12 +1663,8 @@ impl ShortcutAction for TranscribeAction {
             let _ = screen_tx.send(screen);
             // Plan 9: the conversation shown now, read while the speech is
             // recognized. Nothing waits for it.
-            let thread = (reads_thread || weave).then(|| {
-                let wanted = if weave {
-                    crate::weaver::shell::wants_thread(&ctx_settings, &capture)
-                } else {
-                    crate::context::thread::wanted(&ctx_settings, &capture)
-                };
+            let thread = reads_thread.then(|| {
+                let wanted = crate::context::thread::wanted(&ctx_settings, &capture);
                 crate::context::thread::start(&ctx_settings, &capture, wanted)
             });
             (capture, thread)
@@ -1832,11 +1831,7 @@ impl ShortcutAction for TranscribeAction {
                                 discard_cancelled_wav(&wav_path_for_verify);
                                 utils::hide_recording_overlay(&ah);
                                 set_tray_state(&ah, TrayIconState::Idle);
-                                tauri::async_runtime::spawn(hearing.heard(
-                                    transcription,
-                                    capture,
-                                    thread,
-                                ));
+                                tauri::async_runtime::spawn(hearing.heard(transcription, capture));
                                 return;
                             }
                             // F79: a password field gets the raw transcript, nothing sent or kept.

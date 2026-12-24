@@ -2,14 +2,18 @@
 //! shows it. Everything decided without the app is in the pure modules beside.
 
 use super::engine::{Call, Effect, Engine, Event, Model, Phase, Reason};
-use super::place::{can_paste, draft_settings, mark, not_yet_typed, previous_for, Draft, Place};
+use super::journal::note;
+use super::place::{
+    can_paste, draft_settings, mark, needs_screen, not_yet_typed, previous_for, Draft, Place,
+};
 use super::prompt::{message, Ask, Target, PROMPT};
-use crate::context::conversation::{Conversation, Origin};
+use crate::context::conversation::{Conversation, Limits, Origin};
 use crate::context::{Capture, Content, Focused};
 use crate::features::{at_quota, feature_target, Feature, Reasoning};
 use crate::settings::{get_settings, AppSettings, ShortcutBinding};
 use once_cell::sync::Lazy;
 use serde::Serialize;
+use serde_json::json;
 use std::sync::{mpsc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -18,6 +22,16 @@ const WINDOW: &str = "weaver";
 const SIZE: (f64, f64) = (552.0, 452.0);
 /// How long Tab and Escape belong to a draft nobody pastes.
 const HELD: Duration = Duration::from_secs(120);
+/// Characters read on each side of the cursor.
+const FIELD_CHARS: i32 = 10_000;
+/// More than a dictation gets: it is read while the user speaks.
+const LIMITS: Limits = Limits {
+    nodes: 5_000,
+    chars: 24_000,
+    time: Duration::from_secs(4),
+};
+/// How long the request waits for what is still being read.
+const PATIENCE: Duration = Duration::from_secs(4);
 const PASTE_KEY: &str = "weaver_paste";
 const CLOSE_KEY: &str = "weaver_close";
 
@@ -54,6 +68,10 @@ struct State {
     /// What the question is made from, made again for each call: the settings
     /// may have changed.
     conversation: Option<Conversation>,
+    /// What the window shows, when the app itself tells too little.
+    screen: Option<String>,
+    /// What is read while the user speaks.
+    look: Option<mpsc::Receiver<Look>>,
     previous: Option<String>,
     seen: Option<&'static str>,
     unread_reply: bool,
@@ -78,6 +96,8 @@ static STATE: Lazy<Mutex<State>> = Lazy::new(|| {
         request: String::new(),
         question: String::new(),
         conversation: None,
+        screen: None,
+        look: None,
         previous: None,
         seen: None,
         unread_reply: false,
@@ -162,6 +182,10 @@ fn apply(app: &AppHandle, event: Event) {
     let streaming = matches!(event, Event::Text(..) | Event::Tick);
     let mut s = lock();
     let before = s.engine.phase;
+    let what = match &event {
+        Event::Text(..) | Event::Tick => String::new(),
+        event => format!("{event:?}"),
+    };
     let effects = s.engine.step(event, Instant::now());
     let mut paste = None;
     for effect in effects {
@@ -178,6 +202,14 @@ fn apply(app: &AppHandle, event: Event) {
     let phase = s.engine.phase;
     let mut kept = None;
     if phase != before {
+        let (turn, reply) = (s.engine.turn_now(), s.engine.reply.clone());
+        note(turn, "phase", || {
+            let ended = !matches!(phase, Phase::Listening | Phase::Reading | Phase::Writing);
+            json!({
+                "from": format!("{before:?}"), "to": format!("{phase:?}"), "event": what,
+                "text": reply.text.filter(|_| ended), "remark": reply.remark,
+            })
+        });
         s.since = Instant::now();
         if phase == Phase::Ready {
             kept = finish(&mut s);
@@ -244,13 +276,14 @@ fn ask(app: &AppHandle, call: Call) -> tauri::async_runtime::JoinHandle<()> {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let settings = get_settings(&app);
-        let (capture, request, selection, conversation, previous) = {
+        let (capture, request, selection, conversation, screen, previous) = {
             let s = lock();
             (
                 s.capture.clone(),
                 s.request.clone(),
                 s.replaces.clone(),
                 s.conversation.clone(),
+                s.screen.clone(),
                 s.previous.clone(),
             )
         };
@@ -263,7 +296,8 @@ fn ask(app: &AppHandle, call: Call) -> tauri::async_runtime::JoinHandle<()> {
             return apply(&app, Event::Broken(call, Reason::Private));
         }
         // No longer allowed: neither the conversation, nor a draft made from it.
-        let revoked = conversation.is_some() && !wants_thread(&settings, &capture);
+        let read = conversation.is_some() || screen.is_some();
+        let revoked = read && refusal(&settings, &capture).is_some();
         let question = question(
             &app,
             &settings,
@@ -271,6 +305,7 @@ fn ask(app: &AppHandle, call: Call) -> tauri::async_runtime::JoinHandle<()> {
             &request,
             &selection,
             conversation.as_ref().filter(|_| !revoked),
+            screen.as_deref().filter(|_| !revoked),
             previous.as_deref().filter(|_| !revoked),
         );
         {
@@ -285,6 +320,14 @@ fn ask(app: &AppHandle, call: Call) -> tauri::async_runtime::JoinHandle<()> {
         };
         // Thinking made the first word wait 8 to 69 s for no better text
         // (lab of 24/12).
+        note(call.turn, "asked", || {
+            json!({
+                "provider": provider.id, "model": model, "spare": call.model == Model::Spare,
+                "revoked": revoked, "characters": question.chars().count(), "question": question,
+            })
+        });
+        let asked = Instant::now();
+        let mut first = None;
         let end = crate::llm_client::stream_chat(
             &provider,
             key,
@@ -292,9 +335,23 @@ fn ask(app: &AppHandle, call: Call) -> tauri::async_runtime::JoinHandle<()> {
             question,
             PROMPT.to_string(),
             Some(Reasoning::Off),
-            |text| apply(&app, Event::Text(call, text)),
+            |text| {
+                first.get_or_insert_with(|| asked.elapsed());
+                apply(&app, Event::Text(call, text))
+            },
         )
         .await;
+        note(call.turn, "answered", || {
+            json!({
+                "first_word_ms": first.map(|d| d.as_millis() as u64),
+                "all_ms": asked.elapsed().as_millis() as u64,
+                "end": match &end {
+                    Ok(crate::llm_client::StreamEnd::Done) => "done".to_string(),
+                    Ok(crate::llm_client::StreamEnd::Cut) => "cut".to_string(),
+                    Err(e) => e.to_string(),
+                },
+            })
+        });
         apply(
             &app,
             match end {
@@ -331,6 +388,7 @@ pub fn press(app: &AppHandle) {
         (s.request, s.question, s.replaces) = Default::default();
         (s.seen, s.ask_consent, s.pasted_at) = Default::default();
         (s.conversation, s.previous) = Default::default();
+        (s.screen, s.look) = Default::default();
         s.unread_reply = false;
         s.here = false;
     }
@@ -382,11 +440,151 @@ impl Drop for Hearing {
     }
 }
 
-/// Whether Weaver may read the conversation around this field.
-pub fn wants_thread(s: &AppSettings, c: &Capture) -> bool {
-    s.weave_conversation == Some(true)
-        && !matches!(c.content, None | Some(Content::Document | Content::Code))
-        && crate::context::thread::open_place(s, c)
+/// Why Weaver may not read what is around this field; `None`: it may.
+fn refusal(s: &AppSettings, c: &Capture) -> Option<&'static str> {
+    crate::context::thread::refusal(s, c).or(match s.weave_conversation {
+        Some(true) => None,
+        Some(false) => Some("the user said no"),
+        None => Some("the user was not asked yet"),
+    })
+}
+
+/// Whether messages may be looked for here; a document and code have none.
+fn talks(c: &Capture) -> bool {
+    !matches!(c.content, None | Some(Content::Document | Content::Code))
+}
+
+/// What is around a field: read while the user speaks, sent only if the
+/// request is still for that place.
+#[derive(Default)]
+struct Look {
+    capture: Capture,
+    refused: Option<&'static str>,
+    conversation: Option<Conversation>,
+    screen: Option<String>,
+}
+
+/// Reads the place of `capture`. Slow: never on a thread something waits for.
+fn look(settings: &AppSettings, capture: Capture, turn: u32) -> Look {
+    let started = Instant::now();
+    let refused = refusal(settings, &capture);
+    note(turn, "place", || {
+        // A password field or an excluded place leaves nothing here either.
+        let private = capture.sensitive || capture.excluded;
+        json!({
+            "app": capture.process, "site": capture.host, "content": capture.content,
+            "title": (!private).then_some(&capture.title),
+            "field": (!private).then_some(&capture.field_label),
+            "on_page": capture.on_page, "window_known": capture.rooted,
+            "password_checked": capture.password_checked, "password": capture.sensitive,
+            "excluded": capture.excluded, "not_read_because": refused,
+        })
+    });
+    if refused.is_some() {
+        log::info!(
+            "Weaver {turn}: nothing read: {}",
+            refused.unwrap_or_default()
+        );
+        return Look {
+            capture,
+            refused,
+            ..Default::default()
+        };
+    }
+    let (_, area) = crate::context::read_around(&capture, 1);
+    let window = capture.window;
+    let (tx, shown) = mpsc::channel();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        let _ = tx.send((crate::context::read_window(window, area), started.elapsed()));
+    });
+    let conversation = talks(&capture)
+        .then(|| crate::context::read_thread(&capture, &settings.user_name, LIMITS))
+        .flatten();
+    let conversation_ms = started.elapsed().as_millis() as u64;
+    let (screen, screen_ms) = match shown.recv_timeout(PATIENCE) {
+        Ok((read, took)) => (read, took.as_millis() as u64),
+        Err(_) => (Err("too slow".to_string()), PATIENCE.as_millis() as u64),
+    };
+    note(turn, "read", || {
+        json!({
+            "conversation": conversation.as_ref().map(|c| json!({
+                "origin": format!("{:?}", c.origin), "subject": c.subject,
+                "field_inside": c.field_inside, "complete": c.complete,
+                "messages": c.messages.iter().map(|m| json!({
+                    "author": m.author, "who": format!("{:?}", m.who), "text": m.text,
+                })).collect::<Vec<_>>(),
+            })),
+            "conversation_looked_for": talks(&capture), "conversation_ms": conversation_ms,
+            "screen": screen.as_ref().ok(), "screen_failed": screen.as_ref().err(),
+            "screen_area": area, "screen_ms": screen_ms,
+        })
+    });
+    log::info!(
+        "Weaver {turn}: read in {:?}: {} messages, screen {}",
+        started.elapsed(),
+        conversation.as_ref().map_or(0, |c| c.messages.len()),
+        match &screen {
+            Ok(text) => format!("{} chars", text.chars().count()),
+            Err(why) => why.clone(),
+        }
+    );
+    Look {
+        screen: screen.ok().filter(|s| !s.trim().is_empty()),
+        capture,
+        refused: None,
+        conversation,
+    }
+}
+
+/// The microphone is on: reads what is around while the user speaks.
+pub fn look_now(app: &AppHandle) {
+    let (tx, rx) = mpsc::channel();
+    let turn = {
+        let mut s = lock();
+        if s.engine.phase != Phase::Listening {
+            return;
+        }
+        s.look = Some(rx);
+        s.engine.turn_now()
+    };
+    let settings = get_settings(app);
+    std::thread::spawn(move || {
+        let _ = tx.send(look(&settings, place_now(&settings), turn));
+    });
+}
+
+fn place_now(settings: &AppSettings) -> Capture {
+    crate::context::capture(
+        true,
+        &settings.context_excluded_apps,
+        &settings.context_excluded_domains,
+    )
+}
+
+/// What was read while the user spoke, or now when that is of no use.
+fn look_at(settings: &AppSettings, capture: &Capture, turn: u32) -> Look {
+    let early = lock().look.take();
+    let early = early.map(|rx| rx.recv_timeout(PATIENCE));
+    let why = match &early {
+        None => "nothing was read before",
+        Some(Err(_)) => "the first reading was too slow",
+        Some(Ok(l)) if !Place::of(&l.capture).same(&Place::of(capture)) => "the place changed",
+        Some(Ok(l)) if l.refused.is_some() => "the first reading was refused",
+        Some(Ok(l)) if talks(capture) && l.conversation.is_none() => "no conversation at first",
+        Some(Ok(_)) => "",
+    };
+    note(
+        turn,
+        "reading_used",
+        || json!({ "while_speaking": why.is_empty(), "why_not": why }),
+    );
+    match early {
+        Some(Ok(l)) if why.is_empty() => l,
+        // Once more would be as slow: the request alone, then.
+        Some(Err(_)) => Look::default(),
+        _ => look(settings, capture.clone(), turn),
+    }
 }
 
 static REPLY: Lazy<regex::Regex> = Lazy::new(|| {
@@ -398,12 +596,7 @@ static REPLY: Lazy<regex::Regex> = Lazy::new(|| {
 
 impl Hearing {
     /// The request is transcribed: reads what is around, and asks.
-    pub async fn heard(
-        mut self,
-        request: String,
-        capture: Capture,
-        thread: Option<mpsc::Receiver<Option<Conversation>>>,
-    ) {
+    pub async fn heard(mut self, request: String, mut capture: Capture) {
         self.done = true;
         let (app, turn) = (self.app.clone(), self.turn);
         let refuse = |why| apply(&app, Event::Refused(turn, why));
@@ -413,18 +606,33 @@ impl Hearing {
         if capture.sensitive || capture.excluded {
             return refuse(Reason::Private);
         }
-        // The speech is known: the conversation has a last moment to come.
-        let conversation = tauri::async_runtime::spawn_blocking(move || {
-            thread?.recv_timeout(Duration::from_millis(1_500)).ok()?
-        })
-        .await
-        .ok()
-        .flatten();
+        note(turn, "request", || json!(request));
         let settings = get_settings(&app);
+        let (seen, around) = {
+            let (settings, capture) = (settings.clone(), capture.clone());
+            tauri::async_runtime::spawn_blocking(move || {
+                let seen = look_at(&settings, &capture, turn);
+                // Read last: the user may have typed while speaking.
+                let open = crate::context::thread::open_place(&settings, &capture);
+                let around = open.then(|| crate::context::read_around(&capture, FIELD_CHARS).0);
+                (seen, around.flatten())
+            })
+            .await
+            .unwrap_or_default()
+        };
+        if around.is_some() {
+            capture.field = around;
+        }
         // The settings may have changed while it was read.
-        let conversation = conversation
-            .filter(|_| wants_thread(&settings, &capture))
-            .filter(|c| c.field_inside != Some(false));
+        let settings = AppSettings {
+            weave_conversation: get_settings(&app).weave_conversation,
+            ..settings
+        };
+        let allowed = refusal(&settings, &capture).is_none();
+        let conversation = seen.conversation.filter(|_| allowed);
+        let little = needs_screen(conversation.as_ref(), capture.field.as_ref());
+        let screen = seen.screen.filter(|_| allowed && little);
+        let conversation = conversation.filter(|c| c.field_inside != Some(false));
         let selection = {
             let (app, capture) = (app.clone(), capture.clone());
             let here = Place::of(&capture);
@@ -460,16 +668,35 @@ impl Hearing {
                 (Some(c), _) if c.origin == Origin::Recipe => "conversation",
                 (Some(_), _) => "page",
                 (None, false) => "selection",
+                (None, true) if screen.is_some() => "screen",
                 (None, true) if field_read => "field",
                 _ => "none",
             });
+            let size = |t: Option<&str>| t.map_or(0, |t| t.chars().count());
+            let summary = json!({
+                "seen": s.seen,
+                "messages": conversation.as_ref().map_or(0, |c| c.messages.len()),
+                "conversation": conversation.as_ref().map_or(0, |c| {
+                    c.messages.iter().map(|m| size(Some(&m.text))).sum()
+                }),
+                "before_cursor": size(capture.field.as_ref().map(|f| f.before.as_str())),
+                "after_cursor": size(capture.field.as_ref().map(|f| f.after.as_str())),
+                "cursor_known": capture.field.as_ref().map(|f| f.caret_known),
+                "selection": size(Some(&selection)),
+                "screen": size(screen.as_deref()),
+            });
+            log::info!("Weaver {turn}: context, in characters: {summary}");
+            note(turn, "context", || summary);
             let talk = matches!(
                 capture.content,
                 Some(Content::Email | Content::WorkChat | Content::PersonalChat)
             );
-            s.unread_reply =
-                conversation.is_none() && selection.is_empty() && talk && REPLY.is_match(&request);
-            s.ask_consent = (settings.weave_conversation.is_none() && talk)
+            s.unread_reply = conversation.is_none()
+                && screen.is_none()
+                && selection.is_empty()
+                && talk
+                && REPLY.is_match(&request);
+            s.ask_consent = (settings.weave_conversation.is_none() && (talk || little))
                 .then(|| provider.map(|(p, ..)| p.label.clone()))
                 .flatten();
             s.request = request;
@@ -478,6 +705,7 @@ impl Hearing {
             s.place = place;
             s.capture = capture;
             s.conversation = conversation;
+            s.screen = screen;
             s.previous = previous;
         }
         apply(&app, Event::Heard(turn));
@@ -491,6 +719,7 @@ fn question(
     request: &str,
     selection: &str,
     conversation: Option<&Conversation>,
+    shown: Option<&str>,
     previous: Option<&str>,
 ) -> String {
     let label = crate::context::app_label(c);
@@ -532,6 +761,7 @@ fn question(
         },
         conversation,
         field: c.field.as_ref().filter(|_| screen),
+        screen: shown.unwrap_or_default(),
         selection,
         me: &me.join("\n"),
         signature: &profile.signature,
@@ -685,14 +915,7 @@ fn paste_draft(app: &AppHandle, text: String) {
             )
         };
         let settings = get_settings(&app);
-        let look = || {
-            crate::context::capture(
-                true,
-                &settings.context_excluded_apps,
-                &settings.context_excluded_domains,
-            )
-        };
-        let now = look();
+        let now = place_now(&settings);
         if on_page {
             // Nothing was clicked at first: the field clicked since is the one.
             place.element = now.element.clone();
@@ -733,6 +956,11 @@ fn paste_draft(app: &AppHandle, text: String) {
             )
         });
         let ok = matches!(pasted, Ok(crate::utils::PasteOutcome::Pasted));
+        note(
+            turn,
+            "pasted",
+            || json!({ "ok": ok, "why_not": pasted.as_ref().err(), "text": text }),
+        );
         if ok {
             lock().pasted_at = Some(chrono::Local::now().format("%H:%M").to_string());
             // Corrections teach words, never a style.
@@ -848,17 +1076,43 @@ pub fn weaver_close(app: AppHandle) {
     escape(&app);
 }
 
-/// Asked in the panel, changed in Context: for the next requests.
+/// Asked in the panel, changed on Weaver's page. The draft shown was written
+/// without what is now allowed: it is written again with it.
 #[tauri::command]
 #[specta::specta]
 pub fn weaver_consent(app: AppHandle, allowed: bool) {
     let mut settings = get_settings(&app);
     settings.weave_conversation = Some(allowed);
     crate::settings::write_settings(&app, settings);
-    let shown = {
+    let (shown, turn, capture) = {
         let mut s = lock();
         s.ask_consent = None;
-        s.shown()
+        (s.shown(), s.engine.turn_now(), s.capture.clone())
     };
+    note(turn, "consent", || json!(allowed));
     show(&app, shown);
+    if !allowed {
+        return;
+    }
+    std::thread::spawn(move || {
+        let seen = look(&get_settings(&app), capture, turn);
+        let little = needs_screen(seen.conversation.as_ref(), seen.capture.field.as_ref());
+        let screen = seen.screen.filter(|_| little);
+        let conversation = seen.conversation.filter(|c| c.field_inside != Some(false));
+        {
+            let mut s = lock();
+            if s.engine.turn_now() != turn || (conversation.is_none() && screen.is_none()) {
+                return;
+            }
+            s.seen = Some(match &conversation {
+                Some(c) if c.origin == Origin::Recipe => "conversation",
+                Some(_) => "page",
+                None => "screen",
+            });
+            s.unread_reply = false;
+            s.mark = mark(conversation.as_ref());
+            (s.conversation, s.screen) = (conversation, screen);
+        }
+        apply(&app, Event::Again(turn));
+    });
 }

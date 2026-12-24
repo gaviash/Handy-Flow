@@ -234,6 +234,10 @@ fn initialize_core_logic(app_handle: &AppHandle) {
 
     context::load_rules(app_handle);
     context::sites::init(app_handle);
+    weaver::journal::set(
+        app_handle,
+        settings::get_settings(app_handle).weaver_journal,
+    );
     // Handy Adaptive: VS Code exposes its editor text only in screen reader mode.
     if cfg!(target_os = "windows") && settings::get_settings(app_handle).vscode_screen_reader {
         std::thread::spawn(vscode::ensure_screen_reader_mode);
@@ -788,6 +792,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
             weaver::shell::weaver_retry,
             weaver::shell::weaver_close,
             weaver::shell::weaver_consent,
+            weaver::journal::change_weaver_journal_setting,
             shortcut::change_language_detection_setting,
             shortcut::change_language_detection_window_setting,
             shortcut::change_paste_delay_ms_setting,

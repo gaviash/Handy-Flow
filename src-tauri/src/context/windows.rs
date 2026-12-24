@@ -372,11 +372,14 @@ fn read(
                 .is_some_and(|b| b == "Chrome");
         let pid = focused.as_ref().and_then(|f| f.CurrentProcessId().ok());
         let pid = pid.map_or(0, |p| p as u32);
+        let walked = needs_root(cap.content, pid, owner);
         let root = focused
             .as_ref()
-            .filter(|_| needs_root(cap.content, pid, owner))
+            .filter(|_| walked)
             .and_then(|f| root_window(a, page.as_ref().unwrap_or(f)));
-        cap.rooted = root == Some(hwnd) && !blind;
+        // Our own window holds nothing to read.
+        let own = owner == std::process::id();
+        cap.rooted = (root == Some(hwnd) || !walked) && focused.is_some() && !blind && !own;
         let here = focused.is_some() && in_window(pid, owner, root, hwnd);
         let password = focused.as_ref().and_then(|f| f.CurrentIsPassword().ok());
         cap.password_checked = password.is_some();
@@ -411,7 +414,7 @@ fn read(
         let Some(focused) = focused.filter(|_| here) else {
             return (cap, None);
         };
-        cap.field = read_field(&focused);
+        cap.field = read_field(&focused, FIELD_CHARS);
         let element = cap.element.clone();
         let mut texts = match reuse {
             Some(p) if p.holds_for(hwnd, &element) => {
@@ -443,7 +446,8 @@ unsafe fn address(page: &IUIAutomationElement) -> Option<String> {
         .ok()?
         .CurrentValue()
         .ok()?;
-    normalize_host(&value.to_string())
+    // Every Tauri app says this one: it names none.
+    normalize_host(&value.to_string()).filter(|h| h != "tauri.localhost")
 }
 
 /// The site an element's page is from.
@@ -451,17 +455,21 @@ pub(super) unsafe fn page_site(a: &IUIAutomation, el: &IUIAutomationElement) -> 
     address(&page_root(a, el)?)
 }
 
-/// The page an element is in, in Chrome and its kin.
+/// The page an element is in, in Chrome and its kin; the outermost one, as
+/// Google Docs types in a page inside the page.
 unsafe fn page_root(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<IUIAutomationElement> {
     let walker = a.ControlViewWalker().ok()?;
-    let mut current = el.clone();
+    let (mut current, mut found) = (el.clone(), None);
     for _ in 0..80 {
         if bstr(current.CurrentAutomationId()) == "RootWebArea" {
-            return Some(current);
+            found = Some(current.clone());
         }
-        current = walker.GetParentElement(&current).ok()?;
+        let Ok(parent) = walker.GetParentElement(&current) else {
+            break;
+        };
+        current = parent;
     }
-    None
+    found
 }
 
 /// Whether an element of process `pid` belongs to the window `hwnd` of
@@ -497,10 +505,37 @@ pub(super) unsafe fn root_window(a: &IUIAutomation, el: &IUIAutomationElement) -
 }
 
 /// Time a conversation may take: past the speech, it is no use to a dictation.
-const THREAD_LIMITS: super::conversation::Limits = super::conversation::Limits {
+pub const THREAD_LIMITS: super::conversation::Limits = super::conversation::Limits {
     time: Duration::from_millis(2_500),
     ..super::conversation::LIMITS
 };
+
+/// The focused element, if it still is the field of `c`.
+unsafe fn same_field(a: &IUIAutomation, c: &Capture) -> Option<IUIAutomationElement> {
+    a.GetFocusedElement().ok().filter(|f| {
+        !c.element.is_empty()
+            && runtime_id(f) == c.element
+            && (root_window(a, f) == Some(c.window) || !needs_root(c.content, 0, 0))
+    })
+}
+
+/// Plan 11: the field of `c` with `chars` on each side of the cursor, and
+/// where its page is on the screen (`None`: no page, the window is the page).
+pub fn read_around(c: &Capture, chars: i32) -> (Option<Field>, Option<super::Area>) {
+    let c = c.clone();
+    run_on(Lane::Thread, DEADLINE, move |a| {
+        // SAFETY: plain queries on live COM interfaces, on the worker thread.
+        unsafe {
+            let field = same_field(a, &c)?;
+            let page = page_root(a, &field);
+            let area = page.and_then(|p| p.CurrentBoundingRectangle().ok());
+            let area = area.map(|r| (r.left, r.top, r.right, r.bottom));
+            Some((read_field(&field, chars), area))
+        }
+    })
+    .flatten()
+    .unwrap_or_default()
+}
 
 /// What has the focus: quick, for Weaver to know whose Tab it is.
 pub struct Focused {
@@ -534,7 +569,11 @@ pub fn focused() -> Option<Focused> {
 
 /// Plan 9: the conversation around the field of `c`, if that field still has
 /// the focus of the same window.
-pub fn read_thread(c: &Capture, user_name: &str) -> Option<super::conversation::Conversation> {
+pub fn read_thread(
+    c: &Capture,
+    user_name: &str,
+    limits: super::conversation::Limits,
+) -> Option<super::conversation::Conversation> {
     use super::conversation::{Me, BUILT_IN};
     let recipe = super::thread::recipe(&c.process, c.host.as_deref());
     let me = Me {
@@ -547,7 +586,7 @@ pub fn read_thread(c: &Capture, user_name: &str) -> Option<super::conversation::
     let (window, element) = (c.window, c.element.clone());
     run_on(
         Lane::Thread,
-        THREAD_LIMITS.time + Duration::from_millis(500),
+        limits.time + Duration::from_millis(500),
         move |a| {
             // SAFETY: plain queries on live COM interfaces, on the worker thread.
             let focused = unsafe {
@@ -557,15 +596,7 @@ pub fn read_thread(c: &Capture, user_name: &str) -> Option<super::conversation::
                         && root_window(a, f) == Some(window)
                 })?
             };
-            super::uia::read(
-                a,
-                &focused,
-                &draft,
-                recipe,
-                &BUILT_IN.mine,
-                &me,
-                &THREAD_LIMITS,
-            )
+            super::uia::read(a, &focused, &draft, recipe, &BUILT_IN.mine, &me, &limits)
         },
     )
     .flatten()
@@ -614,7 +645,7 @@ unsafe fn read_host(
 }
 
 /// F23, F24: text around the caret, or the whole value when the caret is unknown.
-unsafe fn read_field(focused: &IUIAutomationElement) -> Option<Field> {
+unsafe fn read_field(focused: &IUIAutomationElement, chars: i32) -> Option<Field> {
     let value = focused
         .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
         .ok()
@@ -632,7 +663,7 @@ unsafe fn read_field(focused: &IUIAutomationElement) -> Option<Field> {
             ..Default::default()
         });
     }
-    if let Some(field) = read_caret(focused) {
+    if let Some(field) = read_caret(focused, chars) {
         let whole = format!("{}{}{}", field.before, field.selection, field.after);
         if is_placeholder(&whole, &name, &help) {
             return Some(Field {
@@ -648,7 +679,7 @@ unsafe fn read_field(focused: &IUIAutomationElement) -> Option<Field> {
     })
 }
 
-unsafe fn read_caret(focused: &IUIAutomationElement) -> Option<Field> {
+unsafe fn read_caret(focused: &IUIAutomationElement, chars: i32) -> Option<Field> {
     let tp = focused
         .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
         .ok()?;
@@ -666,11 +697,7 @@ unsafe fn read_caret(focused: &IUIAutomationElement) -> Option<Field> {
         )
         .ok()?;
     before
-        .MoveEndpointByUnit(
-            TextPatternRangeEndpoint_Start,
-            TextUnit_Character,
-            -FIELD_CHARS,
-        )
+        .MoveEndpointByUnit(TextPatternRangeEndpoint_Start, TextUnit_Character, -chars)
         .ok()?;
     let after = sel.Clone().ok()?;
     after
@@ -681,11 +708,7 @@ unsafe fn read_caret(focused: &IUIAutomationElement) -> Option<Field> {
         )
         .ok()?;
     after
-        .MoveEndpointByUnit(
-            TextPatternRangeEndpoint_End,
-            TextUnit_Character,
-            FIELD_CHARS,
-        )
+        .MoveEndpointByUnit(TextPatternRangeEndpoint_End, TextUnit_Character, chars)
         .ok()?;
     // Chrome's ranges run across the whole page: keep them inside this field.
     let field = tp.DocumentRange().ok()?;

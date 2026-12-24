@@ -4,6 +4,8 @@
 
 pub mod conversation;
 pub mod icon;
+#[cfg(windows)]
+mod ocr;
 pub mod session;
 pub mod sites;
 pub mod thread;
@@ -12,7 +14,15 @@ mod uia;
 #[cfg(windows)]
 mod windows;
 #[cfg(windows)]
-pub use windows::{focused, foreground_window, read_thread, window_process, window_title, Focused};
+pub use ocr::read_window;
+#[cfg(windows)]
+pub use windows::{
+    focused, foreground_window, read_around, read_thread, window_process, window_title, Focused,
+    THREAD_LIMITS,
+};
+
+/// A place on the screen: left, top, right, bottom.
+pub type Area = (i32, i32, i32, i32);
 
 /// The foreground window, its process and its title.
 #[cfg(windows)]
@@ -42,8 +52,22 @@ pub fn foreground() -> (isize, String, String) {
 }
 
 #[cfg(not(windows))]
-pub fn read_thread(_c: &Capture, _user_name: &str) -> Option<conversation::Conversation> {
+pub const THREAD_LIMITS: conversation::Limits = conversation::LIMITS;
+#[cfg(not(windows))]
+pub fn read_thread(
+    _c: &Capture,
+    _user_name: &str,
+    _limits: conversation::Limits,
+) -> Option<conversation::Conversation> {
     None
+}
+#[cfg(not(windows))]
+pub fn read_around(_c: &Capture, _chars: i32) -> (Option<Field>, Option<Area>) {
+    Default::default()
+}
+#[cfg(not(windows))]
+pub fn read_window(_window: isize, _area: Option<Area>) -> Result<String, String> {
+    Err("not on this system".into())
 }
 
 use once_cell::sync::Lazy;

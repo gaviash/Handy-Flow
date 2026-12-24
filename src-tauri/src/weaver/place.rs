@@ -2,7 +2,7 @@
 //! may be changed by a new request. Pure.
 
 use crate::context::conversation::Conversation;
-use crate::context::Capture;
+use crate::context::{Capture, Field};
 use crate::settings::{AppSettings, ClipboardHandling, PasteMethod};
 use once_cell::sync::Lazy;
 use regex::Regex;
@@ -138,11 +138,22 @@ pub fn previous_for<'a>(
         .map(|d| d.text.as_str())
 }
 
+/// What the app tells by itself is enough from here on, in characters.
+const ENOUGH: usize = 400;
+
+/// Whether the text seen on the screen is worth sending: only when the app
+/// itself tells little (Google Docs draws its text). Never beside messages
+/// that were read, however short: the other conversations are listed there.
+pub fn needs_screen(conversation: Option<&Conversation>, field: Option<&Field>) -> bool {
+    let size = |s: &str| s.trim().chars().count();
+    let typed = field.map_or(0, |f| size(&f.before) + size(&f.after));
+    conversation.is_none() && typed < ENOUGH
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::context::conversation::{Message, Origin, Who};
-    use crate::context::Field;
 
     fn here() -> Capture {
         Capture {
@@ -307,6 +318,26 @@ mod tests {
             field_inside: Some(true),
             complete: true,
         }
+    }
+
+    #[test]
+    fn the_screen_helps_only_where_the_app_tells_little() {
+        let field = |before: &str, caret_known| Field {
+            before: before.into(),
+            caret_known,
+            ..Default::default()
+        };
+        // Google Docs: nothing, or an invisible helper field.
+        assert!(needs_screen(None, None));
+        assert!(needs_screen(None, Some(&field("", true))));
+        assert!(needs_screen(None, Some(&field("Bonjour,", true))));
+        // Word tells its text.
+        assert!(!needs_screen(None, Some(&field(&"mot ".repeat(200), true))));
+        assert!(!needs_screen(Some(&thread("A", "Jeudi ?")), None));
+        // A new message in front of a thread: the page is about something else.
+        let mut behind = thread("A", "Jeudi ?");
+        behind.field_inside = Some(false);
+        assert!(!needs_screen(Some(&behind), None));
     }
 
     #[test]
