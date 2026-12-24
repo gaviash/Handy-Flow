@@ -218,3 +218,10 @@ Le brouillon est écrit **dans tous ces cas**. Seuls un champ mot de passe et un
 
 **Non vérifié :** l'enchaînement réel (raccourci, voix, panneau, Tab) et Google Docs. L'application démarre avec Weaver sur un bureau Windows séparé, mais personne n'y a parlé.
 
+**Relecture finale (24/12, après la fusion).** Corrigé :
+- Tab garde le collage fiable de l'utilisateur, avec le contrôle du champ juste avant les touches : un tableau ou des fichiers copiés reviennent après le collage. Même garantie quand une sélection est lue par Ctrl+C (Google Docs), donc aussi pour Polish et les transformations. Vérifié dans une station Windows séparée (`bench-uia/station.py`).
+- « Copier » attend qu'une dictée en cours de collage soit lue, 2 s au plus.
+- Remonter dans un long brouillon n'est plus annulé par le texte qui arrive.
+- Une salutation déjà tapée sans espace garde le saut de ligne du brouillon.
+
+Gardé, accepté par Codex : Tab dans un autre brouillon du même onglet quand Weaver est lancé depuis la page (l'utilisateur vient d'y cliquer et le panneau affiche « Tab ») ; une demande dont la reconnaissance échoue reste dans l'historique, comme une instruction vocale.

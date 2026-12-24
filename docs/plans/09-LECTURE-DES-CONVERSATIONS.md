@@ -289,3 +289,8 @@ pub fn record(s: &mut Sites, key: &str, a: Option<Option<Content>>, now: i64);
 
 **Non vérifié :** Gmail, Outlook, Teams et Slack sur de vraies pages (tâche 0, à faire avec Gavri). Les repères viennent de Willow et, pour Gmail (`iw`, `hP`), de mémoire. Un repère faux ne casse rien : dans un mail, rien n'est joint ; dans un chat, la zone est lue.
 
+**Relecture finale (24/12, après la fusion).** Corrigé :
+- Navigateur absent des listes : l'adresse vient de la page elle-même (1 à 2 ms dans un vrai Chrome), donc un site exclu y reste exclu. Dans sa barre d'adresse, rien n'est lu ni classé. Six dérivés de Firefox ajoutés à la liste.
+- Accord et exclusions relus au moment de joindre le message, pas seulement au relâchement.
+- « Vérification : 654321 » et « code de connexion à usage unique est 654321 » masqués.
+- Éditeurs de code et documents : la fenêtre du champ n'est plus cherchée (environ 30 ms par dictée dans VS Code), car aucune conversation n'y est lue.

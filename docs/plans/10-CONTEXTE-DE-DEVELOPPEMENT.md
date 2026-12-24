@@ -213,3 +213,7 @@ L'effet des indices sur la reformulation en ligne : la forme `(heard as "…")` 
 | Deux écritures de réglages au même instant | Vrai pour tous les réglages, avant ce plan |
 | Un dernier balayage peut dépasser les 50 ms | De 2 ms environ, avec 20 000 noms |
 | `vendor` suivi par git, « c sharp parser », tube git non borné | Niche |
+
+**Effet sur la vraie reformulation (24/12, `bench-weaver/project_names.py`, 20 appels, dictées inventées).** Sans réflexion : 6 noms justes sur 6 avec l'indice, 1 sur 6 sans ; le reste de la phrase est intact. Deux phrases pièges : « la file attente unique » devenait un nom de fichier (corrigé : en français, « la file » est une queue) ; « la branche export clients » d'une entreprise prend un tiret si une branche git porte exactement ce nom (laissé : rare, un tiret de trop). Un seul passage, un seul modèle.
+
+**Terminal, gardé après la relecture finale :** seuls les identifiants et les fichiers restent dans les termes (décision 12).
