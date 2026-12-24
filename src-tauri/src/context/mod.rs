@@ -218,6 +218,16 @@ pub fn is_browser(process: &str) -> bool {
     rules().browsers.iter().any(|b| b == process)
 }
 
+/// Whether the built-in lists say what this app is.
+#[cfg(any(windows, test))]
+fn is_listed(process: &str) -> bool {
+    let rules = rules();
+    let apps = rules.categories.iter().flat_map(|c| &c.processes);
+    apps.chain(&rules.terminals)
+        .chain(&rules.browsers)
+        .any(|p| p == process)
+}
+
 /// `chrome.exe`, `C:\…\Code.exe` → `chrome`, `code`.
 pub fn process_key(path: &str) -> String {
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path);
@@ -1346,12 +1356,25 @@ mod tests {
         assert_eq!(classify("slack", None), (Content::WorkChat, false));
         assert_eq!(classify("whatsapp", None), (Content::PersonalChat, false));
         assert_eq!(classify("code", None), (Content::Code, false));
+        assert_eq!(classify("vscodium", None), (Content::Code, false));
         assert_eq!(classify("winword", None), (Content::Document, false));
         assert_eq!(classify("windowsterminal", None), (Content::Other, true));
         // Exact process names: `codex` is not VS Code.
         assert_eq!(classify("codex", None), (Content::Other, false));
         assert_eq!(Content::Email.style(), Style::Email);
         assert_eq!(Content::Ai.style(), Style::Other);
+    }
+
+    /// Codex, last review: an excluded site must be known as one in a browser
+    /// no list names, so an unknown app is asked for its page's address.
+    #[test]
+    fn an_app_in_no_list_is_unknown() {
+        for known in ["chrome", "librewolf", "zen", "slack", "windowsterminal"] {
+            assert!(is_listed(known), "{known}");
+        }
+        assert!(!is_listed("zorbrowser"));
+        // Firefox's kin give no address in their page: they must be listed.
+        assert!(is_browser("librewolf") && is_browser("waterfox"));
     }
 
     #[test]

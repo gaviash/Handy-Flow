@@ -1898,8 +1898,9 @@ impl ShortcutAction for TranscribeAction {
                                 &conversation,
                                 post_process && !instruct,
                             ) {
-                                c.received =
-                                    crate::context::thread::received(&ctx_settings, &capture, read);
+                                // The user may have said no while speaking.
+                                let now = get_settings(&ah);
+                                c.received = crate::context::thread::received(&now, &capture, read);
                                 debug!("conversation: ready, sent: {}", c.received.is_some());
                             }
                             // Plan 10: the project's names this dictation says.
@@ -1907,7 +1908,7 @@ impl ShortcutAction for TranscribeAction {
                                 llm_context.as_mut().filter(|_| post_process && !instruct)
                             {
                                 c.terms.extend(crate::project::hints(
-                                    &ctx_settings,
+                                    &get_settings(&ah),
                                     &capture,
                                     &transcription,
                                 ));

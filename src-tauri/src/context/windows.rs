@@ -362,18 +362,30 @@ fn read(
     // SAFETY: all calls go through live COM interfaces on the worker thread.
     unsafe {
         let focused = a.GetFocusedElement().ok();
-        let root = focused.as_ref().and_then(|f| root_window(a, f));
+        // An app no list names may be a browser, showing an excluded site.
+        let page = focused
+            .as_ref()
+            .filter(|_| !super::is_listed(&cap.process))
+            .and_then(|f| page_root(a, f));
+        let pid = focused.as_ref().and_then(|f| f.CurrentProcessId().ok());
+        let pid = pid.map_or(0, |p| p as u32);
+        let root = focused
+            .as_ref()
+            .filter(|_| needs_root(cap.content, pid, owner))
+            .and_then(|f| root_window(a, page.as_ref().unwrap_or(f)));
         cap.rooted = root == Some(hwnd);
-        let here = focused.as_ref().is_some_and(|f| {
-            let pid = f.CurrentProcessId().map_or(0, |p| p as u32);
-            in_window(pid, owner, root, hwnd)
-        });
+        let here = focused.is_some() && in_window(pid, owner, root, hwnd);
         let password = focused.as_ref().and_then(|f| f.CurrentIsPassword().ok());
         cap.password_checked = password.is_some();
         cap.sensitive = password.is_some_and(|b| b.as_bool());
         // The site is read even with context off: domain exclusions need it.
-        if is_browser(&cap.process) {
-            cap.host = read_host(a, HWND(hwnd as *mut _), focused.as_ref().filter(|_| here));
+        let browser = is_browser(&cap.process);
+        cap.host = if browser {
+            read_host(a, HWND(hwnd as *mut _), focused.as_ref().filter(|_| here))
+        } else {
+            page.filter(|_| here).and_then(|p| address(&p))
+        };
+        if browser || cap.host.is_some() {
             let (content, terminal) = classify(&cap.process, cap.host.as_deref());
             cap.content = Some(content);
             cap.terminal = terminal;
@@ -421,18 +433,28 @@ fn read(
     }
 }
 
-/// The address of the page the element is in, as the browser gives it.
-unsafe fn page_host(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<String> {
+/// The site of a page, as the browser gives it.
+unsafe fn address(page: &IUIAutomationElement) -> Option<String> {
+    let value = page
+        .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+        .ok()?
+        .CurrentValue()
+        .ok()?;
+    normalize_host(&value.to_string())
+}
+
+/// The site an element's page is from.
+pub(super) unsafe fn page_site(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<String> {
+    address(&page_root(a, el)?)
+}
+
+/// The page an element is in, in Chrome and its kin.
+unsafe fn page_root(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<IUIAutomationElement> {
     let walker = a.ControlViewWalker().ok()?;
     let mut current = el.clone();
     for _ in 0..80 {
         if bstr(current.CurrentAutomationId()) == "RootWebArea" {
-            let value = current
-                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
-                .ok()?
-                .CurrentValue()
-                .ok()?;
-            return normalize_host(&value.to_string());
+            return Some(current);
         }
         current = walker.GetParentElement(&current).ok()?;
     }
@@ -448,6 +470,13 @@ fn in_window(pid: u32, owner: u32, root: Option<isize>, hwnd: isize) -> bool {
         // The window doesn't tell: the process alone, as before.
         None => pid == owner,
     }
+}
+
+/// Whether to look for an element's window: about 30 ms in a deep page, so
+/// not where no conversation is ever read and the process already tells.
+fn needs_root(content: Option<super::Content>, pid: u32, owner: u32) -> bool {
+    use super::Content::{Code, Document};
+    pid != owner || !matches!(content, Some(Code | Document))
 }
 
 /// The top-level window an element sits in.
@@ -568,7 +597,7 @@ unsafe fn read_host(
         TreeScope_Descendants,
         &a.CreateAndCondition(&edit, &names?).ok()?,
     ) else {
-        return page_host(a, focused?);
+        return page_site(a, focused?);
     };
     if bar.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()) {
         return None;
@@ -951,6 +980,17 @@ mod tests {
     /// gets a fresh one.
     /// The lanes' workers are shared: tests that block them run one at a time.
     static LANES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_code_editor_is_not_walked_up() {
+        use crate::context::Content;
+        assert!(!super::needs_root(Some(Content::Code), 7, 7));
+        assert!(!super::needs_root(Some(Content::Document), 7, 7));
+        // Its conversation may be read, or the element is a web view's.
+        assert!(super::needs_root(Some(Content::Email), 7, 7));
+        assert!(super::needs_root(Some(Content::Other), 7, 7));
+        assert!(super::needs_root(Some(Content::Code), 8, 7));
+    }
 
     #[test]
     fn a_web_view_field_belongs_to_its_window() {

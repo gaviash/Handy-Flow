@@ -188,6 +188,10 @@ mod tests {
                 let root = unsafe { super::super::windows::root_window(&a, &field) };
                 println!("ROOT {root:?} in {:?}", started.elapsed());
                 assert!(root.is_some());
+                let started = Instant::now();
+                let site = unsafe { super::super::windows::page_site(&a, &field) };
+                println!("SITE {site:?} in {:?}", started.elapsed());
+                assert_eq!(site, std::env::var("UIA_SITE").ok());
                 for _ in 0..2 {
                     let started = Instant::now();
                     let c = read(&a, &field, "", recipe, &BUILT_IN.mine, &me, &LIMITS);
