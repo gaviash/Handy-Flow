@@ -1,5 +1,9 @@
 # Plan 12 : Weaver, fil et panneau complet (2026-11-25)
 
+> **En pause (décision du 24/12) : finition facultative, à faire en tout dernier, seulement si l'envie est là.**
+> Peu de gain pour beaucoup de code : la retouche à la voix (30 min, même conversation), l'historique des brouillons, « Réessayer » et « Copier » sont déjà livrés par le plan 11.
+> Resteraient surtout la reprise d'un brouillon le lendemain et les propositions cliquables. Lire la partie J avant de coder.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Branchement (plan 16).** Se cale sur le contrat effectivement livré par le plan 11.
