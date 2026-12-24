@@ -1,5 +1,6 @@
 use crate::features::Reasoning;
 use crate::settings::{PostProcessApiFormat, PostProcessProvider};
+use futures_util::StreamExt;
 use log::{debug, error, info};
 use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, CONTENT_TYPE, REFERER, USER_AGENT};
 use serde::{Deserialize, Serialize};
@@ -893,6 +894,202 @@ fn anthropic_reasoning(
     }
 }
 
+/// How a streamed answer ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamEnd {
+    Done,
+    /// The model's own length limit: the text is not whole.
+    Cut,
+}
+
+/// Reads server-sent events, in OpenAI's or Anthropic's shape.
+#[derive(Default)]
+struct StreamReader {
+    /// Bytes of a line still coming: it may stop inside a letter.
+    rest: Vec<u8>,
+    end: Option<StreamEnd>,
+}
+
+impl StreamReader {
+    /// The texts in these bytes; an empty one when the model only thinks.
+    fn feed(&mut self, bytes: &[u8]) -> Result<Vec<String>, String> {
+        self.rest.extend_from_slice(bytes);
+        let mut texts = Vec::new();
+        while let Some(end) = self.rest.iter().position(|b| *b == b'\n') {
+            let line: Vec<u8> = self.rest.drain(..=end).collect();
+            texts.extend(self.line(&line)?);
+        }
+        Ok(texts)
+    }
+
+    fn line(&mut self, line: &[u8]) -> Result<Option<String>, String> {
+        let line = String::from_utf8_lossy(line);
+        let Some(data) = line.trim().strip_prefix("data:").map(str::trim) else {
+            return Ok(None);
+        };
+        if data == "[DONE]" {
+            self.end.get_or_insert(StreamEnd::Done);
+            return Ok(None);
+        }
+        let Ok(event) = serde_json::from_str::<Value>(data) else {
+            return Ok(None);
+        };
+        self.event(&event)
+    }
+
+    fn event(&mut self, event: &Value) -> Result<Option<String>, String> {
+        if let Some(error) = event.get("error").filter(|e| !e.is_null()) {
+            // Its message may quote the request: only the kind is told.
+            let kind = [&error["code"], &error["type"]]
+                .into_iter()
+                .find(|v| v.is_string() || v.is_number())
+                .map_or("unknown".to_string(), |v| v.to_string());
+            return Err(format!("The answer stopped (error {kind})"));
+        }
+        let choice = &event["choices"][0];
+        let reason = [&choice["finish_reason"], &event["delta"]["stop_reason"]]
+            .into_iter()
+            .find_map(Value::as_str);
+        match reason {
+            Some("length" | "max_tokens" | "content_filter" | "refusal") => {
+                self.end = Some(StreamEnd::Cut)
+            }
+            Some(_) => {
+                self.end.get_or_insert(StreamEnd::Done);
+            }
+            None if event["type"] == "message_stop" => {
+                self.end.get_or_insert(StreamEnd::Done);
+            }
+            None => {}
+        }
+        let text = [
+            &choice["delta"]["content"],
+            // An endpoint that doesn't stream answers in one piece.
+            &choice["message"]["content"],
+            &event["delta"]["text"],
+        ];
+        Ok(Some(
+            text.into_iter()
+                .find_map(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        ))
+    }
+}
+
+/// Room for a whole document, on top of what a rewrite needs.
+const STREAM_EXTRA_TOKENS: u32 = 4096;
+
+/// Asks for a text and hands it over as it comes (Weaver). An empty piece
+/// means the model is alive, only thinking. The caller holds the deadlines.
+pub async fn stream_chat(
+    provider: &PostProcessProvider,
+    api_key: String,
+    model: &str,
+    user: String,
+    system: String,
+    reasoning_level: Option<Reasoning>,
+    mut on_text: impl FnMut(String),
+) -> Result<StreamEnd, String> {
+    let anthropic = provider.api_format == PostProcessApiFormat::Anthropic;
+    let base_url = provider.base_url.trim_end_matches('/');
+    let url = format!(
+        "{base_url}/{}",
+        if anthropic {
+            "messages"
+        } else {
+            "chat/completions"
+        }
+    );
+    let client = create_client(provider, &api_key)?;
+    let sizes = (system.len(), user.len());
+    let message = |role: &str, content: &str| ChatMessage {
+        role: role.to_string(),
+        content: content.to_string(),
+    };
+    let body = |level: Option<Reasoning>| -> Result<Value, String> {
+        let mut body = if anthropic {
+            let (thinking, output_config, max_tokens) = anthropic_reasoning(model, level);
+            serde_json::to_value(AnthropicMessagesRequest {
+                model: model.to_string(),
+                max_tokens: max_tokens + STREAM_EXTRA_TOKENS,
+                messages: vec![message("user", &user)],
+                system: Some(system.clone()),
+                thinking,
+                output_config,
+            })
+        } else {
+            serde_json::to_value(ChatCompletionRequest {
+                model: model.to_string(),
+                messages: vec![message("system", &system), message("user", &user)],
+                stream: true,
+                response_format: None,
+                reasoning: level
+                    .map(|level| reasoning_params(provider, level, true))
+                    .unwrap_or_default(),
+            })
+        }
+        .map_err(|e| e.to_string())?;
+        body["stream"] = Value::Bool(true);
+        Ok(body)
+    };
+
+    // As for a rewrite: an endpoint may refuse the reasoning fields.
+    let key = format!("{}|{reasoning_level:?}", endpoint_key(provider, model));
+    let mut level = reasoning_level.filter(|_| !is_known_rejected(&key));
+    let (mut call, response) = loop {
+        let mut call = ChatCall::new(provider, model, level, sizes.0, sizes.1);
+        let response = call
+            .send(client.post(&url).json(&body(level)?))
+            .await
+            .map_err(|e| report_reqwest_error("HTTP request failed", &e))?;
+        let status = response.status();
+        if matches!(status.as_u16(), 400 | 422) && level.is_some() {
+            call.ended = "retry_without_reasoning";
+            level = None;
+            continue;
+        }
+        if !status.is_success() {
+            call.read("");
+            // Without the body: it may quote the page.
+            let error = format!("API request failed with status {status}");
+            crate::features::note_error(&provider.id, model, &error);
+            return Err(error);
+        }
+        if level.is_none() && reasoning_level.is_some() {
+            remember_rejection(key);
+        }
+        break (call, response);
+    };
+
+    let mut reader = StreamReader::default();
+    let mut chunks = response.bytes_stream();
+    let mut streamed = false;
+    while let Some(chunk) = chunks.next().await {
+        let chunk = chunk.map_err(|e| {
+            call.read("unreadable");
+            report_reqwest_error("The answer stopped", &e)
+        })?;
+        for text in reader.feed(&chunk)? {
+            streamed = true;
+            on_text(text);
+        }
+    }
+    let rest = std::mem::take(&mut reader.rest);
+    let last = match serde_json::from_slice::<Value>(&rest) {
+        Ok(whole) if !streamed => reader.event(&whole)?,
+        _ => reader.line(&rest)?,
+    };
+    last.into_iter().for_each(on_text);
+    let end = reader.end;
+    call.read(match end {
+        Some(StreamEnd::Done) => "",
+        Some(StreamEnd::Cut) => "truncated",
+        None => "unreadable",
+    });
+    end.ok_or_else(|| "The answer stopped before its end".to_string())
+}
+
 /// Use the native Messages API for Anthropic-format providers.
 async fn send_anthropic_message(
     provider: &PostProcessProvider,
@@ -1605,5 +1802,131 @@ mod tests {
         )
         .await;
         assert!(result.unwrap_err().contains("truncated"));
+    }
+
+    fn read_all(chunks: &[&[u8]]) -> (Result<String, String>, Option<StreamEnd>) {
+        let mut reader = StreamReader::default();
+        let mut text = String::new();
+        for chunk in chunks {
+            match reader.feed(chunk) {
+                Ok(parts) => text.extend(parts),
+                Err(e) => return (Err(e), reader.end),
+            }
+        }
+        (Ok(text), reader.end)
+    }
+
+    #[test]
+    fn a_stream_is_read_in_both_shapes() {
+        let openai = b"data: {\"choices\":[{\"delta\":{\"role\":\"assistant\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"Jeu\"}}]}\n\n: ping\ndata: {\"choices\":[{\"delta\":{\"content\":\"di\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+        assert_eq!(
+            read_all(&[openai]),
+            (Ok("Jeudi".into()), Some(StreamEnd::Done))
+        );
+        let anthropic = b"event: message_start\ndata: {\"type\":\"message_start\"}\n\nevent: content_block_delta\r\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hmm\"}}\r\n\r\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Jeudi\"}}\n\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n";
+        assert_eq!(
+            read_all(&[anthropic]),
+            (Ok("Jeudi".into()), Some(StreamEnd::Done))
+        );
+    }
+
+    #[test]
+    fn a_letter_cut_between_two_chunks_is_whole() {
+        let line = "data: {\"choices\":[{\"delta\":{\"content\":\"été\"}}]}\n".as_bytes();
+        for at in 1..line.len() {
+            assert_eq!(
+                read_all(&[&line[..at], &line[at..]]).0,
+                Ok("été".into()),
+                "{at}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_length_limit_stays_a_cut() {
+        let openai =
+            b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\ndata: [DONE]\n";
+        assert_eq!(read_all(&[openai]).1, Some(StreamEnd::Cut));
+        let anthropic = b"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"max_tokens\"}}\ndata: {\"type\":\"message_stop\"}\n";
+        assert_eq!(read_all(&[anthropic]).1, Some(StreamEnd::Cut));
+    }
+
+    #[test]
+    fn an_error_inside_a_stream_never_quotes_the_request() {
+        for line in [&b"data: {\"error\":{\"message\":\"PRIVATE\",\"code\":429}}\n"[..], b"data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"PRIVATE\"}}\n"] {
+            let error = read_all(&[line]).0.unwrap_err();
+            assert!(!error.contains("PRIVATE"), "{error}");
+        }
+    }
+
+    async fn stream(
+        status: &str,
+        body: &str,
+        more: &[(&str, &str)],
+        reasoning: Option<Reasoning>,
+        id: &str,
+    ) -> (Result<StreamEnd, String>, String) {
+        let mut all = vec![(status, body)];
+        all.extend(more);
+        let mut p = provider(id, &serve_responses(&all).await);
+        if id == "anthropic" {
+            p.api_format = PostProcessApiFormat::Anthropic;
+        }
+        let mut text = String::new();
+        let end = stream_chat(
+            &p,
+            "k".into(),
+            "m",
+            "u".into(),
+            "s".into(),
+            reasoning,
+            |t| text += &t,
+        )
+        .await;
+        (end, text)
+    }
+
+    const GOOD: &str =
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Oui\"},\"finish_reason\":\"stop\"}]}\n\n";
+
+    #[tokio::test]
+    async fn a_streamed_answer_ends_well_or_says_why() {
+        assert_eq!(
+            stream("200 OK", GOOD, &[], None, "custom").await,
+            (Ok(StreamEnd::Done), "Oui".into())
+        );
+        // The connection closes before the end: not a whole answer.
+        let half = "data: {\"choices\":[{\"delta\":{\"content\":\"Ou\"}}]}\n\n";
+        let (end, text) = stream("200 OK", half, &[], None, "custom").await;
+        assert!(end.is_err() && text == "Ou");
+        let (end, _) = stream("500 Oops", "PRIVATE", &[], None, "custom").await;
+        assert!(!end.unwrap_err().contains("PRIVATE"));
+        let anthropic = "data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"Oui\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n";
+        assert_eq!(
+            stream("200 OK", anthropic, &[], None, "anthropic").await,
+            (Ok(StreamEnd::Done), "Oui".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stream_retries_without_reasoning_fields() {
+        let got = stream(
+            "400 Bad Request",
+            "no reasoning",
+            &[("200 OK", GOOD)],
+            Some(Reasoning::High),
+            "custom",
+        )
+        .await;
+        assert_eq!(got, (Ok(StreamEnd::Done), "Oui".into()));
+    }
+
+    #[tokio::test]
+    async fn an_endpoint_that_does_not_stream_still_answers() {
+        let whole = r#"{"choices":[{"message":{"content":"Oui"},"finish_reason":"stop"}]}"#;
+        assert_eq!(
+            stream("200 OK", whole, &[], None, "custom").await,
+            (Ok(StreamEnd::Done), "Oui".into())
+        );
     }
 }
