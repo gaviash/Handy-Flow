@@ -407,6 +407,8 @@ struct TranscribeAction {
     post_process: bool,
     /// Handy Adaptive (F123): the speech is an instruction for the selection.
     instruct: bool,
+    /// Plan 11: the speech is a request for Weaver, pasted nowhere by itself.
+    weave: bool,
 }
 
 /// F121–F123: applies `instruction` to `text` with the rewrite provider.
@@ -585,7 +587,11 @@ fn may_copy_selection(field: Option<&crate::context::Field>) -> bool {
     field.map_or(true, |f| !f.caret_known)
 }
 
-fn transformable_selection(app: &AppHandle, capture: &crate::context::Capture) -> Option<String> {
+pub(crate) fn transformable_selection(
+    app: &AppHandle,
+    capture: &crate::context::Capture,
+    check: crate::clipboard::Check,
+) -> Option<String> {
     // Ctrl+C would interrupt a terminal's running command.
     if !selection_allowed(capture) {
         return None;
@@ -598,7 +604,7 @@ fn transformable_selection(app: &AppHandle, capture: &crate::context::Capture) -
         // Google Docs, Word: UI Automation can't see the selection.
         .or_else(|| {
             may_copy_selection(capture.field.as_ref())
-                .then(|| crate::clipboard::copy_selection(app))
+                .then(|| crate::clipboard::copy_selection(app, check))
                 .flatten()
         })?;
     (selection.chars().count() <= crate::context::SELECTION_MAX).then_some(selection)
@@ -627,7 +633,9 @@ impl ShortcutAction for TransformAction {
                 &settings.context_excluded_apps,
                 &settings.context_excluded_domains,
             );
-            let Some(selection) = transformable_selection(&app, &capture) else {
+            let Some(selection) =
+                transformable_selection(&app, &capture, crate::clipboard::anywhere())
+            else {
                 notices::raise(
                     &app,
                     Notice::new(selection_notice(&capture), NoticeSource::Dictation),
@@ -697,7 +705,7 @@ fn transform_paste_notice(result: &Result<utils::PasteOutcome, String>) -> Optio
 const TRANSCRIPTION_FIELD: &str = "transcription";
 
 /// Strip invisible Unicode characters that some LLMs may insert
-fn strip_invisible_chars(s: &str) -> String {
+pub(crate) fn strip_invisible_chars(s: &str) -> String {
     s.replace(['\u{200B}', '\u{200C}', '\u{200D}', '\u{FEFF}'], "")
 }
 
@@ -1239,6 +1247,7 @@ fn follow_paste(
                 window,
                 spoken,
                 &plan.screen,
+                false,
             );
         } else if let Some(why) = plan.unwatched {
             crate::learning::mark_end(app, plan.history_id, why, None);
@@ -1403,6 +1412,11 @@ impl ShortcutAction for TranscribeAction {
         // F98: a new dictation closes the previous observation, which learns
         // before this dictation's rewrite.
         crate::learning::end_observation();
+        if self.weave {
+            crate::weaver::shell::press(app);
+        } else {
+            crate::weaver::shell::dictation_started(app);
+        }
         let binding_id = binding_id.to_string();
         RECORDING_SESSION.fetch_add(1, Ordering::SeqCst);
         let tray_started = Instant::now();
@@ -1559,6 +1573,10 @@ impl ShortcutAction for TranscribeAction {
             // Dynamically register the cancel shortcut in a separate task to avoid deadlock
             shortcut::register_cancel_shortcut(app);
         } else {
+            if self.weave {
+                // Heard nothing, and says so.
+                drop(crate::weaver::shell::released(app));
+            }
             // Starting failed (for example due to blocked microphone permissions).
             // Revert UI state so we don't stay stuck in the recording overlay.
             tm.cancel_stream();
@@ -1604,6 +1622,8 @@ impl ShortcutAction for TranscribeAction {
         let ctx_settings = get_settings(app);
         // Taken now, so a later dictation's session is never this one's.
         let session = crate::context::session::take();
+        let (reads_thread, weave) = (self.post_process && !self.instruct, self.weave);
+        let mut hearing = weave.then(|| crate::weaver::shell::released(app));
         let capture_task = tauri::async_runtime::spawn_blocking(move || {
             let read = |reuse| {
                 crate::context::capture_with(
@@ -1638,7 +1658,17 @@ impl ShortcutAction for TranscribeAction {
                 }
             });
             let _ = screen_tx.send(screen);
-            capture
+            // Plan 9: the conversation shown now, read while the speech is
+            // recognized. Nothing waits for it.
+            let thread = (reads_thread || weave).then(|| {
+                let wanted = if weave {
+                    crate::weaver::shell::wants_thread(&ctx_settings, &capture)
+                } else {
+                    crate::context::thread::wanted(&ctx_settings, &capture)
+                };
+                crate::context::thread::start(&ctx_settings, &capture, wanted)
+            });
+            (capture, thread)
         });
 
         let ah = app.clone();
@@ -1790,11 +1820,23 @@ impl ShortcutAction for TranscribeAction {
                             );
 
                             let context_time = Instant::now();
-                            let capture = capture_task.await.unwrap_or_default();
+                            let (capture, thread) = capture_task.await.unwrap_or_default();
                             if rm.was_cancelled_since(cancel_generation) {
                                 discard_cancelled_wav(&wav_path_for_verify);
                                 utils::hide_recording_overlay(&ah);
                                 set_tray_state(&ah, TrayIconState::Idle);
+                                return;
+                            }
+                            // Plan 11: from here on it is Weaver's; the recorder is free.
+                            if let Some(hearing) = hearing.take() {
+                                discard_cancelled_wav(&wav_path_for_verify);
+                                utils::hide_recording_overlay(&ah);
+                                set_tray_state(&ah, TrayIconState::Idle);
+                                tauri::async_runtime::spawn(hearing.heard(
+                                    transcription,
+                                    capture,
+                                    thread,
+                                ));
                                 return;
                             }
                             // F79: a password field gets the raw transcript, nothing sent or kept.
@@ -1848,6 +1890,18 @@ impl ShortcutAction for TranscribeAction {
                                 &transcription,
                                 &ctx_settings.rewrite_context,
                             );
+                            // Plan 9: the last message received, if it is read by now.
+                            let conversation = thread.as_ref().and_then(|t| t.try_recv().ok());
+                            let site_capture = capture.clone();
+                            if let (Some(c), Some(Some(read)), true) = (
+                                llm_context.as_mut(),
+                                &conversation,
+                                post_process && !instruct,
+                            ) {
+                                c.received =
+                                    crate::context::thread::received(&ctx_settings, &capture, read);
+                                debug!("conversation: ready, sent: {}", c.received.is_some());
+                            }
                             // Plan 10: the project's names this dictation says.
                             if let Some(c) =
                                 llm_context.as_mut().filter(|_| post_process && !instruct)
@@ -1918,7 +1972,11 @@ impl ShortcutAction for TranscribeAction {
                             // F123: a spoken instruction transforms the selection; nothing
                             // else is pasted, and the result is not joined or observed.
                             let (field, instruct_result) = if instruct {
-                                let Some(selection) = transformable_selection(&ah, &capture) else {
+                                let Some(selection) = transformable_selection(
+                                    &ah,
+                                    &capture,
+                                    crate::clipboard::anywhere(),
+                                ) else {
                                     if rm.was_cancelled_since(cancel_generation) {
                                         discard_cancelled_wav(&wav_path_for_verify);
                                         utils::hide_recording_overlay(&ah);
@@ -2323,6 +2381,15 @@ impl ShortcutAction for TranscribeAction {
                                             stop_time,
                                         );
                                         info!("{}", timings_line(&timings));
+                                        // Plan 9: once pasted, what an unknown site is for.
+                                        if let Some(thread) = thread {
+                                            crate::context::thread::after_paste(
+                                                &ah_clone,
+                                                site_capture,
+                                                conversation,
+                                                thread,
+                                            );
+                                        }
                                     })
                                     .map(|_| ())
                                     .unwrap_or_else(|e| {
@@ -2445,6 +2512,7 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
         Arc::new(TranscribeAction {
             post_process: false,
             instruct: false,
+            weave: false,
         }) as Arc<dyn ShortcutAction>,
     );
     map.insert(
@@ -2452,14 +2520,24 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
         Arc::new(TranscribeAction {
             post_process: true,
             instruct: false,
+            weave: false,
         }) as Arc<dyn ShortcutAction>,
     );
     // Handy Adaptive (F121–F123).
+    map.insert(
+        "weaver".to_string(),
+        Arc::new(TranscribeAction {
+            post_process: false,
+            instruct: false,
+            weave: true,
+        }) as Arc<dyn ShortcutAction>,
+    );
     map.insert(
         "instruct".to_string(),
         Arc::new(TranscribeAction {
             post_process: true,
             instruct: true,
+            weave: false,
         }) as Arc<dyn ShortcutAction>,
     );
     map.insert(

@@ -519,6 +519,10 @@
           "transform_9": {
             "name": "Transformation 9",
             "description": "Applies a saved transformation to the selected text."
+          },
+          "weaver": {
+            "name": "Weaver",
+            "description": "Hold this shortcut and say what to write (“tell her Thursday works”). Weaver writes the whole text, Tab pastes it."
           }
         },
         "errors": {
@@ -959,7 +963,8 @@
             "dictation": "Dictation",
             "instruction": "Voice instruction",
             "polish": "Polish",
-            "transform": "Transformation"
+            "transform": "Transformation",
+            "site": "Unknown site"
           },
           "asr": {
             "title": "Speech model (transcription)",
@@ -1577,7 +1582,23 @@
       "exclusionsHelp": "In these apps and sites, nothing is read or sent, the text is not pasted automatically, and corrections are not learned.",
       "exclusionsSummary": "Apps: {{apps}} · sites: {{sites}}",
       "lastAt": "Last dictation: {{time}}",
-      "expert": "sources, limits, VS Code"
+      "expert": "sources, limits, VS Code",
+      "conversation": {
+        "question": "Let Handy Flow read the last message you received?",
+        "description": "In a mail or a chat, it goes to your rewrite provider with your dictation, to write it better. On a site Handy Flow doesn't know, what is shown is sent once, to tell whether it is a mail or a chat. Excluded apps and sites are never read, and these texts are not kept.",
+        "yes": "Yes, read it",
+        "no": "No",
+        "choose": "Choose",
+        "label": "Read the last message received",
+        "sites": "Recognized sites and apps",
+        "sitesHelp": "Handy Flow asked once what these are for, and writes accordingly. Correct it, or remove one to have it asked again.",
+        "sitesEmpty": "None yet. A site or an app Handy Flow doesn't know appears here after your first dictation in it, if you let it read conversations.",
+        "sitesSummary_one": "{{count}} recognized",
+        "sitesSummary_other": "{{count}} recognized",
+        "forget": "Remove",
+        "forgetSite": "Remove {{name}}",
+        "saveFailed": "This change wasn't saved"
+      }
     },
     "enhancement": {
       "subtitle": "A language model rewrites your dictation before pasting it.",
@@ -1602,6 +1623,20 @@
       "create": "New transformation",
       "full": "All 9 slots are used: delete one to create another.",
       "delete": "Delete this transformation"
+    },
+    "weaver": {
+      "title": "Weaver",
+      "conversation": "Read the conversation you are answering",
+      "conversationHelp": "Weaver sends it to your rewrite provider to write the answer. Excluded apps and sites are never read.",
+      "aboutHelp": "Who you are, for Weaver only: your dictations never get it. Encrypted on this PC.",
+      "about": "About me",
+      "aboutExample": "Project manager at Zorblax. I work with carriers and warehouses.",
+      "signature": "Email signature",
+      "signatureExample": "Ada Lovelace\nZorblax",
+      "count": "{{count}} / {{max}}",
+      "save": "Save",
+      "saved": "Saved",
+      "failed": "Not saved. Your text is still here: try again."
     }
   },
   "footer": {
@@ -1743,5 +1778,38 @@
   },
   "expert": {
     "title": "Expert settings"
+  },
+  "weaver": {
+    "name": "Weaver",
+    "listening": "Listening",
+    "reading": "Reading what you're answering",
+    "writing": "Writing",
+    "ready": "Draft ready",
+    "pastedAt": "Pasted at {{time}}",
+    "sentToApp": "Sent to the app. If nothing appeared, copy it.",
+    "failed": {
+      "nothing_heard": "Nothing heard. Hold the shortcut and try again.",
+      "private": "Weaver doesn't work in a password field, or in an excluded app or site.",
+      "provider": "No model answered.",
+      "cut": "The text stopped before its end. You can copy it, not paste it.",
+      "no_text": "No text to paste."
+    },
+    "seen": {
+      "conversation": "Conversation read",
+      "page": "Page text read",
+      "field": "Field read",
+      "selection": "Selection read",
+      "none": "No context"
+    },
+    "unread": "I couldn't read the conversation. Select it and ask again for a closer answer.",
+    "consent": "May Weaver send the conversation you are answering to {{provider}}, now and from now on? You can change it in Context. Excluded apps and sites are never read.",
+    "consentYes": "Allow",
+    "consentNo": "Never",
+    "clickField": "Draft ready. Click where to paste it.",
+    "copy": "Copy",
+    "copied": "Copied",
+    "paste": "paste",
+    "close": "close",
+    "retry": "Try again"
   }
 }

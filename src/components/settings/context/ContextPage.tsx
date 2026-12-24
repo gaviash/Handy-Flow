@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Inbox, ShieldOff } from "lucide-react";
+import { Globe, Inbox, ShieldOff } from "lucide-react";
 import { commands, type ContextReport } from "@/bindings";
 import {
   CardGrid,
@@ -20,6 +20,7 @@ import {
   ContextReports,
 } from "../post-processing/ContextReports";
 import { ExclusionList } from "../post-processing/ContextSettings";
+import { ConversationChoice, RecognizedSites, useSites } from "./Conversation";
 
 const c = (key: string) => `settings.postProcessing.context.${key}`;
 const p = (key: string) => `settings.context.${key}`;
@@ -29,11 +30,13 @@ export const ContextPage: React.FC = () => {
   const { t } = useTranslation();
   const { getSetting, updateSetting, isUpdating } = useSettings();
   const osType = useOsType();
-  const sub = useSubPage<"exclusions" | "sent">();
+  const sub = useSubPage<"exclusions" | "sent" | "sites">();
   const [reports, setReports] = useState<ContextReport[]>([]);
   useEffect(() => {
     commands.getContextReports().then(setReports);
   }, []);
+
+  const known = useSites();
 
   const read = getSetting("context_enabled") ?? true;
   const send = getSetting("context_send_enabled") ?? true;
@@ -63,6 +66,19 @@ export const ContextPage: React.FC = () => {
         </SettingsGroup>
       </SubPage>
     );
+  if (sub.open === "sites")
+    return (
+      <SubPage
+        parent={title}
+        title={t(p("conversation.sites"))}
+        description={t(p("conversation.sitesHelp"))}
+        onBack={sub.back}
+      >
+        <SettingsGroup>
+          <RecognizedSites {...known} />
+        </SettingsGroup>
+      </SubPage>
+    );
   if (sub.open === "sent")
     return (
       <SubPage parent={title} title={t(c("last.label"))} onBack={sub.back}>
@@ -89,6 +105,13 @@ export const ContextPage: React.FC = () => {
     />
   );
   const last = reports[0];
+  // Nothing to answer where nothing could be read or sent.
+  const noConversation =
+    !read || !send || !(getSetting("rewrite_context")?.screen ?? true);
+  const unanswered = (getSetting("last_message_in_dictation") ?? null) === null;
+  const conversation = osType === "windows" && (
+    <ConversationChoice disabled={noConversation} />
+  );
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-5 pb-4">
@@ -103,16 +126,16 @@ export const ContextPage: React.FC = () => {
           { apps, sites },
         )}
       />
+      {unanswered && !noConversation && conversation && (
+        <SettingsGroup>{conversation}</SettingsGroup>
+      )}
       <SettingsGroup>
         {toggle("context_enabled", "read")}
         {toggle("context_send_enabled", "send")}
         {/* project.rs finds the open project on Windows only. */}
         {osType === "windows" &&
-          toggle(
-            "project_names",
-            "projectNames",
-            !read || !send || !(getSetting("rewrite_context")?.screen ?? true),
-          )}
+          toggle("project_names", "projectNames", noConversation)}
+        {!unanswered && conversation}
         <AsrContextSettings part="screen" />
       </SettingsGroup>
       <CardGrid>
@@ -123,6 +146,17 @@ export const ContextPage: React.FC = () => {
           summary={t(p("exclusionsSummary"), { apps, sites })}
           onOpen={() => sub.show("exclusions")}
         />
+        {osType === "windows" && (
+          <SettingCard
+            ref={sub.cardRef("sites")}
+            icon={Globe}
+            title={t(p("conversation.sites"))}
+            summary={t(p("conversation.sitesSummary"), {
+              count: known.sites.length,
+            })}
+            onOpen={() => sub.show("sites")}
+          />
+        )}
         <SettingCard
           ref={sub.cardRef("sent")}
           icon={Inbox}

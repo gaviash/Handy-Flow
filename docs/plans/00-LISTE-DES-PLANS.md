@@ -18,9 +18,9 @@ Ordre d’implémentation proposé. Voir [le suivi](00-SUIVI.md) pour l’état 
 | 6 | Préférences écrites (réécrit le 03/12 ; « À propos de moi », signature, import et exemples passent au 11) | A4, W10 (H3 abandonné) | 5 | ½ j |
 | 7 | ~~Retouche vocale~~ — **abandonné le 04/12** (gain d'un geste de sélection pour 1,5 à 2 j de code fragile ; fichier supprimé, historique git) | H1, V6 | — | — |
 | 8 | Vitesse — **mesure faite le 24/12, release 0.3.10 ; analyse en attente d'une semaine de dictées**. **Réduit à la mesure le 04/12** (une ligne de durées par dictée et le diagnostic de la lenteur de la reformulation ; saut de reformulation, délai ASR, filtre Whisper, quota, labo, collage et connexion retirés : risque de régression ou coût sans apport net) | H6 | 2 | ¾ j |
-| 9 | Lecture des conversations (plan rédigé) | A2 (conversations), C1 (contenu), C2, W11 (V7 reporté) | 2, 8 | 2 j |
+| 9 | Lecture des conversations — **codé le 24/12, voir `00-SUIVI.md`** | A2 (conversations), C1 (contenu), C2, W11 (V7 reporté) | 2, 8 | 2 j |
 | 10 | Contexte de développement (plan rédigé) | A2 (éditeurs), C6, W12, H2, V19 (V11 abandonné) | 2, 8 | 1,5 j |
-| 11 | Weaver : l'essentiel (plan rédigé ; reçoit du 6 : À propos de moi, signature, import, exemples) | A3, W13 (brouillon, Tab, « déjà collé »), W28 à W31, W9, W39, V21 | 6, 8, 9 | 3,5 j |
+| 11 | Weaver : l'essentiel — **codé le 24/12, voir `00-SUIVI.md`** (import et exemples écartés) | A3, W13 (brouillon, Tab, « déjà collé »), W28 à W31, W9, W39, V21 | 6, 8, 9 | 3,5 j |
 | 12 | Weaver : fil et panneau complet (plan rédigé) | W13 (propositions, résumé), W32 | 11 | 1,5 j |
 | 13 | Audio et micro (plan rédigé) | W15, W16, W34, W38, W26 (essai micro), V1, V2 | 8 | 1–1,5 j |
 | 14 | Gestes, insertion et reprise (plan rédigé) | A5, W14, W25, W41, W42, V3 (W17, W35 et W18 second essai écartés) | 8, 13 | 1 j |

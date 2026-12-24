@@ -8,7 +8,7 @@
    - on compare avant et après sur des cas réels (historique, labo de prompt) ;
    - en cas de doute, l'ancien comportement reste.
 2. **Méthode** : Superpowers (TDD, vérifier avant d'affirmer), Ponytail (le plus petit changement complet), Impeccable pour toute interface.
-3. **Codex** pour l'aide et les revues : `gpt-6.2-sol`, raisonnement élevé, mode fast (`-c service_tier=fast`), lecture seule. Chaque demande lui transmet aussi la règle valeur/coût. Chaque demande lui donne le contexte du plan et lui rappelle Ponytail, Superpowers et la règle 1. Jamais les données personnelles de `Desktop\Handy Flow\Data`.
+3. **Codex** pour l'aide et les revues : `gpt-6.2-sol`, raisonnement élevé, mode fast (`-c service_tier=fast`), toujours en accès complet (`--dangerously-bypass-approvals-and-sandbox`, jamais `-s` ni `--sandbox` ; un hook de Gavri refuse le reste). Une revue ne modifie pas les fichiers : le dire dans le prompt. Chaque demande lui transmet aussi la règle valeur/coût. Chaque demande lui donne le contexte du plan et lui rappelle Ponytail, Superpowers et la règle 1. Jamais les données personnelles de `Desktop\Handy Flow\Data`.
 
 ## Où on en est
 
@@ -28,7 +28,9 @@
 | **7 — Retouche vocale** | **Abandonné le 04/12 (ta décision).** Seul apport : retoucher la dernière dictée sans la sélectionner ; l'instruction vocale, Polish et les transformations existent déjà avec une sélection. Gain d'un geste pour 1,5 à 2 j de code fragile (sélection UI Automation, Windows seulement) : règle valeur/coût. Fichier du plan supprimé le 04/12 ; ses versions restent dans l'historique git. |
 | **8 — Vitesse : la mesure** | **Codé, fusionné dans `main` et installé le 24/12 (release 0.3.10). En attente d'assez de mesures pour agir** (une semaine de dictées, donc à partir du 31/12). Une ligne de durées par dictée, une ligne par appel au modèle de chat, sans texte ; journal agrandi à 10 Mo. Rien ne change dans les dictées. 858 tests Rust, relu par Codex Sol. Ensuite : `python -I bench-speed\timings.py`, diagnostic, puis pistes à décider avec toi. Voir `08-VITESSE-ET-QUOTA.md`, partie H. |
 | **10 — Contexte de développement** | **Codé le 24/12**, chaque lot puis la branche relus par Codex. Dans VS Code et le terminal, « le fichier… » et « la branche… » suivis d'un nom du projet ouvert sont écrits juste. 905 tests Rust. Pas encore publié ni essayé en vraie dictée. |
-| 9, 11 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
+| **9 — Lecture des conversations** | **Codé le 24/12**, chaque lot puis la branche relus par Codex. Si l'utilisateur l'autorise (question dans Contexte), le dernier message reçu aide la dictée dans les mails et les chats ; un site inconnu est classé une fois par l'IA. Aucune dictée n'attend. Laboratoire : 12 dictées avec et sans message, 11 identiques, 1 meilleure. **À essayer par toi** : Gmail, Outlook, Teams, Slack (les repères de lecture ne sont pas confirmés sur de vraies pages). |
+| **11 — Weaver, l'essentiel** | **Codé le 24/12.** Ctrl+Alt+W, on dit ce qu'il faut écrire, un brouillon apparaît, Tab le colle. Profil et signature dans Transformations. **À essayer par toi** : l'enchaînement réel et Google Docs. Voir la partie J du plan. |
+| 12 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
 
 Prochain : **analyse du plan 8** à partir du 31/12 (assez de mesures), puis décision sur les gains de vitesse. Les plans suivants n'attendent pas cette analyse ; leurs passages sur `CleanGate.must_rewrite` ne valent plus (saut de reformulation abandonné, plan 8 partie G).
 

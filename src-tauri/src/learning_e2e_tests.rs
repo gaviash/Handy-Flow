@@ -36,6 +36,7 @@ fn base_ctx() -> LlmContext {
         site: None,
         past: Vec::new(),
         rules: Vec::new(),
+        received: None,
     }
 }
 

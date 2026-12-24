@@ -333,6 +333,33 @@ impl HistoryManager {
         Ok(entry)
     }
 
+    /// Plan 11: a request to Weaver and its draft. Named as a source, so it
+    /// is no dictation: not counted, not an example of style, not the "last
+    /// dictation"; but it leaves with the retention, unlike a file.
+    pub fn save_weaver(&self, request: String, draft: String, app: String) -> Result<HistoryEntry> {
+        let now = Utc::now();
+        self.insert_entry(
+            HistoryEntry {
+                id: 0,
+                // No audio is kept: a name no recording has.
+                file_name: format!("weaver-{}", now.timestamp_micros()),
+                timestamp: now.timestamp(),
+                saved: false,
+                title: String::new(),
+                transcription_text: request,
+                post_processed_text: Some(draft),
+                post_process_prompt: None,
+                post_process_requested: false,
+                source_name: Some(WEAVER.to_string()),
+                language: None,
+                language_source: None,
+                app: Some(app).filter(|a| !a.is_empty()),
+                learning_end: None,
+            },
+            false,
+        )
+    }
+
     /// Save the entry for a file whose audio is already at `file_name`.
     /// Retention never removes it (only deleting it does); never
     /// post-processed.
@@ -517,6 +544,9 @@ impl HistoryManager {
     }
 }
 
+/// The source of Weaver's entries.
+const WEAVER: &str = "Weaver";
+
 /// A past dictation as the rewrite and the recall see it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PastDictation {
@@ -602,7 +632,7 @@ fn past_dictations_on(conn: &Connection, since: i64) -> Result<Vec<PastDictation
         // mistakes the rewrite is there to fix.
         "SELECT COALESCE(kept_text, post_processed_text), app, timestamp
          FROM transcription_history
-         WHERE timestamp >= ?1 AND COALESCE(post_processed_text, '') != '' AND COALESCE(private, '0') != '1'
+         WHERE timestamp >= ?1 AND source_name IS NULL AND COALESCE(post_processed_text, '') != '' AND COALESCE(private, '0') != '1'
          ORDER BY timestamp DESC LIMIT 500",
     )?;
     let rows = stmt.query_map(params![since], |r| {
@@ -739,7 +769,7 @@ impl HistoryManager {
         // Unsaved dictations older than the cutoff; transcribed files are only
         // ever deleted explicitly.
         let mut stmt = conn.prepare(
-            "SELECT id, file_name FROM transcription_history WHERE saved = 0 AND source_name IS NULL AND timestamp < ?1",
+            "SELECT id, file_name FROM transcription_history WHERE saved = 0 AND (source_name IS NULL OR source_name = 'Weaver') AND timestamp < ?1",
         )?;
 
         let rows = stmt.query_map(params![cutoff_timestamp], |row| {
@@ -1212,6 +1242,26 @@ mod tests {
 
         assert_eq!(entry.timestamp, 100);
         assert_eq!(entry.transcription_text, "completed");
+    }
+
+    #[test]
+    fn a_weaver_draft_is_no_dictation() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        HistoryManager::apply_migrations(&mut conn).expect("migrate");
+        let now = Utc::now().timestamp();
+        insert_entry(&conn, now, "ma dictée", Some("Ma dictée."));
+        insert_entry(&conn, now + 1, "dis oui", Some("Brouillon de Weaver."));
+        conn.execute(
+            "UPDATE transcription_history SET source_name = ?1 WHERE timestamp = ?2",
+            params![WEAVER, now + 1],
+        )
+        .unwrap();
+        let past = past_dictations_on(&conn, now - 10).unwrap();
+        assert_eq!(past.len(), 1, "never an example of style");
+        assert_eq!(past[0].text, "Ma dictée.");
+        assert_eq!(stats_on(&conn).unwrap().0, 1, "not counted");
+        let last = HistoryManager::get_latest_completed_entry_with_conn(&conn);
+        assert_eq!(last.unwrap().unwrap().transcription_text, "ma dictée");
     }
 
     #[test]

@@ -36,6 +36,7 @@ mod paste_tx;
 pub mod portable;
 #[cfg(target_os = "linux")]
 mod primary_selection;
+mod profile;
 mod project;
 mod providers;
 mod recall;
@@ -52,6 +53,7 @@ mod tray_i18n;
 mod utils;
 mod validator;
 mod vscode;
+mod weaver;
 pub mod webkit_renderer;
 
 pub use cli::CliArgs;
@@ -231,6 +233,7 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     // on macOS before the user is ready.
 
     context::load_rules(app_handle);
+    context::sites::init(app_handle);
     // Handy Adaptive: VS Code exposes its editor text only in screen reader mode.
     if cfg!(target_os = "windows") && settings::get_settings(app_handle).vscode_screen_reader {
         std::thread::spawn(vscode::ensure_screen_reader_mode);
@@ -774,6 +777,17 @@ fn specta_builder() -> Builder<tauri::Wry> {
             cloud_asr::change_cloud_asr_setting,
             vscode::change_vscode_screen_reader_setting,
             project::change_project_names_setting,
+            context::sites::get_sites,
+            context::sites::set_site_kind,
+            context::sites::forget_site,
+            context::sites::change_last_message_setting,
+            profile::get_profile,
+            profile::save_profile,
+            weaver::shell::weaver_ready,
+            weaver::shell::weaver_copy,
+            weaver::shell::weaver_retry,
+            weaver::shell::weaver_close,
+            weaver::shell::weaver_consent,
             shortcut::change_language_detection_setting,
             shortcut::change_language_detection_window_setting,
             shortcut::change_paste_delay_ms_setting,

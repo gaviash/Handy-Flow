@@ -22,7 +22,8 @@ use windows::Win32::System::Threading::{
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumChildWindows, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    EnumChildWindows, GetAncestor, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    GA_ROOT,
 };
 
 /// Whole reading budget (F34). Past it, the dictation goes on without context.
@@ -50,7 +51,7 @@ const ADDRESS_BAR_NAMES: &[&str] = &[
 
 type Job = Box<dyn FnOnce(&IUIAutomation) + Send>;
 
-/// Plan 2: three UIA workers, so none waits behind another. Captures at
+/// Plan 2: four UIA workers, so none waits behind another. Captures at
 /// release (and Polish) on one; the page walk at key press on its own, so a
 /// slow app can never delay the password check at release; the F80
 /// observation of the pasted field (its element kept outside the worker),
@@ -60,10 +61,11 @@ pub enum Lane {
     Capture,
     Watch,
     Prefetch,
+    /// Plan 9: the conversation, slower than anything a dictation waits for.
+    Thread,
 }
 
-static WORKERS: [Mutex<Option<mpsc::Sender<Job>>>; 3] =
-    [Mutex::new(None), Mutex::new(None), Mutex::new(None)];
+static WORKERS: [Mutex<Option<mpsc::Sender<Job>>>; 4] = [const { Mutex::new(None) }; 4];
 
 fn worker(lane: Lane) -> &'static Mutex<Option<mpsc::Sender<Job>>> {
     &WORKERS[lane as usize]
@@ -360,29 +362,42 @@ fn read(
     // SAFETY: all calls go through live COM interfaces on the worker thread.
     unsafe {
         let focused = a.GetFocusedElement().ok();
+        let root = focused.as_ref().and_then(|f| root_window(a, f));
+        cap.rooted = root == Some(hwnd);
+        let here = focused.as_ref().is_some_and(|f| {
+            let pid = f.CurrentProcessId().map_or(0, |p| p as u32);
+            in_window(pid, owner, root, hwnd)
+        });
         let password = focused.as_ref().and_then(|f| f.CurrentIsPassword().ok());
         cap.password_checked = password.is_some();
         cap.sensitive = password.is_some_and(|b| b.as_bool());
         // The site is read even with context off: domain exclusions need it.
         if is_browser(&cap.process) {
-            cap.host = read_host(a, HWND(hwnd as *mut _));
+            cap.host = read_host(a, HWND(hwnd as *mut _), focused.as_ref().filter(|_| here));
             let (content, terminal) = classify(&cap.process, cap.host.as_deref());
             cap.content = Some(content);
             cap.terminal = terminal;
             cap.excluded = is_excluded(&cap.process, cap.host.as_deref(), apps, domains);
+        }
+        // Which field it is, even when nothing in it may be read: Weaver pastes
+        // back there.
+        if let Some(f) = focused.as_ref().filter(|_| here && !cap.sensitive) {
+            cap.element = runtime_id(f);
+            cap.field_label = bstr(f.CurrentName());
+            cap.on_page = f
+                .CurrentControlType()
+                .is_ok_and(|t| t == UIA_DocumentControlTypeId);
         }
         if cap.sensitive || cap.excluded || !read_context {
             return (cap, None);
         }
         // The focus must still be in the window identified above, or its
         // text would be sent under another window's identity.
-        let Some(focused) =
-            focused.filter(|f| f.CurrentProcessId().is_ok_and(|p| p as u32 == owner))
-        else {
+        let Some(focused) = focused.filter(|_| here) else {
             return (cap, None);
         };
         cap.field = read_field(&focused);
-        let element = runtime_id(&focused);
+        let element = cap.element.clone();
         let mut texts = match reuse {
             Some(p) if p.holds_for(hwnd, &element) => {
                 log::debug!("Context: page read at key press reused");
@@ -406,8 +421,132 @@ fn read(
     }
 }
 
+/// The address of the page the element is in, as the browser gives it.
+unsafe fn page_host(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<String> {
+    let walker = a.ControlViewWalker().ok()?;
+    let mut current = el.clone();
+    for _ in 0..80 {
+        if bstr(current.CurrentAutomationId()) == "RootWebArea" {
+            let value = current
+                .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                .ok()?
+                .CurrentValue()
+                .ok()?;
+            return normalize_host(&value.to_string());
+        }
+        current = walker.GetParentElement(&current).ok()?;
+    }
+    None
+}
+
+/// Whether an element of process `pid` belongs to the window `hwnd` of
+/// process `owner`. A web view's elements are another process's (Outlook,
+/// Teams): then the window they sit in tells.
+fn in_window(pid: u32, owner: u32, root: Option<isize>, hwnd: isize) -> bool {
+    match root {
+        Some(root) => root == hwnd,
+        // The window doesn't tell: the process alone, as before.
+        None => pid == owner,
+    }
+}
+
+/// The top-level window an element sits in.
+pub(super) unsafe fn root_window(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<isize> {
+    let walker = a.ControlViewWalker().ok()?;
+    let mut current = el.clone();
+    for _ in 0..80 {
+        let handle = current.CurrentNativeWindowHandle().ok()?;
+        if !handle.is_invalid() {
+            return Some(GetAncestor(handle, GA_ROOT).0 as isize);
+        }
+        current = walker.GetParentElement(&current).ok()?;
+    }
+    None
+}
+
+/// Time a conversation may take: past the speech, it is no use to a dictation.
+const THREAD_LIMITS: super::conversation::Limits = super::conversation::Limits {
+    time: Duration::from_millis(2_500),
+    ..super::conversation::LIMITS
+};
+
+/// What has the focus: quick, for Weaver to know whose Tab it is.
+pub struct Focused {
+    pub window: isize,
+    pub element: Vec<i32>,
+    /// A web field to write a text of several lines in; no password.
+    pub writable: bool,
+}
+
+pub fn focused() -> Option<Focused> {
+    let window = foreground_window()?;
+    run_on(Lane::Thread, Duration::from_millis(400), move |a| {
+        // SAFETY: plain queries on live COM interfaces, on the worker thread.
+        unsafe {
+            let el = a.GetFocusedElement().ok()?;
+            // Several lines: a text to write, not a search box.
+            let edit = el
+                .CurrentControlType()
+                .is_ok_and(|t| t == UIA_EditControlTypeId)
+                && bstr(el.CurrentAriaProperties()).contains("multiline=true");
+            let password = !el.CurrentIsPassword().is_ok_and(|b| !b.as_bool());
+            Some(Focused {
+                window,
+                element: runtime_id(&el),
+                writable: edit && !password,
+            })
+        }
+    })
+    .flatten()
+}
+
+/// Plan 9: the conversation around the field of `c`, if that field still has
+/// the focus of the same window.
+pub fn read_thread(c: &Capture, user_name: &str) -> Option<super::conversation::Conversation> {
+    use super::conversation::{Me, BUILT_IN};
+    let recipe = super::thread::recipe(&c.process, c.host.as_deref());
+    let me = Me {
+        user_name: user_name.to_string(),
+        title: c.title.clone(),
+    };
+    let draft = c.field.as_ref().map_or(String::new(), |f| {
+        format!("{}{}{}", f.before, f.selection, f.after)
+    });
+    let (window, element) = (c.window, c.element.clone());
+    run_on(
+        Lane::Thread,
+        THREAD_LIMITS.time + Duration::from_millis(500),
+        move |a| {
+            // SAFETY: plain queries on live COM interfaces, on the worker thread.
+            let focused = unsafe {
+                a.GetFocusedElement().ok().filter(|f| {
+                    !element.is_empty()
+                        && runtime_id(f) == element
+                        && root_window(a, f) == Some(window)
+                })?
+            };
+            super::uia::read(
+                a,
+                &focused,
+                &draft,
+                recipe,
+                &BUILT_IN.mine,
+                &me,
+                &THREAD_LIMITS,
+            )
+        },
+    )
+    .flatten()
+}
+
 /// F21: the browser's address bar value, unless the user is typing in it.
-unsafe fn read_host(a: &IUIAutomation, hwnd: HWND) -> Option<String> {
+/// Without a bar (an installed web app, a language not listed), the page's own
+/// address.
+unsafe fn read_host(
+    a: &IUIAutomation,
+    hwnd: HWND,
+    focused: Option<&IUIAutomationElement>,
+) -> Option<String> {
     let root = a.ElementFromHandle(hwnd).ok()?;
     let edit = a
         .CreatePropertyCondition(
@@ -425,12 +564,12 @@ unsafe fn read_host(a: &IUIAutomation, hwnd: HWND) -> Option<String> {
             None => c,
         });
     }
-    let bar = root
-        .FindFirst(
-            TreeScope_Descendants,
-            &a.CreateAndCondition(&edit, &names?).ok()?,
-        )
-        .ok()?;
+    let Ok(bar) = root.FindFirst(
+        TreeScope_Descendants,
+        &a.CreateAndCondition(&edit, &names?).ok()?,
+    ) else {
+        return page_host(a, focused?);
+    };
     if bar.CurrentHasKeyboardFocus().is_ok_and(|b| b.as_bool()) {
         return None;
     }
@@ -812,6 +951,18 @@ mod tests {
     /// gets a fresh one.
     /// The lanes' workers are shared: tests that block them run one at a time.
     static LANES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn a_web_view_field_belongs_to_its_window() {
+        assert!(super::in_window(7, 7, Some(100), 100));
+        assert!(super::in_window(7, 7, None, 100));
+        // Two windows of one browser share a process: one may be excluded.
+        assert!(!super::in_window(7, 7, Some(200), 100));
+        // Another process, in this window.
+        assert!(super::in_window(8, 7, Some(100), 100));
+        assert!(!super::in_window(8, 7, Some(200), 100));
+        assert!(!super::in_window(8, 7, None, 100));
+    }
 
     #[test]
     fn a_stuck_reader_is_replaced() {

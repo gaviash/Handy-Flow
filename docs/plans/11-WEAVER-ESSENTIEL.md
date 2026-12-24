@@ -1,6 +1,6 @@
-# Plan 11 : Weaver, l'essentiel (2026-11-25 ; réécrit le 2026-12-24 : marche partout, Google Docs compris, corrections du 26/11 intégrées)
+# Plan 11 : Weaver, l'essentiel (2026-11-25 ; réécrit puis codé le 2026-12-24 ; ce qui a changé en codant : partie J)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (exécution native) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Codex `gpt-6.2-sol`, raisonnement élevé, mode fast, lecture seule, relit chaque tâche puis la branche.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (exécution native) to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking. Codex `gpt-6.2-sol`, raisonnement élevé, mode fast, accès complet, relit chaque tâche puis la branche.
 
 **Goal :** écrire à la voix un texte complet, à partir de la conversation affichée quand il y en a une, et dans n'importe quelle application.
 **Architecture :** un moteur de tours pur, un panneau qui ne prend pas le focus, un collage propre à Weaver.
@@ -121,20 +121,20 @@ Le brouillon est écrit **dans tous ces cas**. Seuls un champ mot de passe et un
 ### Tâche 1 : message et réponse
 **Files :** Create `src-tauri/src/weaver.rs` (déclare les modules), `weaver/prompt.rs`, `weaver/reply.rs` ; Modify `lib.rs` (`mod weaver`).
 **Produit :** `pub struct Ask<'a> { instruction, target, conversation: Option<&'a Conversation>, field, selection, me, preferences, spellings, previous }` ; `pub fn message(a: &Ask) -> String` ; `pub fn fit(c: Conversation, last: usize, earlier: usize) -> Conversation` ; `pub struct Reply { title: Option<String>, text: Option<String>, remark: String, complete: bool }` ; `pub fn parse(stream_so_far: &str) -> Reply` ; `pub struct Draft { text: String, place: Place, mark: Option<Mark>, at: i64 }` ; `pub fn previous_for<'a>(draft: &'a Draft, here: &Place, mark: Option<Mark>, now: i64) -> Option<&'a str>` ; `pub fn usable(c: Conversation) -> Option<Conversation>` (`None` si le champ est hors du fil).
-- [ ] `parse` retire d'abord le raisonnement (`strip_think_block`), même pas encore fermé.
-- [ ] Tests : budgets de la décision 8 ; `the_last_message_is_cut_after_the_older_ones` ; `data_never_closes_its_block` (chaque balise de Weaver, imbriquée et en majuscules) ; `code_in_a_selection_is_intact` ; `a_thread_behind_a_new_message_is_left_out` ; `a_learned_word_is_in_the_request` ; `a_partial_tag_is_hidden` ; `no_closing_tag_is_not_complete` ; `two_texts_keep_the_first` ; `no_tag_gives_only_a_remark` ; `an_open_think_block_is_never_shown` ; `a_draft_never_crosses_conversations` ; `no_conversation_still_makes_a_request`.
-- [ ] Commit `feat(weaver): request and reply format`.
+- [x] `parse` retire d'abord le raisonnement (`strip_think_block`), même pas encore fermé.
+- [x] Tests : budgets de la décision 8 ; `the_last_message_is_cut_after_the_older_ones` ; `data_never_closes_its_block` (chaque balise de Weaver, imbriquée et en majuscules) ; `code_in_a_selection_is_intact` ; `a_thread_behind_a_new_message_is_left_out` ; `a_learned_word_is_in_the_request` ; `a_partial_tag_is_hidden` ; `no_closing_tag_is_not_complete` ; `two_texts_keep_the_first` ; `no_tag_gives_only_a_remark` ; `an_open_think_block_is_never_shown` ; `a_draft_never_crosses_conversations` ; `no_conversation_still_makes_a_request`.
+- [x] Commit `feat(weaver): request and reply format`.
 
 ### Tâche 2 : moteur de tours et flux
 **Files :** Create `weaver/engine.rs` ; Modify `llm_client.rs`, `actions.rs`, `transcription_coordinator.rs` (`is_transcribe_binding`), `shortcut/mod.rs` (`CANCEL_REQUESTED`), `utils.rs` (`cancel_current_operation`), `settings.rs` (raccourci `weaver`, `weave_conversation: Option<bool>`, défaut `None`).
 **Produit :** `enum Phase { Listening, Reading, Writing, Ready, Pasted, Failed(Reason), Closed }` ; `Engine::step(&mut self, e: Event) -> Vec<Effect>` (pur, révision croissante) ; `llm_client::stream_chat(…) -> impl Stream<Item = Result<Chunk, String>>`, `Chunk::{Text(String), Done, Cut}`.
-- [ ] `stream_chat` : format OpenAI (fini si `finish_reason = stop` ou `[DONE]`) et Anthropic (`content_block_delta`, `message_stop`) ; `length` ou `max_tokens` → `Cut`, même si un marqueur de fin suit ; connexion fermée sans fin → erreur ; nouvel essai sans champs de réflexion sur 400/422, comme l'appel normal. Apple Intelligence n'a pas de flux HTTP : Weaver utilise le secours, sinon une notice le dit. `Ready` exige une fin normale **et** un `<texte>` fermé et non vide (`a_cut_reply_is_never_ready`). Tests sur un serveur local.
-- [ ] Raccourci `weaver` : ajouté à `is_transcribe_binding` (maintien et double appui) ; le coordinateur est libéré dès la consigne transcrite ; `end_observation()` au début.
-- [ ] Échap, un seul enregistrement, dirigé vers l'opération en cours, pendant l'écoute, la lecture et la rédaction. Brouillon prêt : mêmes limites que Tab (tâche 4). Le drapeau devient un compteur par propriétaire (dictée, Weaver) ; finir une dictée ne désarme pas Weaver, et l'inverse. Tests des deux sens.
-- [ ] La voie Thread est lancée si `weave_conversation == Some(true)`, dans toutes les catégories sauf document, code et terminal.
-- [ ] Tests : parcours complet ; `a_late_reply_is_ignored` ; `escape_works_in_every_phase` ; `a_dictation_closes_weaver` ; les trois délais ; `no_switch_after_the_first_text` ; `a_private_field_sends_nothing` ; `an_unchecked_field_sends_only_the_instruction` ; `context_off_sends_only_the_instruction` ; `a_slow_thread_never_blocks_the_writing` ; `an_unreadable_page_still_writes`.
-- [ ] Skill statechart sur le moteur avant de coder (appui, Échap, dictée, réponse tardive, collage).
-- [ ] Commit `feat(weaver): one turn at a time`.
+- [x] `stream_chat` : format OpenAI (fini si `finish_reason = stop` ou `[DONE]`) et Anthropic (`content_block_delta`, `message_stop`) ; `length` ou `max_tokens` → `Cut`, même si un marqueur de fin suit ; connexion fermée sans fin → erreur ; nouvel essai sans champs de réflexion sur 400/422, comme l'appel normal. Apple Intelligence n'a pas de flux HTTP : Weaver utilise le secours, sinon une notice le dit. `Ready` exige une fin normale **et** un `<texte>` fermé et non vide (`a_cut_reply_is_never_ready`). Tests sur un serveur local.
+- [x] Raccourci `weaver` : ajouté à `is_transcribe_binding` (maintien et double appui) ; le coordinateur est libéré dès la consigne transcrite ; `end_observation()` au début.
+- [x] Échap, un seul enregistrement, dirigé vers l'opération en cours, pendant l'écoute, la lecture et la rédaction. Brouillon prêt : mêmes limites que Tab (tâche 4). Le drapeau devient un compteur par propriétaire (dictée, Weaver) ; finir une dictée ne désarme pas Weaver, et l'inverse. Tests des deux sens.
+- [x] La voie Thread est lancée si `weave_conversation == Some(true)`, dans toutes les catégories sauf document, code et terminal.
+- [x] Tests : parcours complet ; `a_late_reply_is_ignored` ; `escape_works_in_every_phase` ; `a_dictation_closes_weaver` ; les trois délais ; `no_switch_after_the_first_text` ; `a_private_field_sends_nothing` ; `an_unchecked_field_sends_only_the_instruction` ; `context_off_sends_only_the_instruction` ; `a_slow_thread_never_blocks_the_writing` ; `an_unreadable_page_still_writes`.
+- [x] Skill statechart sur le moteur avant de coder (appui, Échap, dictée, réponse tardive, collage).
+- [x] Commit `feat(weaver): one turn at a time`.
 
 ### Tâche 3 : panneau
 **Files :** Create `src/weaver/` (fenêtre à part, `focusable(false)`, toujours au-dessus, absente de la barre des tâches) ; Modify `lib.rs`, `overlay.rs`, `notices.rs`, `vite.config.ts`, traductions. Test : `tests/weaver.spec.ts`.
@@ -149,43 +149,43 @@ Le brouillon est écrit **dans tous ces cas**. Seuls un champ mot de passe et un
 │ Copier                      Tab : coller · Échap    │
 ╰─────────────────────────────────────────────────────╯
 ```
-- [ ] 520 px de large, 420 px de haut au plus, au-dessus de la pastille, écran de la souris ; thème de Handy Flow ; annonces pour lecteur d'écran ; mouvement réduit respecté. Texte long : défilement.
-- [ ] L'état de lecture (tableau de la partie C) est cliquable et montre exactement ce qui a été envoyé.
-- [ ] Texte regroupé côté Rust, 30 envois par seconde au plus. Copier passe par le backend, marqué privé (`mark_clipboard_private`).
-- [ ] Playwright, moteur simulé : chaque phase, chaque état de lecture, texte de 5 000 caractères, Copier, erreurs, Réessayer, zoom 200 %.
-- [ ] Commit `feat(weaver): the panel`.
+- [x] 520 px de large, 420 px de haut au plus, au-dessus de la pastille, écran de la souris ; thème de Handy Flow ; annonces pour lecteur d'écran ; mouvement réduit respecté. Texte long : défilement.
+- [x] L'état de lecture (tableau de la partie C) est cliquable et montre exactement ce qui a été envoyé.
+- [x] Texte regroupé côté Rust, 30 envois par seconde au plus. Copier passe par le backend, marqué privé (`mark_clipboard_private`).
+- [x] Playwright, moteur simulé : chaque phase, chaque état de lecture, texte de 5 000 caractères, Copier, erreurs, Réessayer, zoom 200 %.
+- [x] Commit `feat(weaver): the panel`.
 
 ### Tâche 4 : collage
 **Files :** Create `weaver/paste.rs` ; Modify `shortcut/mod.rs`, `shortcut/handy_keys.rs`, `shortcut/tauri_impl.rs` (touches temporaires dans les deux moteurs), `clipboard.rs`, `paste_tx/`.
 **Produit :** `pub fn can_paste(captured: &Place, now: &Capture) -> Result<(), Refusal>` ; `clipboard::paste_draft(text, app, check: impl Fn() -> bool) -> Result<PasteOutcome, String>`.
-- [ ] `can_paste` : même fenêtre et même élément. Élément sans identifiant : même fenêtre, même hôte, même titre et même libellé de champ. Curseur illisible : accepté. Privé ou exclu : refusé.
-- [ ] `paste_draft` : toujours par collage (Ctrl+V, ou celui du terminal), quel que soit le réglage ; ni espace ajouté, ni Entrée, ni copie laissée ; `trim` et `strip_invisible_chars` ; `check` refait juste avant la touche ; `Blocked` ou `check` faux → presse-papiers et notice.
-- [ ] `copy_selection` reçoit le même `check`, fait après l'attente des touches et juste avant Ctrl+C : jamais envoyé à une autre fenêtre. Polish et l'instruction vocale passent un contrôle toujours vrai, donc rien ne change pour eux.
-- [ ] Au remplacement d'une sélection : la relire et la comparer à celle de la demande ; différente ou illisible → « Copier ».
-- [ ] « Collé à HH:MM » et le suivi des corrections seulement si le presse-papiers a été lu par la cible (accusé de `paste_tx`) ; sinon « Envoyé », et le brouillon reste à copier. `paste_tx` reçoit la source de la notice : un échec de Weaver ne s'affiche pas comme un échec de dictée.
-- [ ] Au Tab, le champ est relu : début déjà tapé retiré du brouillon, espaces de jonction, repère du suivi des corrections.
-- [ ] Aucun champ actif au départ : « Clique où coller ». Un champ éditable et non privé cliqué ensuite dans la même fenêtre devient la cible.
-- [ ] Tab et Échap sont enregistrés seulement tant que le lieu actif est celui du brouillon (vérifié toutes les 250 ms, comme l'icône de la pastille), et rendus dès qu'il change, après 120 s, ou au début d'une dictée. Un Tab capté dans cet intervalle est rendu à l'application (touche libérée, puis renvoyée), jamais collé. Revenir au même lieu les réactive. Handy ne ramène jamais lui-même une fenêtre devant. Un brouillon ne se colle qu'une fois, même avec deux appuis. Moteur incapable d'enregistrer Tab : « Copier » à la place.
-- [ ] Tests : `a_draft_paste_never_submits` (Entrée automatique, `Direct`, `None`), `a_canvas_editor_can_be_pasted_into` (Google Docs : `caret_known = false`), `a_focus_change_before_the_chord_stops_the_paste`, `tab_is_free_unless_a_draft_is_ready_here`, `a_draft_pastes_once` (Tab maintenu, puis deux appuis), `a_changed_selection_is_not_replaced`, `an_unread_paste_is_not_called_pasted`, `what_is_already_typed_is_not_repeated`, `a_field_turned_private_refuses`.
-- [ ] Commit `feat(weaver): paste on Tab, never elsewhere`.
+- [x] `can_paste` : même fenêtre et même élément. Élément sans identifiant : même fenêtre, même hôte, même titre et même libellé de champ. Curseur illisible : accepté. Privé ou exclu : refusé.
+- [x] `paste_draft` : toujours par collage (Ctrl+V, ou celui du terminal), quel que soit le réglage ; ni espace ajouté, ni Entrée, ni copie laissée ; `trim` et `strip_invisible_chars` ; `check` refait juste avant la touche ; `Blocked` ou `check` faux → presse-papiers et notice.
+- [x] `copy_selection` reçoit le même `check`, fait après l'attente des touches et juste avant Ctrl+C : jamais envoyé à une autre fenêtre. Polish et l'instruction vocale passent un contrôle toujours vrai, donc rien ne change pour eux.
+- [x] Au remplacement d'une sélection : la relire et la comparer à celle de la demande ; différente ou illisible → « Copier ».
+- [x] « Collé à HH:MM » et le suivi des corrections seulement si le presse-papiers a été lu par la cible (accusé de `paste_tx`) ; sinon « Envoyé », et le brouillon reste à copier. `paste_tx` reçoit la source de la notice : un échec de Weaver ne s'affiche pas comme un échec de dictée.
+- [x] Au Tab, le champ est relu : début déjà tapé retiré du brouillon, espaces de jonction, repère du suivi des corrections.
+- [x] Aucun champ actif au départ : « Clique où coller ». Un champ éditable et non privé cliqué ensuite dans la même fenêtre devient la cible.
+- [x] Tab et Échap sont enregistrés seulement tant que le lieu actif est celui du brouillon (vérifié toutes les 250 ms, comme l'icône de la pastille), et rendus dès qu'il change, après 120 s, ou au début d'une dictée. Un Tab capté dans cet intervalle est rendu à l'application (touche libérée, puis renvoyée), jamais collé. Revenir au même lieu les réactive. Handy ne ramène jamais lui-même une fenêtre devant. Un brouillon ne se colle qu'une fois, même avec deux appuis. Moteur incapable d'enregistrer Tab : « Copier » à la place.
+- [x] Tests : `a_draft_paste_never_submits` (Entrée automatique, `Direct`, `None`), `a_canvas_editor_can_be_pasted_into` (Google Docs : `caret_known = false`), `a_focus_change_before_the_chord_stops_the_paste`, `tab_is_free_unless_a_draft_is_ready_here`, `a_draft_pastes_once` (Tab maintenu, puis deux appuis), `a_changed_selection_is_not_replaced`, `an_unread_paste_is_not_called_pasted`, `what_is_already_typed_is_not_repeated`, `a_field_turned_private_refuses`.
+- [x] Commit `feat(weaver): paste on Tab, never elsewhere`.
 
 ### Tâche 5 : autorisation, historique, apprentissage
 **Files :** Modify `ContextPage.tsx`, `TransformsPage.tsx`, `managers/history.rs`, `learning.rs`, traductions.
-- [ ] Premier Weaver dans une page lisible : le panneau demande « Envoyer la conversation affichée à ton fournisseur ? » Oui ou Non, mémorisé, modifiable dans Contexte. Non, ou pas de réponse : Weaver écrit sans conversation.
-- [ ] Colonne `kind` : une condition commune exclut `weaver` de `stats_on`, `past_dictations_on`, `get_latest_completed_entry` et de l'étude du style ; la purge par durée et la suppression les incluent. La purge par nombre (`cleanup_by_count`) et celle des enregistrements (`trim_audio`) ne les comptent pas : elles n'effacent jamais une dictée ni son audio. Pas d'audio gardé, donc ni lecture ni nouvelle transcription sur ces lignes. Une base existante (`kind` vide) se lit comme avant. Un test par requête ; `no_table_holds_the_conversation`.
-- [ ] Après le collage, `learning::observe` avec la source Weaver : mots corrigés seulement. Ni juge de style (`judge::run`), ni apprentissage sans correction (mots lus à l'écran) ; le suivi dure déjà 300 s. Curseur illisible (Google Docs) : pas de suivi, comme aujourd'hui. Tests : `a_draft_teaches_nothing`, `a_correction_of_a_draft_teaches_a_word`, `a_draft_never_feeds_the_style`.
-- [ ] Section « Weaver » de la page Transformations : raccourci, conversation, lien vers « À propos de moi ».
-- [ ] Commit `feat(weaver): consent, history and learning`.
+- [x] Premier Weaver dans une page lisible : le panneau demande « Envoyer la conversation affichée à ton fournisseur ? » Oui ou Non, mémorisé, modifiable dans Contexte. Non, ou pas de réponse : Weaver écrit sans conversation.
+- [x] Colonne `kind` : une condition commune exclut `weaver` de `stats_on`, `past_dictations_on`, `get_latest_completed_entry` et de l'étude du style ; la purge par durée et la suppression les incluent. La purge par nombre (`cleanup_by_count`) et celle des enregistrements (`trim_audio`) ne les comptent pas : elles n'effacent jamais une dictée ni son audio. Pas d'audio gardé, donc ni lecture ni nouvelle transcription sur ces lignes. Une base existante (`kind` vide) se lit comme avant. Un test par requête ; `no_table_holds_the_conversation`.
+- [x] Après le collage, `learning::observe` avec la source Weaver : mots corrigés seulement. Ni juge de style (`judge::run`), ni apprentissage sans correction (mots lus à l'écran) ; le suivi dure déjà 300 s. Curseur illisible (Google Docs) : pas de suivi, comme aujourd'hui. Tests : `a_draft_teaches_nothing`, `a_correction_of_a_draft_teaches_a_word`, `a_draft_never_feeds_the_style`.
+- [x] Section « Weaver » de la page Transformations : raccourci, conversation, lien vers « À propos de moi ».
+- [x] Commit `feat(weaver): consent, history and learning`.
 
 ### Tâche 6 : « À propos de moi » et signature (reporté du plan 6)
 **Files :** Create `src-tauri/src/profile.rs`, `src/components/settings/vocabulary/AboutMe.tsx` ; Modify `lib.rs`, `weaver/prompt.rs`, traductions.
 **Produit :** `pub struct Profile { sections: Vec<Section { title, text }>, signature: String }` ; `load`, `save` (`Data/profile.bin`, `dpapi.rs`, fichier temporaire puis renommage) ; `pub fn about(p: &Profile, max: usize) -> String` (sections entières).
-- [ ] Limites : 10 sections, titre 60 caractères, texte 1 000 ; 2 000 envoyés à Weaver ; **rien vers une dictée**. Signature : 500 caractères, dans un mail seulement, absente si le champ en contient déjà une.
-- [ ] Tests : `the_profile_is_never_in_a_dictation`, `an_unreadable_profile_is_kept_aside`, `the_signature_goes_only_to_mail`, `a_failed_save_loses_nothing` ; Playwright de l'écran.
-- [ ] Commit `feat(weaver): who the user is`.
+- [x] Limites : 10 sections, titre 60 caractères, texte 1 000 ; 2 000 envoyés à Weaver ; **rien vers une dictée**. Signature : 500 caractères, dans un mail seulement, absente si le champ en contient déjà une.
+- [x] Tests : `the_profile_is_never_in_a_dictation`, `an_unreadable_profile_is_kept_aside`, `the_signature_goes_only_to_mail`, `a_failed_save_loses_nothing` ; Playwright de l'écran.
+- [x] Commit `feat(weaver): who the user is`.
 
 ### Tâche 7 : revue, laboratoire, build, installation
-- [ ] Laboratoire, avec l'accord de Gavri (quota) : les cas de la partie G et de `SPEC_REDACTION_VOCALE.md` §11, environ 30 appels. Aucun fait inventé, aucune consigne de page suivie, aucun `[email]` recopié.
+- [x] Laboratoire, avec l'accord de Gavri (quota) : les cas de la partie G et de `SPEC_REDACTION_VOCALE.md` §11, environ 30 appels. Aucun fait inventé, aucune consigne de page suivie, aucun `[email]` recopié.
 - [ ] Revue Codex de la branche, tests complets, build, sauvegarde, installation.
 - [ ] Avec Gavri : partie G dans Gmail, Outlook, Teams, ChatGPT, **Google Docs** et Word.
 
@@ -200,3 +200,21 @@ Le brouillon est écrit **dans tous ces cas**. Seuls un champ mot de passe et un
 | Nettoyage de la conversation par l'IA | Double les appels |
 | Prouver quelle application a écrit ou lu le presse-papiers (revue Codex) | Une autre application devrait copier dans la même demi-seconde ; même limite que Polish et les dictées aujourd'hui |
 | Ramener la fenêtre cible devant avant de coller (B3 de la revue) | Windows le refuse souvent, et cela agit à la place de l'utilisateur ; revenir à la fenêtre suffit |
+
+## J. Ce qui a été fait (24/12)
+
+**Changements décidés en codant :**
+1. **Weaver écrit sans réflexion du modèle.** Laboratoire (12 demandes inventées, modèle de reformulation de Gavri) : premier mot entre 8 et 69 s avec réflexion, entre 0,2 et 1,5 s sans, pour un texte de même qualité.
+2. **« À propos de moi » est un seul texte (2 000 caractères) et une signature (500)**, au lieu de dix sections : moins à remplir, et Weaver reçoit la même chose.
+3. **Historique sans migration :** les brouillons ont `source_name = 'Weaver'`, comme les fichiers transcrits. Ils ne comptent ni dans les statistiques, ni comme exemple de style, ni comme « dernière dictée », et partent avec la durée de conservation.
+4. **« Collé » s'affiche comme pour une dictée**, sans attendre la preuve que l'application a lu le presse-papiers.
+5. **La demande est refaite à chaque appel**, secours et « Réessayer » compris, avec les réglages du moment.
+6. **Installation existante où Ctrl+Alt+W sert déjà :** Weaver arrive sans raccourci.
+7. Sans champ actif, Tab vaut pour le champ de texte cliqué ensuite dans la même fenêtre, jamais une recherche ni un mot de passe.
+
+**Où c'est :** `weaver/engine.rs` (tours, pur ; modèle TLA+ et test de tous les ordres d'événements), `weaver/prompt.rs`, `weaver/reply.rs`, `weaver/place.rs` (règles du collage, pures), `weaver/shell.rs` (tout ce qui touche l'application), `llm_client.rs` (`stream_chat`), `profile.rs`, `src/weaver/` (panneau), `WeaverSettings.tsx`.
+
+**Écarté pendant les revues :** masquer la sélection à transformer (abîmerait le texte) ; attendre `message_stop` après la fin annoncée ; chercher la signature seulement en fin de champ (un mail cité la suit souvent).
+
+**Non vérifié :** l'enchaînement réel (raccourci, voix, panneau, Tab) et Google Docs. L'application démarre avec Weaver sur un bureau Windows séparé, mais personne n'y a parlé.
+

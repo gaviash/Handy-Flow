@@ -50,6 +50,11 @@ pub fn handle_shortcut_event(
         return;
     }
 
+    // Plan 11: the draft's own Tab and Escape.
+    if crate::weaver::shell::key(app, binding_id, is_pressed) {
+        return;
+    }
+
     let Some(action) = ACTION_MAP.get(binding_id) else {
         warn!(
             "No action defined in ACTION_MAP for shortcut ID '{}'. Shortcut: '{}', Pressed: {}",

@@ -95,7 +95,7 @@ pub fn unregister_cancel_shortcut(app: &AppHandle) {
 /// work is spawned. Spawned tasks may run in any order (a very short recording
 /// can see its unregister task run before its register task), so each pass
 /// applies the latest request instead of the action that scheduled it.
-fn schedule_cancel_reconcile(app: &AppHandle) {
+pub(crate) fn schedule_cancel_reconcile(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         reconcile_cancel_shortcut(&app);
@@ -538,6 +538,11 @@ fn register_all_shortcuts_for_implementation(
             .get(id)
             .cloned()
             .unwrap_or_else(|| default_binding.clone());
+
+        // No keys given: none to check, nor to put back.
+        if binding.current_binding.trim().is_empty() {
+            continue;
+        }
 
         // Validate the shortcut for the target implementation
         if let Err(e) =

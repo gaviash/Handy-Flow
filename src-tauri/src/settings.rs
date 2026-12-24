@@ -606,6 +606,14 @@ pub struct AppSettings {
     /// terminal, to write the ones a dictation says.
     #[serde(default = "default_true")]
     pub project_names: bool,
+    /// Plan 9: the last message received goes with a dictation, and an unknown
+    /// site's page is shown once to the model. `None`: not answered yet, so no.
+    #[serde(default)]
+    pub last_message_in_dictation: Option<bool>,
+    /// Plan 11: Weaver may read and send the conversation. `None`: asked at the
+    /// first request.
+    #[serde(default)]
+    pub weave_conversation: Option<bool>,
     /// Defaults to empty on partial stores; the load path merges in the
     /// default bindings for any missing keys before the settings are used.
     #[serde(default)]
@@ -1372,6 +1380,12 @@ pub fn get_default_settings() -> AppSettings {
             "Transforms the selected text by a spoken instruction.",
             "ctrl+alt+space",
         );
+        add(
+            "weaver",
+            "Weaver",
+            "Writes a whole text from what you ask, with the conversation shown.",
+            "ctrl+alt+w",
+        );
         // No key by default: a saved transformation is bound by the user.
         for i in 1..=crate::adaptive::MAX_TRANSFORMS {
             add(
@@ -1411,6 +1425,8 @@ pub fn get_default_settings() -> AppSettings {
         cloud_asr: Default::default(),
         vscode_screen_reader: true,
         project_names: true,
+        last_message_in_dictation: None,
+        weave_conversation: None,
         styles: crate::context::Styles::default(),
         snippets: Vec::new(),
         user_name: String::new(),
@@ -1697,13 +1713,7 @@ pub fn get_settings(app: &AppHandle) -> AppSettings {
 
     if let Some(value) = &stored {
         updated |= apply_settings_migrations(&mut settings, value);
-        for (key, value) in get_default_settings().bindings {
-            if let std::collections::hash_map::Entry::Vacant(entry) = settings.bindings.entry(key) {
-                debug!("Adding missing binding: {}", entry.key());
-                entry.insert(value);
-                updated = true;
-            }
-        }
+        updated |= add_missing_bindings(&mut settings);
     }
     updated |= ensure_post_process_defaults(&mut settings);
     // A vault read failure must not freeze an incorrect automatic choice.
@@ -1768,6 +1778,49 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
         );
         get_default_settings()
     })
+}
+
+/// The same for "Ctrl+Alt+W", "alt+control+w" and "ctrl_left+alt_right+w",
+/// as the recorder saves it.
+fn same_keys(binding: &str) -> Vec<String> {
+    let mut keys: Vec<String> = binding
+        .split('+')
+        .map(|key| {
+            let key = key.trim().to_lowercase();
+            let key = key.trim_end_matches("_left").trim_end_matches("_right");
+            match key {
+                "control" => "ctrl".to_string(),
+                "option" => "alt".to_string(),
+                key => key.to_string(),
+            }
+        })
+        .collect();
+    keys.sort();
+    keys
+}
+
+/// Shortcuts newer than these settings. One whose keys the user already gave
+/// to something else comes without any: theirs must not stop working.
+fn add_missing_bindings(settings: &mut AppSettings) -> bool {
+    let taken: std::collections::HashSet<Vec<String>> = settings
+        .bindings
+        .values()
+        .map(|b| same_keys(&b.current_binding))
+        .collect();
+    let mut added = false;
+    for (key, value) in get_default_settings().bindings {
+        if settings.bindings.contains_key(&key) {
+            continue;
+        }
+        debug!("Adding missing binding: {key}");
+        let mut value = value;
+        if taken.contains(&same_keys(&value.current_binding)) {
+            value.current_binding.clear();
+        }
+        settings.bindings.insert(key, value);
+        added = true;
+    }
+    added
 }
 
 fn apply_settings_migrations(
@@ -3131,6 +3184,31 @@ mod tests {
         let out = format!("{:?}", map);
         assert!(!out.contains("secret"));
         assert!(out.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn a_new_shortcut_never_takes_keys_in_use() {
+        let mut s = get_default_settings();
+        s.bindings.remove("weaver");
+        s.bindings.get_mut("transcribe").unwrap().current_binding = "Option+Control+W".into();
+        assert!(add_missing_bindings(&mut s));
+        assert_eq!(s.bindings["weaver"].current_binding, "");
+        assert_eq!(s.bindings["transcribe"].current_binding, "Option+Control+W");
+        assert!(!add_missing_bindings(&mut s));
+        let mut free = get_default_settings();
+        free.bindings.remove("weaver");
+        add_missing_bindings(&mut free);
+        assert_eq!(free.bindings["weaver"].current_binding, "ctrl+alt+w");
+        // As the recorder saves them: with the side of each key.
+        let mut sided = get_default_settings();
+        sided.bindings.remove("weaver");
+        sided
+            .bindings
+            .get_mut("transcribe")
+            .unwrap()
+            .current_binding = "ctrl_left+alt_right+w".into();
+        add_missing_bindings(&mut sided);
+        assert_eq!(sided.bindings["weaver"].current_binding, "");
     }
 
     #[test]

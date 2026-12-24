@@ -296,6 +296,8 @@ pub fn observe(
     window: isize,
     raw: &str,
     screen: &[String],
+    // Weaver's draft: the text is a model's, so it says nothing of a style.
+    words_only: bool,
 ) {
     if !crate::settings::get_settings(app).learning_enabled {
         mark_end(app, history_id, "learning_off", None);
@@ -468,6 +470,7 @@ pub fn observe(
                 found.len()
             );
             let judged = edited.is_some()
+                && !words_only
                 && crate::judge::judge_allowed(&crate::settings::get_settings(&app));
             mark_end(
                 &app,
