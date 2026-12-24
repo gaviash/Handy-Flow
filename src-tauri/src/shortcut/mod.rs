@@ -226,7 +226,9 @@ pub fn change_binding(
 
     // Two shortcuts on the same keys: only one would work, and not always the
     // same. The recorder reads the owner's id.
-    if let Some(owner) = settings::binding_in_use(&settings, &id, &binding) {
+    let engine = settings.keyboard_implementation;
+    let works = |keys: &str| validate_shortcut_for_implementation(keys, engine).is_ok();
+    if let Some(owner) = settings::binding_in_use(&settings, &id, &binding, works) {
         warn!("change_binding: '{binding}' refused to '{id}': '{owner}' has it");
         return Err(format!("in_use:{owner}"));
     }

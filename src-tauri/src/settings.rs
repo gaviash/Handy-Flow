@@ -1806,8 +1806,14 @@ fn same_keys(binding: &str) -> Vec<String> {
 }
 
 /// What already answers to `keys`, other than `id`. The left and the right key
-/// are two keys; one without a side is both.
-pub fn binding_in_use(settings: &AppSettings, id: &str, keys: &str) -> Option<String> {
+/// are two keys; one without a side is both. `works` tells the keys the
+/// keyboard engine can catch: others, kept from another engine, take nothing.
+pub fn binding_in_use(
+    settings: &AppSettings,
+    id: &str,
+    keys: &str,
+    works: impl Fn(&str) -> bool,
+) -> Option<String> {
     let sides = |keys: &str| {
         let keys = keys.to_lowercase();
         ["_left", "_right"].map(|side| {
@@ -1825,7 +1831,7 @@ pub fn binding_in_use(settings: &AppSettings, id: &str, keys: &str) -> Option<St
     settings
         .bindings
         .values()
-        .filter(|b| b.id != id && !b.current_binding.trim().is_empty())
+        .filter(|b| b.id != id && !b.current_binding.trim().is_empty() && works(&b.current_binding))
         .find(|b| {
             let [l, r] = sides(&b.current_binding);
             same_keys(&b.current_binding) == wanted && !apart(&left, &r) && !apart(&right, &l)
@@ -3225,7 +3231,7 @@ mod tests {
         let mut s = get_default_settings();
         s.bindings.get_mut("transcribe").unwrap().current_binding =
             "ctrl_left+shift_left+space".into();
-        let taken = |id: &str, keys: &str| binding_in_use(&s, id, keys);
+        let taken = |id: &str, keys: &str| binding_in_use(&s, id, keys, |_| true);
         for keys in [
             "ctrl_left+shift_left+space",
             "Shift+Ctrl+Space",
@@ -3243,6 +3249,11 @@ mod tests {
         assert_eq!(taken("weaver", "ctrl_left+shift_left+w"), None);
         assert_eq!(taken("weaver", "ctrl_left+shift_left+alt+space"), None);
         assert_eq!(taken("weaver", ""), None);
+        // Codex: keys the present engine can't catch take nothing.
+        assert_eq!(
+            binding_in_use(&s, "weaver", "ctrl+shift+space", |k| !k.contains("_left")),
+            None
+        );
         // As each recorder writes it.
         assert_eq!(taken("weaver", "esc").as_deref(), Some("cancel"));
         assert_eq!(taken("weaver", "Escape").as_deref(), Some("cancel"));
