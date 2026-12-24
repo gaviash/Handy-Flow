@@ -170,7 +170,10 @@ pub fn heard<'a>(ix: &'a Index, transcription: &str, budget: Duration) -> Vec<He
             continue;
         };
         let from = cue + 1;
-        let unknown = cue > 0 && NOT_ONE_WE_KNOW.contains(&words[cue - 1].key.as_str());
+        let before = cue.checked_sub(1).map_or("", |i| words[i].key.as_str());
+        // French "la file" is a queue.
+        let queue = words[cue].key == "file" && ["la", "une", "cette", "en"].contains(&before);
+        let unknown = queue || NOT_ONE_WE_KNOW.contains(&before);
         let named = words.get(from).is_some_and(|w| {
             // "La file d'attente".
             w.key.chars().count() > 1
@@ -257,6 +260,7 @@ mod tests {
                 "réunion_budget.md",
                 "kelmorine-parser.ts",
                 "claude-code.md",
+                "attente_unique.rs",
                 "CLAUDE.md",
                 "cours_kubernetes.md",
                 "test.rs",
@@ -433,6 +437,7 @@ mod tests {
             "Demande à Claude Code de relire.",
             "Regarde asr context.",
             "La file d'attente est pleine.",
+            "La file attente unique énerve tout le monde.",
             "Le module de paiement est lent.",
             "Merge dans la branche main.",
             "Crée une nouvelle branche fix lesson retry.",
