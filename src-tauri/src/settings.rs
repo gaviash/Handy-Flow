@@ -1790,7 +1790,7 @@ fn same_keys(binding: &str) -> Vec<String> {
             let key = key.trim_end_matches("_left").trim_end_matches("_right");
             match key {
                 "control" => "ctrl".to_string(),
-                "option" => "alt".to_string(),
+                "option" | "opt" => "alt".to_string(),
                 key => key.to_string(),
             }
         })
@@ -3199,16 +3199,15 @@ mod tests {
         free.bindings.remove("weaver");
         add_missing_bindings(&mut free);
         assert_eq!(free.bindings["weaver"].current_binding, "ctrl+alt+w");
-        // As the recorder saves them: with the side of each key.
-        let mut sided = get_default_settings();
-        sided.bindings.remove("weaver");
-        sided
-            .bindings
-            .get_mut("transcribe")
-            .unwrap()
-            .current_binding = "ctrl_left+alt_right+w".into();
-        add_missing_bindings(&mut sided);
-        assert_eq!(sided.bindings["weaver"].current_binding, "");
+        // As the recorder saves them, with the side of each key; and the other
+        // name of Alt.
+        for keys in ["ctrl_left+alt_right+w", "ctrl+opt+w"] {
+            let mut s = get_default_settings();
+            s.bindings.remove("weaver");
+            s.bindings.get_mut("transcribe").unwrap().current_binding = keys.into();
+            add_missing_bindings(&mut s);
+            assert_eq!(s.bindings["weaver"].current_binding, "", "{keys}");
+        }
     }
 
     #[test]

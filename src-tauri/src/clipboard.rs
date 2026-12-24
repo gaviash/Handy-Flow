@@ -103,7 +103,7 @@ pub fn anywhere() -> Check {
     std::sync::Arc::new(|| true)
 }
 
-const MOVED: &str = "The focus has moved";
+pub(crate) const MOVED: &str = "The focus has moved";
 
 /// Runs `f` with the shared Enigo on the main thread (macOS TIS APIs require it)
 /// and waits for the result. Runs inline if already on the main thread, so no deadlock.
@@ -1034,6 +1034,9 @@ pub fn paste_draft(
 /// paste in progress, so never on the main thread.
 pub fn copy_private(app_handle: &AppHandle, text: &str) {
     let _paste = PASTE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    // The keys are sent, but the app may not have read the text yet.
+    #[cfg(target_os = "windows")]
+    crate::paste_tx::wait_settled(Duration::from_secs(2));
     match write_text_to_clipboard(app_handle, text) {
         Ok(()) => {
             #[cfg(target_os = "windows")]
@@ -1149,9 +1152,6 @@ fn paste_as_configured(
                     settings.clipboard_handling,
                 );
                 let reliable_result = with_enigo(&app_handle, move |enigo| {
-                    if !check() {
-                        return Err(MOVED.to_string());
-                    }
                     crate::paste_tx::try_reliable_paste(
                         &text,
                         &app,
@@ -1160,10 +1160,12 @@ fn paste_as_configured(
                         auto_submit,
                         auto_submit_key,
                         clipboard_handling,
+                        &*check,
                     )
                 });
                 match reliable_result {
                     Ok(()) => return Ok(()),
+                    Err(e) if e == MOVED => return Err(e),
                     Err(e) => {
                         log::warn!("Reliable paste unavailable ({e}); falling back to legacy paste")
                     }

@@ -42,7 +42,7 @@ mod macos;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-pub(crate) use windows::mark_clipboard_private;
+pub(crate) use windows::{mark_clipboard_private, wait_settled};
 
 #[cfg(target_os = "macos")]
 use macos as platform;
@@ -203,7 +203,8 @@ pub(crate) fn send_chord(
 /// been published when the platform transaction cannot start, in which case
 /// the caller should fall back to the legacy paste path. On `Ok`, publishing
 /// and chord injection have completed and the guarded restore (plus
-/// auto-submit) finishes asynchronously.
+/// auto-submit) finishes asynchronously. `check` is asked right before the
+/// keys; when it says no, the error is `clipboard::MOVED` and nothing is sent.
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 pub(crate) fn try_reliable_paste(
     text: &str,
@@ -213,6 +214,7 @@ pub(crate) fn try_reliable_paste(
     auto_submit: bool,
     auto_submit_key: crate::settings::AutoSubmitKey,
     clipboard_handling: crate::settings::ClipboardHandling,
+    check: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     platform::run(
         text,
@@ -222,6 +224,7 @@ pub(crate) fn try_reliable_paste(
         auto_submit,
         auto_submit_key,
         clipboard_handling,
+        check,
     )
 }
 

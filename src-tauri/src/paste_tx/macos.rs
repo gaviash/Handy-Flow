@@ -261,7 +261,11 @@ pub(super) fn run(
     auto_submit: bool,
     auto_submit_key: AutoSubmitKey,
     clipboard_handling: ClipboardHandling,
+    check: &dyn Fn() -> bool,
 ) -> Result<(), String> {
+    if !check() {
+        return Err(crate::clipboard::MOVED.to_string());
+    }
     // Settle any previous transaction first so the snapshot below captures the
     // user's original clipboard, not the previous transcript.
     flush_pending(app_handle, enigo);

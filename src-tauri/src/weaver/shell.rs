@@ -719,11 +719,11 @@ fn paste_draft(app: &AppHandle, text: String) {
             // Asked again at the very moment the keys go: this draft, not
             // closed since, in this field.
             let still: crate::clipboard::Check = std::sync::Arc::new(move || {
-                let ours = {
+                // The field takes a moment to read: the draft is asked after.
+                focus_is(window, &element) && {
                     let s = lock();
                     s.engine.turn_now() == turn && s.engine.phase == Phase::Pasted
-                };
-                ours && focus_is(window, &element)
+                }
             });
             crate::clipboard::paste_draft(
                 text.clone(),

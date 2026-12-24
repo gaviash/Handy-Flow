@@ -16,7 +16,7 @@
 
 use std::sync::{mpsc::Sender, Arc, Mutex, Once};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use log::{error, info, warn};
 use tauri::Manager;
@@ -207,6 +207,14 @@ fn ensure_window_class(hinstance: HINSTANCE) {
             RegisterClassW(&wc);
         }
     });
+}
+
+/// Waits for the text just pasted to be read, `max` at most.
+pub(crate) fn wait_settled(max: Duration) {
+    let until = Instant::now() + max;
+    while PENDING.lock().is_ok_and(|p| p.is_some()) && Instant::now() < until {
+        thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// If a previous transaction is still holding the clipboard, settle it now so
@@ -627,6 +635,7 @@ pub(super) fn run(
     auto_submit: bool,
     auto_submit_key: AutoSubmitKey,
     clipboard_handling: ClipboardHandling,
+    check: &dyn Fn() -> bool,
 ) -> Result<(), String> {
     let shared = Arc::new(WinTxShared {
         state: Mutex::new(TxState::new()),
@@ -652,6 +661,14 @@ pub(super) fn run(
         Err(_) => return Err("reliable paste worker died before publishing".to_string()),
     }
     info!("[reliable-paste] published transcript (delayed render)");
+
+    // Asked now: copying a heavy clipboard aside took a while.
+    if !check() {
+        // Losing the clipboard ends the worker, which then says nothing.
+        unsafe { restore_snapshot(&shared) };
+        shared.state.lock().unwrap().injection_failed = true;
+        return Err(crate::clipboard::MOVED.to_string());
+    }
 
     // Mark injection *before* sending: enigo holds the chord for ~100ms and a
     // fast target may legitimately read while the chord is still held.
