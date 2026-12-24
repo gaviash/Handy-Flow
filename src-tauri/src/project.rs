@@ -143,7 +143,15 @@ fn hints_from(
     home: &Path,
     names: impl Fn(&Path) -> Option<Arc<Index>>,
 ) -> Vec<String> {
-    if !allowed(settings) || capture.sensitive || capture.excluded || capture.unchecked() {
+    // Asked again of these settings: they may be newer than the capture.
+    let excluded = capture.excluded
+        || crate::context::is_excluded(
+            &capture.process,
+            capture.host.as_deref(),
+            &settings.context_excluded_apps,
+            &settings.context_excluded_domains,
+        );
+    if !allowed(settings) || capture.sensitive || excluded || capture.unchecked() {
         return Vec::new();
     }
     let names = seen.project(capture, home).and_then(|root| names(&root));
@@ -294,6 +302,10 @@ mod tests {
             forbid(&mut c);
             assert!(hints_of(&editor(), &on, &c).is_empty());
         }
+        // Excluded while the user was still speaking.
+        let mut s = on.clone();
+        s.context_excluded_apps = vec![capture().process];
+        assert!(hints_of(&editor(), &s, &capture()).is_empty());
         let mut c = capture();
         c.password_checked = false;
         assert_eq!(hints_of(&editor(), &on, &c).is_empty(), cfg!(windows));

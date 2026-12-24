@@ -363,17 +363,20 @@ fn read(
     unsafe {
         let focused = a.GetFocusedElement().ok();
         // An app no list names may be a browser, showing an excluded site.
-        let page = focused
-            .as_ref()
-            .filter(|_| !super::is_listed(&cap.process))
-            .and_then(|f| page_root(a, f));
+        let unlisted = focused.as_ref().filter(|_| !super::is_listed(&cap.process));
+        let page = unlisted.and_then(|f| page_root(a, f));
+        // Chrome's kin, but in no page: the address bar, whose site is unknown.
+        let blind = page.is_none()
+            && unlisted
+                .and_then(|f| f.CurrentFrameworkId().ok())
+                .is_some_and(|b| b == "Chrome");
         let pid = focused.as_ref().and_then(|f| f.CurrentProcessId().ok());
         let pid = pid.map_or(0, |p| p as u32);
         let root = focused
             .as_ref()
             .filter(|_| needs_root(cap.content, pid, owner))
             .and_then(|f| root_window(a, page.as_ref().unwrap_or(f)));
-        cap.rooted = root == Some(hwnd);
+        cap.rooted = root == Some(hwnd) && !blind;
         let here = focused.is_some() && in_window(pid, owner, root, hwnd);
         let password = focused.as_ref().and_then(|f| f.CurrentIsPassword().ok());
         cap.password_checked = password.is_some();
