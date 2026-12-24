@@ -401,7 +401,7 @@ fn read(
         }
         cap.names = names_near_emails(&texts);
         let code = cap.content == Some(super::Content::Code);
-        cap.terms = super::extract_terms(&texts, &cap.title, code, &cap.names);
+        cap.terms = super::extract_terms(&texts, &cap.title, code, cap.terminal, &cap.names);
         (cap, page)
     }
 }
