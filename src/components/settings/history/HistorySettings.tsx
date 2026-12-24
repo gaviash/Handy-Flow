@@ -31,6 +31,13 @@ import {
   type HistoryEntry,
   type HistoryUpdatePayload,
 } from "@/bindings";
+import {
+  formatMinutes,
+  minutesSaved,
+  SPEAKING_WPM,
+  StatFigure,
+  TYPING_WPM,
+} from "@/components/shared/StatFigure";
 import { useOsType } from "@/hooks/useOsType";
 import { useSettings } from "@/hooks/useSettings";
 import { formatKeyCombination } from "@/lib/utils/keyboard";
@@ -497,7 +504,7 @@ export const HistorySettings: React.FC = () => {
             />
           </div>
         </div>
-        <DictationStatsLine />
+        <DictationStatsSummary />
         <div className="bg-background border border-line rounded-lg overflow-visible">
           {content}
         </div>
@@ -506,9 +513,9 @@ export const HistorySettings: React.FC = () => {
   );
 };
 
-/** Handy Adaptive (F110): a one-line summary of the kept history. */
-const DictationStatsLine: React.FC = () => {
-  const { t } = useTranslation();
+/** Handy Adaptive (F110): what was dictated since the first day counted. */
+const DictationStatsSummary: React.FC = () => {
+  const { t, i18n } = useTranslation();
   const [stats, setStats] = useState<DictationStats | null>(null);
   useEffect(() => {
     const load = () =>
@@ -525,22 +532,65 @@ const DictationStatsLine: React.FC = () => {
     };
   }, []);
   if (!stats || stats.dictations === 0) return null;
+  const number = new Intl.NumberFormat(i18n.language);
+  // A calendar day, not an instant: read as local, never shifted.
+  const since = stats.since && new Date(`${stats.since}T00:00`);
   return (
-    <div className="px-4 text-xs text-ink-3 space-y-0.5">
-      <p>
-        {t("settings.history.stats.title", {
-          dictations: stats.dictations,
-          words: stats.words,
-          learned: stats.learned_words,
-        })}
-      </p>
-      {stats.top_apps.length > 0 && (
-        <p>
-          {t("settings.history.stats.apps", {
-            apps: stats.top_apps.map(([a, n]) => `${a} (${n})`).join(", "),
+    <div className="px-4 pt-1 space-y-3" data-testid="dictation-stats">
+      <div className="flex flex-wrap gap-x-6 gap-y-3">
+        <StatFigure
+          small
+          value={number.format(stats.words)}
+          label={t("settings.history.stats.words")}
+        />
+        <StatFigure
+          small
+          value={formatMinutes(
+            minutesSaved(stats.words, stats.pace),
+            i18n.language,
+          )}
+          label={t("settings.general.today.saved")}
+          hint={t("settings.general.today.savedHint", {
+            typing: TYPING_WPM,
+            speaking: stats.pace ?? SPEAKING_WPM,
           })}
-        </p>
-      )}
+        />
+        {stats.pace !== null && (
+          <StatFigure
+            small
+            value={number.format(stats.pace)}
+            label={t("settings.history.stats.pace")}
+            hint={t("settings.history.stats.paceHint")}
+          />
+        )}
+        {stats.streak > 1 && (
+          <StatFigure
+            small
+            value={number.format(stats.streak)}
+            label={t("settings.history.stats.streak")}
+          />
+        )}
+      </div>
+      <div className="text-xs text-ink-3 space-y-0.5">
+        {since && (
+          <p>
+            {t("settings.history.stats.since", {
+              date: since.toLocaleDateString(i18n.language, {
+                dateStyle: "long",
+              }),
+              dictations: number.format(stats.dictations),
+              learned: number.format(stats.learned_words),
+            })}
+          </p>
+        )}
+        {stats.top_apps.length > 0 && (
+          <p>
+            {t("settings.history.stats.apps", {
+              apps: stats.top_apps.map(([a, n]) => `${a} (${n})`).join(", "),
+            })}
+          </p>
+        )}
+      </div>
     </div>
   );
 };

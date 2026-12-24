@@ -2,11 +2,14 @@ import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { listen } from "@tauri-apps/api/event";
 import { commands, events } from "@/bindings";
+import {
+  formatMinutes,
+  minutesSaved,
+  SPEAKING_WPM,
+  StatFigure,
+  TYPING_WPM,
+} from "@/components/shared/StatFigure";
 import { prefersReducedMotion } from "@/lib/utils/motion";
-
-// Typing vs speaking speed, words per minute: the estimate behind "saved".
-const TYPING_WPM = 40;
-const SPEAKING_WPM = 150;
 
 /** Rolls from the last shown value to `target`, fast then settling. */
 function useRollingNumber(target: number, ms = 900): number {
@@ -38,6 +41,7 @@ function useRollingNumber(target: number, ms = 900): number {
 export const TodayCounter: React.FC = () => {
   const { t, i18n } = useTranslation();
   const [words, setWords] = useState<number | null>(null);
+  const [pace, setPace] = useState<number | null>(null);
   // Bumped when a dictation lands while the page is open, to flash the figure.
   const [bump, setBump] = useState(0);
   const last = useRef<number | null>(null);
@@ -52,6 +56,7 @@ export const TodayCounter: React.FC = () => {
           setBump((b) => b + 1);
         last.current = next;
         setWords(next);
+        setPace(r.data.pace);
       });
     load(false);
     const unlisten = events.historyUpdatePayload.listen((e) => {
@@ -67,28 +72,11 @@ export const TodayCounter: React.FC = () => {
     };
   }, []);
 
-  const minutes = Math.round(
-    (words ?? 0) * (1 / TYPING_WPM - 1 / SPEAKING_WPM),
-  );
   const rolledWords = useRollingNumber(words ?? 0);
-  const rolledMinutes = useRollingNumber(minutes);
+  const rolledMinutes = useRollingNumber(minutesSaved(words ?? 0, pace));
   if (words === null) return null;
 
   const number = new Intl.NumberFormat(i18n.language);
-  const duration =
-    rolledMinutes < 60
-      ? new Intl.NumberFormat(i18n.language, {
-          style: "unit",
-          unit: "minute",
-          unitDisplay: "short",
-        }).format(rolledMinutes)
-      : new Intl.NumberFormat(i18n.language, {
-          style: "unit",
-          unit: "hour",
-          unitDisplay: "short",
-          maximumFractionDigits: 1,
-        }).format(rolledMinutes / 60);
-
   if (words === 0)
     return (
       <p className="text-sm text-ink-3 -mt-2">
@@ -102,39 +90,21 @@ export const TodayCounter: React.FC = () => {
       aria-live="polite"
       data-testid="today-counter"
     >
-      <Figure
+      <StatFigure
         value={number.format(rolledWords)}
         label={t("settings.general.today.words")}
         bump={bump}
       />
       <div className="w-px self-stretch bg-line my-1" aria-hidden />
-      <Figure
-        value={duration}
+      <StatFigure
+        value={formatMinutes(rolledMinutes, i18n.language)}
         label={t("settings.general.today.saved")}
         hint={t("settings.general.today.savedHint", {
           typing: TYPING_WPM,
-          speaking: SPEAKING_WPM,
+          speaking: pace ?? SPEAKING_WPM,
         })}
         bump={bump}
       />
     </div>
   );
 };
-
-const Figure: React.FC<{
-  value: string;
-  label: string;
-  hint?: string;
-  bump: number;
-}> = ({ value, label, hint, bump }) => (
-  <div title={hint}>
-    <div
-      // Remounting on each bump replays the accent glow.
-      key={bump}
-      className={`today-figure tabular-nums ${bump ? "animate-glow" : ""}`}
-    >
-      {value}
-    </div>
-    <div className="text-xs text-ink-2 mt-1">{label}</div>
-  </div>
-);

@@ -13,6 +13,9 @@
     "otherLanguages": "その他の言語"
   },
   "sidebar": {
+    "search": "Search settings",
+    "found": "Settings found: {{count}}",
+    "notFound": "No setting found",
     "general": "一般",
     "models": "モデル",
     "advanced": "詳細設定",
@@ -1203,8 +1206,12 @@
       "dropTitle": "ドロップして文字起こし",
       "dropDescription": "履歴に表示されます。",
       "stats": {
-        "title": "Last 30 days: {{dictations}} dictations, {{words}} words, {{learned}} learned words",
-        "apps": "Most used: {{apps}}"
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
       },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",

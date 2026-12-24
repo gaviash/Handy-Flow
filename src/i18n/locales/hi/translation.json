@@ -13,6 +13,9 @@
     "otherLanguages": "अन्य भाषाएँ"
   },
   "sidebar": {
+    "search": "Search settings",
+    "found": "Settings found: {{count}}",
+    "notFound": "No setting found",
     "general": "सामान्य",
     "models": "मॉडल",
     "advanced": "ऐडवांस",
@@ -1203,8 +1206,12 @@
       "dropTitle": "ट्रांसक्राइब करने के लिए छोड़ें",
       "dropDescription": "यह इतिहास में दिखाई देगा।",
       "stats": {
-        "title": "Last 30 days: {{dictations}} dictations, {{words}} words, {{learned}} learned words",
-        "apps": "Most used: {{apps}}"
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
       },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",

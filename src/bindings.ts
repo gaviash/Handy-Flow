@@ -1938,11 +1938,24 @@ at: number; capture: Capture | null; asr: AsrReport | null;
 sent: string | null }
 export type CustomSounds = { start: boolean; stop: boolean }
 /**
- * Handy Adaptive (F110): simple statistics over the kept history.
+ * Handy Adaptive (F110): simple statistics, counted by day apart from the
+ * history, whose retention deletes old dictations.
  */
 export type DictationStats = { dictations: number; words: number; 
 /**
- * Most used apps, with their dictation count.
+ * The first day counted, as "2026-12-24".
+ */
+since: string | null; 
+/**
+ * Words said a minute, once enough speech was measured.
+ */
+pace: number | null; 
+/**
+ * Days in a row with a dictation.
+ */
+streak: number; 
+/**
+ * Most used apps of the kept history, with their dictation count.
  */
 top_apps: ([string, number])[]; learned_words: number; 
 /**

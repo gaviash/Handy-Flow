@@ -143,12 +143,19 @@ pub async fn update_recording_retention_period(
     Ok(())
 }
 
-/// Handy Adaptive (F110): simple statistics over the kept history.
+/// Handy Adaptive (F110): simple statistics, counted by day apart from the
+/// history, whose retention deletes old dictations.
 #[derive(serde::Serialize, specta::Type)]
 pub struct DictationStats {
     pub dictations: u32,
     pub words: u32,
-    /// Most used apps, with their dictation count.
+    /// The first day counted, as "2026-12-24".
+    pub since: Option<String>,
+    /// Words said a minute, once enough speech was measured.
+    pub pace: Option<u32>,
+    /// Days in a row with a dictation.
+    pub streak: u32,
+    /// Most used apps of the kept history, with their dictation count.
     pub top_apps: Vec<(String, u32)>,
     pub learned_words: u32,
     /// Words dictated today (local calendar day).
@@ -161,14 +168,16 @@ pub fn get_dictation_stats(
     app: AppHandle,
     history_manager: State<'_, Arc<HistoryManager>>,
 ) -> Result<DictationStats, String> {
-    let (dictations, words, top_apps, words_today) =
-        history_manager.stats().map_err(|e| e.to_string())?;
+    let (days, top_apps) = history_manager.stats().map_err(|e| e.to_string())?;
     Ok(DictationStats {
-        dictations,
-        words,
+        dictations: days.dictations,
+        words: days.words,
+        since: days.since.map(|d| d.to_string()),
+        pace: days.pace,
+        streak: days.streak,
         top_apps,
         learned_words: crate::learning::count(&app) as u32,
-        words_today,
+        words_today: days.words_today,
     })
 }
 

@@ -13,6 +13,9 @@
     "otherLanguages": "Autres langues"
   },
   "sidebar": {
+    "search": "Rechercher un réglage",
+    "found": "Réglages trouvés : {{count}}",
+    "notFound": "Aucun réglage trouvé",
     "general": "Général",
     "models": "Modèles",
     "advanced": "Avancé",
@@ -1203,8 +1206,12 @@
       "dropTitle": "Déposez pour transcrire",
       "dropDescription": "Il apparaîtra dans l'historique.",
       "stats": {
-        "title": "30 derniers jours : {{dictations}} dictées, {{words}} mots, {{learned}} mots appris",
-        "apps": "Les plus utilisées : {{apps}}"
+        "words": "Mots dictés",
+        "pace": "Mots par minute",
+        "paceHint": "Mesuré sur vos dictées, sans les longs silences.",
+        "streak": "Jours de suite",
+        "since": "{{dictations}} dictées depuis le {{date}} · {{learned}} mots appris",
+        "apps": "Applications les plus utilisées (historique conservé) : {{apps}}"
       },
       "viewChanges": "Voir les retouches",
       "hideChanges": "Masquer les retouches",

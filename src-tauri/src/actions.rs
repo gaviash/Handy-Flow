@@ -103,6 +103,17 @@ fn timings_line(t: &Timings) -> String {
     )
 }
 
+/// How long the user spoke, 0 when it can't be told: without voice detection
+/// the pauses are in, and a short take is padded to 1.25 s.
+fn speech_ms(sample_count: usize, voice_detection: bool) -> u64 {
+    let rate = crate::audio_toolkit::constants::WHISPER_SAMPLE_RATE as usize;
+    if voice_detection && sample_count > rate * 5 / 4 {
+        (sample_count * 1000 / rate) as u64
+    } else {
+        0
+    }
+}
+
 /// Nothing to type: `Silent` if the microphone sent only zeros, else `Empty`.
 fn empty_outcome(input_silent: bool) -> TranscriptionOutcome {
     if input_silent {
@@ -1748,6 +1759,7 @@ impl ShortcutAction for TranscribeAction {
                 } else {
                     // Save WAV concurrently with transcription
                     let sample_count = samples.len();
+                    let speech_ms = speech_ms(sample_count, get_settings(&ah).vad_enabled);
                     let file_name = format!(
                         "handy-{}-{}.wav",
                         chrono::Utc::now().timestamp_micros(),
@@ -2001,6 +2013,7 @@ impl ShortcutAction for TranscribeAction {
                                             None,
                                             language,
                                             excluded || unchecked,
+                                            speech_ms,
                                         ) {
                                             error!(
                                                 "Failed to save instruction to history: {}",
@@ -2057,6 +2070,7 @@ impl ShortcutAction for TranscribeAction {
                                         None,
                                         language,
                                         excluded || unchecked,
+                                        speech_ms,
                                     ) {
                                         error!("Failed to save instruction to history: {}", err);
                                     }
@@ -2144,6 +2158,7 @@ impl ShortcutAction for TranscribeAction {
                                     processed.post_process_prompt.clone(),
                                     language,
                                     excluded || unchecked,
+                                    speech_ms,
                                 ) {
                                     Ok(entry) if !app_label.is_empty() => {
                                         history_id = Some(entry.id);
@@ -2442,6 +2457,7 @@ impl ShortcutAction for TranscribeAction {
                                     None,
                                     None,
                                     true,
+                                    speech_ms,
                                 ) {
                                     error!("Failed to save failed history entry: {}", save_err);
                                 }
@@ -2639,6 +2655,13 @@ mod tests {
             Some(PostProcessFailed)
         );
         assert_eq!(super::typed_notice(None, false, false), None);
+    }
+
+    #[test]
+    fn speech_is_measured_only_when_it_can_be() {
+        assert_eq!(super::speech_ms(32_000, true), 2_000);
+        assert_eq!(super::speech_ms(32_000, false), 0, "pauses are in");
+        assert_eq!(super::speech_ms(20_000, true), 0, "padded");
     }
 
     #[test]
