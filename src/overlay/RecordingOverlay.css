@@ -515,6 +515,22 @@
 .slisten-label {
   display: none;
 }
+/* No sound comes in: takes the waveform's place, in the pill and in Live. */
+.snosound {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  color: var(--pill-ink);
+  font-weight: 600;
+}
+.snosound .nglyph {
+  color: inherit;
+}
+.snosound .nglyph path {
+  stroke: var(--s-surface);
+}
 .scard.compact .sbase:not(.sworking):not(.snotice) {
   grid-template-columns: 22px minmax(0, 1fr) 22px;
   gap: 4px;

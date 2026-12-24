@@ -1742,6 +1742,7 @@
     "processing": "Traitement...",
     "loadingModel": "Chargement du modèle...",
     "recording": "À l’écoute",
+    "noSound": "Micro muet",
     "recordingIn": "Dictée vers {{app}}",
     "pasted": "Collé",
     "register": {

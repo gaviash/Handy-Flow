@@ -86,6 +86,8 @@ const RecordingOverlay: React.FC = () => {
   // Stay visually in an arming state until the backend processes the first
   // actual microphone sample chunk.
   const [captureReady, setCaptureReady] = useState(false);
+  // Nothing but silence from the microphone, or a microphone that failed.
+  const [noSound, setNoSound] = useState(false);
   // Recording starts while the model loads in the background. Say so, otherwise
   // a cold start looks like an empty Live preview that ignores speech, then a
   // hung "Transcribing..." spinner. Once recording stops, any in-flight load is
@@ -151,6 +153,7 @@ const RecordingOverlay: React.FC = () => {
           setTarget(null);
           setLiveSession(overlayState === "streaming");
           setCaptureReady(false);
+          setNoSound(false);
           smoothedLevelsRef.current = Array(16).fill(0);
           setLevels(Array(WAVE_BARS).fill(0));
           setStreamText({ committed: "", tentative: "" });
@@ -208,6 +211,10 @@ const RecordingOverlay: React.FC = () => {
         setElapsed(0);
         setCaptureReady(true);
       });
+
+      const unlistenNoSound = await listen<boolean>("no-sound", (event) =>
+        setNoSound(event.payload),
+      );
 
       const unlistenLevel = await listen<number[]>("mic-level", (event) => {
         const newLevels = event.payload as number[];
@@ -270,6 +277,7 @@ const RecordingOverlay: React.FC = () => {
         unlistenTarget();
         unlistenAppearance();
         unlistenReady();
+        unlistenNoSound();
         unlistenLevel();
         unlistenStream();
         unlistenRegister();
@@ -396,8 +404,17 @@ const RecordingOverlay: React.FC = () => {
         </span>
       </div>
       <div className="slisten">
-        {waveform}
-        <span className="slisten-label">{t("overlay.recording")}</span>
+        {noSound ? (
+          <p className="snosound" role="alert">
+            <NoticeBadgeIcon className="nglyph" />
+            <span className="nlabel">{t("overlay.noSound")}</span>
+          </p>
+        ) : (
+          <>
+            {waveform}
+            <span className="slisten-label">{t("overlay.recording")}</span>
+          </>
+        )}
       </div>
       <div className="sbase-r">
         {showTimer && <span className="stimer">{fmtTime(elapsed)}</span>}

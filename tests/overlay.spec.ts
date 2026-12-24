@@ -285,3 +285,67 @@ test("the icon stays off when the setting is off at start", async ({
   await expect(page.locator(".sapp-icon")).toBeHidden();
   await expect(page.getByRole("group", { name: "Listening" })).toBeVisible();
 });
+
+const noSound = (page: import("@playwright/test").Page) =>
+  page.locator(".srow.active").getByRole("alert");
+
+for (const [language, text] of [
+  ["en", "Mic is silent"],
+  ["fr", "Micro muet"],
+])
+  test(`the pill says when no sound comes in, until it does (${language})`, async ({
+    page,
+  }) => {
+    const backend = await recordingPill(page, { app_language: language });
+    await backend.emit("recording-ready", null);
+    await expect(page.locator(".swave")).toBeVisible();
+    await backend.emit("no-sound", true);
+    await expect(noSound(page)).toHaveText(text);
+    await expect(page.locator(".swave")).toHaveCount(0);
+    // The whole text shows, inside the pill, and Cancel stays.
+    await expect
+      .poll(() =>
+        noSound(page)
+          .locator("span")
+          .evaluate((el) => el.scrollWidth - el.clientWidth),
+      )
+      .toBeLessThanOrEqual(0);
+    await expect(page.locator(".srow.active .sx")).toBeVisible();
+    await backend.emit("no-sound", false);
+    await expect(noSound(page)).toHaveCount(0);
+    await expect(page.locator(".swave")).toBeVisible();
+  });
+
+test("no sound is said even when the pill hides its label", async ({
+  page,
+}) => {
+  const backend = await recordingPill(page, { overlay_show_label: false });
+  await backend.emit("no-sound", true);
+  await expect(noSound(page).locator("span")).toBeVisible();
+});
+
+test("a new dictation does not start with the last one's no sound", async ({
+  page,
+}) => {
+  const backend = await recordingPill(page);
+  await backend.emit("no-sound", true);
+  await expect(noSound(page)).toBeVisible();
+  await backend.emit("show-overlay", "transcribing");
+  await expect(noSound(page)).toHaveCount(0);
+  await backend.emit("show-overlay", "recording");
+  await expect(page.locator(".swave")).toBeVisible();
+  await expect(noSound(page)).toHaveCount(0);
+});
+
+test("Live says no sound too, and keeps the transcript", async ({ page }) => {
+  const backend = await recordingPill(page);
+  await backend.emit("show-overlay", "streaming");
+  await backend.emit("no-sound", true);
+  await expect(noSound(page)).toHaveText("Mic is silent");
+  await backend.emit("stream-text-event", {
+    committed: "Hello there",
+    tentative: "",
+  });
+  await expect(page.getByText("Hello there")).toBeVisible();
+  await expect(noSound(page)).toBeVisible();
+});
