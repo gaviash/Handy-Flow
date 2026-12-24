@@ -1,7 +1,10 @@
 use super::{AudioFrameCallback, CaptureSink, CaptureVad, LevelCallback, VadPolicy};
 use crate::audio_toolkit::vad::{VadFrame, VoiceActivityDetector};
 use handy_recorder::{AudioChunk, Sink};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc, Mutex,
+};
 
 /// Keeps frames whose first sample is non-zero, and records how the sink
 /// configured it.
@@ -42,6 +45,7 @@ struct Harness {
     fed: Arc<Mutex<Vec<f32>>>,
     hangover: Arc<Mutex<Option<usize>>>,
     resets: Arc<Mutex<usize>>,
+    heard: Arc<AtomicBool>,
 }
 
 fn harness(policy: VadPolicy) -> Harness {
@@ -58,12 +62,14 @@ fn harness(policy: VadPolicy) -> Harness {
     };
     let on_levels: LevelCallback = Arc::new(|_| {});
     let (ready_tx, ready) = mpsc::channel();
+    let heard = Arc::new(AtomicBool::new(false));
     let sink = CaptureSink::new(
         CaptureVad::new(Box::new(vad), 10, 20),
         policy,
         on_levels,
         on_audio,
         ready_tx,
+        Arc::clone(&heard),
     );
     Harness {
         sink,
@@ -71,6 +77,7 @@ fn harness(policy: VadPolicy) -> Harness {
         fed,
         hangover,
         resets,
+        heard,
     }
 }
 
@@ -144,6 +151,18 @@ fn sound_counts_even_when_vad_drops_it() {
     let captured = h.sink.finish();
     assert!(captured.samples.is_empty());
     assert!(!captured.input_silent);
+}
+
+#[test]
+fn heard_is_told_while_recording() {
+    let mut h = harness(VadPolicy::Offline);
+    h.sink.process_chunk(chunk(&[0.0; FRAME], FRAME));
+    assert!(!h.heard.load(Ordering::Relaxed));
+    // Noise the detector drops is still sound.
+    h.sink.process_chunk(chunk(&[0.0, 0.01, 0.0, 0.0], FRAME));
+    assert!(h.heard.load(Ordering::Relaxed));
+    h.sink.process_chunk(chunk(&[0.0; FRAME], FRAME));
+    assert!(h.heard.load(Ordering::Relaxed));
 }
 
 #[test]

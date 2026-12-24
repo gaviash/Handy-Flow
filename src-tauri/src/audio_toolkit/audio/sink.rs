@@ -1,4 +1,7 @@
-use std::sync::{mpsc, Arc};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc,
+};
 
 use handy_recorder::{AudioChunk, Sink};
 
@@ -91,7 +94,9 @@ pub struct CaptureSink {
     /// counts; readiness is not speech.
     ready: Option<mpsc::Sender<()>>,
     samples: Vec<f32>,
-    heard_sound: bool,
+    /// A sample that isn't exactly zero came in. Shared, so it can be read
+    /// while recording.
+    heard: Arc<AtomicBool>,
 }
 
 /// Spectrum window at 16 kHz: 32 ms, near the overlay's ~30 Hz refresh.
@@ -107,6 +112,7 @@ impl CaptureSink {
         on_levels: LevelCallback,
         on_audio: AudioFrameCallback,
         ready: mpsc::Sender<()>,
+        heard: Arc<AtomicBool>,
     ) -> Self {
         if policy != VadPolicy::Disabled {
             let hangover = vad.hangover_for(policy);
@@ -127,7 +133,7 @@ impl CaptureSink {
             on_audio,
             ready: Some(ready),
             samples: Vec::new(),
-            heard_sound: false,
+            heard,
         }
     }
 
@@ -158,7 +164,7 @@ impl CaptureSink {
         CapturedAudio {
             samples: self.samples,
             // `ready` is spent on the first chunk, so `None` means audio came.
-            input_silent: self.ready.is_none() && !self.heard_sound,
+            input_silent: self.ready.is_none() && !self.heard.load(Ordering::Relaxed),
             vad: self.vad,
         }
     }
@@ -174,8 +180,8 @@ impl Sink for CaptureSink {
         if let Some(ready) = self.ready.take() {
             let _ = ready.send(());
         }
-        if !self.heard_sound && !chunk.is_digital_silence() {
-            self.heard_sound = true;
+        if !self.heard.load(Ordering::Relaxed) && !chunk.is_digital_silence() {
+            self.heard.store(true, Ordering::Relaxed);
         }
 
         // Mono by construction: the recorder mixes down or picks one channel.

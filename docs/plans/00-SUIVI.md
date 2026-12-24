@@ -30,7 +30,10 @@
 | **10 — Contexte de développement** | **Codé le 24/12**, chaque lot puis la branche relus par Codex. Dans VS Code et le terminal, « le fichier… » et « la branche… » suivis d'un nom du projet ouvert sont écrits juste. Essai en ligne : 6 noms justes sur 6, contre 1 sans l'aide. Publié dans la **0.3.11**. Pas encore essayé en vraie dictée. |
 | **9 — Lecture des conversations** | **Codé le 24/12, release 0.3.11**, chaque lot puis la branche relus par Codex. Si l'utilisateur l'autorise (question dans Contexte), le dernier message reçu aide la dictée dans les mails et les chats ; un site inconnu est classé une fois par l'IA. Aucune dictée n'attend. Laboratoire : 12 dictées avec et sans message, 11 identiques, 1 meilleure. **À essayer par toi** : Gmail, Outlook, Teams, Slack (les repères de lecture ne sont pas confirmés sur de vraies pages). |
 | **11 — Weaver, l'essentiel** | **Codé le 24/12, release 0.3.11, complété en 0.3.12 le même jour** après tes deux essais : page à part dans le menu, lecture dès l'appui, écran lu par l'OCR de Windows, tableaux, longs mails, journal complet. Ton mail avec un tableau est lu en entier (journal du 24/12, 19 h 37). **À essayer par toi** : Outlook, Teams, Slack. Voir les parties J, K et L du plan. |
-| 12 à 15 | **À faire.** Chaque plan a une section **J** (26/11), à lire avant de coder. |
+| **12 — Weaver complet** | **En pause (décision du 24/12).** Finition facultative, en tout dernier : peu de gain pour beaucoup de code, l'essentiel est déjà livré par le plan 11. |
+| **13 — Alerte « Micro muet »** | **Terminé et essayé le 24/12, release 0.3.13.** Plan réduit à une seule partie : la pastille prévient pendant la dictée quand aucun son n'arrive. « Dernier mot » vérifié et écarté (aucune perte mesurée). Retour à la 0.3.12 : `backups/handy-flow-20261224-231937/`. |
+| **14 — Gestes, insertion et reprise** | **En pause (décision du 24/12).** Peu d'annulations longues à l'usage, et le reste est déjà géré ou sans objet. Le collage plus rapide est à étudier avec le plan 8. |
+| 15 | **À faire.** Lire d'abord sa section **J** (26/11). |
 
 Prochain : **analyse du plan 8** à partir du 31/12 (assez de mesures), puis décision sur les gains de vitesse. Les plans suivants n'attendent pas cette analyse ; leurs passages sur `CleanGate.must_rewrite` ne valent plus (saut de reformulation abandonné, plan 8 partie G).
 

@@ -1742,6 +1742,7 @@
     "processing": "Elaborazione...",
     "loadingModel": "Caricamento del modello...",
     "recording": "Listening",
+    "noSound": "Mic is silent",
     "recordingIn": "Dictating into {{app}}",
     "pasted": "Incollato",
     "register": {
