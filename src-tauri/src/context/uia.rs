@@ -184,6 +184,10 @@ mod tests {
                     .ok()
             };
             if let Some(field) = ready {
+                let started = Instant::now();
+                let root = unsafe { super::super::windows::root_window(&a, &field) };
+                println!("ROOT {root:?} in {:?}", started.elapsed());
+                assert!(root.is_some());
                 for _ in 0..2 {
                     let started = Instant::now();
                     let c = read(&a, &field, "", recipe, &BUILT_IN.mine, &me, &LIMITS);

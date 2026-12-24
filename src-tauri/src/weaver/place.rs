@@ -90,6 +90,9 @@ pub fn not_yet_typed(draft: &str, before: &str) -> String {
 
 /// A paste that never submits, adds nothing and leaves nothing.
 pub fn draft_settings(mut s: AppSettings, terminal: bool) -> AppSettings {
+    // The other way copies first, for as long as the clipboard is heavy, after
+    // the last look at the focus.
+    s.reliable_paste = false;
     s.auto_submit = false;
     s.append_trailing_space = false;
     s.clipboard_handling = ClipboardHandling::DontModify;
@@ -265,9 +268,12 @@ mod tests {
             s.paste_method = method;
             s.auto_submit = true;
             s.append_trailing_space = true;
+            s.reliable_paste = true;
             s.clipboard_handling = ClipboardHandling::CopyToClipboard;
             let d = draft_settings(s.clone(), false);
             assert!(!d.auto_submit && !d.append_trailing_space);
+            // Checks the focus right before the keys, not before a long copy.
+            assert!(!d.reliable_paste);
             assert_eq!(d.paste_method, PasteMethod::CtrlV);
             assert_eq!(d.clipboard_handling, ClipboardHandling::DontModify);
             assert_eq!(

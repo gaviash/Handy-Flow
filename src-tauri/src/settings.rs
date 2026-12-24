@@ -1780,14 +1780,19 @@ fn salvage_settings(stored: &serde_json::Value) -> AppSettings {
     })
 }
 
-/// The same for "Ctrl+Alt+W" and "alt+control+w".
+/// The same for "Ctrl+Alt+W", "alt+control+w" and "ctrl_left+alt_right+w",
+/// as the recorder saves it.
 fn same_keys(binding: &str) -> Vec<String> {
     let mut keys: Vec<String> = binding
         .split('+')
-        .map(|k| match k.trim().to_lowercase().as_str() {
-            "control" => "ctrl".to_string(),
-            "option" => "alt".to_string(),
-            key => key.to_string(),
+        .map(|key| {
+            let key = key.trim().to_lowercase();
+            let key = key.trim_end_matches("_left").trim_end_matches("_right");
+            match key {
+                "control" => "ctrl".to_string(),
+                "option" => "alt".to_string(),
+                key => key.to_string(),
+            }
         })
         .collect();
     keys.sort();
@@ -3194,6 +3199,16 @@ mod tests {
         free.bindings.remove("weaver");
         add_missing_bindings(&mut free);
         assert_eq!(free.bindings["weaver"].current_binding, "ctrl+alt+w");
+        // As the recorder saves them: with the side of each key.
+        let mut sided = get_default_settings();
+        sided.bindings.remove("weaver");
+        sided
+            .bindings
+            .get_mut("transcribe")
+            .unwrap()
+            .current_binding = "ctrl_left+alt_right+w".into();
+        add_missing_bindings(&mut sided);
+        assert_eq!(sided.bindings["weaver"].current_binding, "");
     }
 
     #[test]

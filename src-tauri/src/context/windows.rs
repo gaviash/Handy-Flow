@@ -451,7 +451,7 @@ fn in_window(pid: u32, owner: u32, root: Option<isize>, hwnd: isize) -> bool {
 }
 
 /// The top-level window an element sits in.
-unsafe fn root_window(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<isize> {
+pub(super) unsafe fn root_window(a: &IUIAutomation, el: &IUIAutomationElement) -> Option<isize> {
     let walker = a.ControlViewWalker().ok()?;
     let mut current = el.clone();
     for _ in 0..80 {
