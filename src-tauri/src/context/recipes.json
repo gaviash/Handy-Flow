@@ -7,7 +7,8 @@
       "processes": [],
       "scope": { "role": "main" },
       "field_in": { "role": "main" },
-      "message": { "heading": { "role": "heading" } },
+      "message": { "heading": { "role": "heading", "class": "iw" } },
+      "subject": { "role": "heading", "class": "hP" },
       "skip": [{ "class": "M9" }, { "class": "aoI" }, { "class": "aoD" }, { "class": "ComposeForm" }]
     },
     {

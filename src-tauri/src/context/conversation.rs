@@ -58,8 +58,7 @@ pub struct Selector {
 pub enum Split {
     /// One element per message.
     Item(Selector),
-    /// A heading names the author and opens a message; the first one is the
-    /// subject.
+    /// A heading names the author and opens a message.
     Heading(Selector),
 }
 
@@ -221,8 +220,8 @@ impl<'a, N: Node> Walk<'a, N> {
     }
 
     /// The texts under `n`, nearest first when `backward`; `true` marks a
-    /// heading. A container is read through its own texts: its name often
-    /// repeats them.
+    /// heading. A container is read through its own texts, never its name: it
+    /// may repeat what was left out inside.
     fn texts(&mut self, n: &N, backward: bool, depth: usize, out: &mut Vec<(String, bool)>) {
         if depth == 0 || !self.take() {
             return;
@@ -233,45 +232,64 @@ impl<'a, N: Node> Walk<'a, N> {
         }
         let heading = self.heading.is_some_and(|h| h.matches(n));
         let before = out.len();
+        let mut leaf = true;
         if !heading {
             let mut child = if backward {
                 n.last_child()
             } else {
                 n.first_child()
             };
+            leaf = child.is_none();
             while let Some(c) = child {
                 self.texts(&c, backward, depth - 1, out);
+                if !self.complete {
+                    break;
+                }
                 child = if backward { c.prev() } else { c.next() };
             }
         }
-        if heading
-            || (out.len() == before && matches!(kind, Kind::Text | Kind::Link | Kind::ListItem))
-        {
+        let named = match kind {
+            Kind::Text => out.len() == before,
+            Kind::Link | Kind::ListItem => leaf,
+            _ => false,
+        };
+        if heading || named {
             let name = n.name();
-            let name = name.trim();
+            let mut name = name.trim().to_string();
             if name.is_empty() || (!self.draft.is_empty() && name.contains(self.draft)) {
                 return;
             }
-            self.chars = self.chars.saturating_sub(name.chars().count());
-            out.push((name.to_string(), heading));
+            let size = name.chars().count();
+            if size > self.chars {
+                self.complete = false;
+                name = if backward {
+                    super::tail(&name, self.chars)
+                } else {
+                    super::head(&name, self.chars)
+                };
+            }
+            self.chars = self.chars.saturating_sub(size);
+            out.push((name, heading));
         }
     }
 
     /// Elements matching `sel`, in reading order, not looked into further.
     fn find(&mut self, n: &N, sel: &Selector, first: bool, depth: usize, out: &mut Vec<N>) {
-        if depth == 0 || (first && !out.is_empty()) || !self.take() {
-            return;
-        }
-        if self.skip.iter().any(|s| s.matches(n)) {
+        if depth == 0 || !self.take() || self.skip.iter().any(|s| s.matches(n)) {
             return;
         }
         if sel.matches(n) {
-            out.push(n.clone());
+            if !n.is_password() {
+                out.push(n.clone());
+            }
             return;
         }
         let mut child = n.first_child();
         while let Some(c) = child {
             self.find(&c, sel, first, depth - 1, out);
+            if !self.complete || (first && !out.is_empty()) {
+                break;
+            }
             child = c.next();
         }
     }
@@ -280,6 +298,33 @@ impl<'a, N: Node> Walk<'a, N> {
         let mut out = Vec::new();
         self.find(n, sel, true, DEPTH, &mut out);
         out.pop()
+    }
+
+    /// The messages nearest to the field: an app may show two threads.
+    fn around(&mut self, field: &N, sel: &Selector) -> Vec<N> {
+        let mut out = Vec::new();
+        let mut current = field.clone();
+        for _ in 0..DEPTH {
+            let Some(parent) = current.parent() else {
+                break;
+            };
+            let mut child = parent.first_child();
+            while let Some(c) = child {
+                if !c.same(&current) {
+                    self.find(&c, sel, false, DEPTH, &mut out);
+                }
+                if !self.complete {
+                    break;
+                }
+                child = c.next();
+            }
+            let edge = matches!(parent.kind(), Kind::Document | Kind::Dialog);
+            if edge || !out.is_empty() || !self.complete {
+                break;
+            }
+            current = parent;
+        }
+        out
     }
 }
 
@@ -301,12 +346,16 @@ fn who(raw: &str, mine: &[String], me: &Me) -> Who {
         return Who::Unknown;
     }
     let name = author_name(&author).unwrap_or_default();
+    // Gmail: "subject - account - Gmail"; the subject may hold other addresses.
     let title = me.title.to_lowercase();
+    let account = super::EMAIL.find_iter(&title).last();
     let own = mine.iter().any(|m| name == *m)
         || (!me.user_name.trim().is_empty() && name == me.user_name.trim().to_lowercase())
-        || super::EMAIL
-            .find_iter(&author)
-            .any(|a| title.contains(a.as_str()));
+        || account.is_some_and(|me| {
+            super::EMAIL
+                .find_iter(&author)
+                .any(|a| a.as_str() == me.as_str())
+        });
     if own {
         Who::Me
     } else {
@@ -341,60 +390,71 @@ pub fn read_recipe<N: Node>(
     l: &Limits,
 ) -> Option<Conversation> {
     let mut walk = Walk::new(p, l);
-    let scope = match &r.scope {
-        Some(sel) => walk.first(p.doc, sel)?,
-        None => p.doc.clone(),
-    };
-    let mut subject = r
-        .subject
-        .as_ref()
-        .and_then(|sel| walk.first(&scope, sel))
-        .map(|n| n.name().trim().to_string());
     walk.skip = r.skip.iter().collect();
-    let mut messages: Vec<Message> = Vec::new();
     let message = |raw: &str, text: String| Message {
         author: author_name(raw),
         who: who(raw, mine, me),
         text,
     };
+    // Newest first, so that what doesn't fit is the oldest.
+    let mut messages: Vec<Message> = Vec::new();
+    let mut scope = |walk: &mut Walk<N>| match &r.scope {
+        Some(sel) => walk.first(p.doc, sel),
+        None => Some(p.doc.clone()),
+    };
+    let mut subject = None;
     match &r.message {
         Split::Item(sel) => {
             let mut items = Vec::new();
-            walk.find(&scope, sel, false, DEPTH, &mut items);
+            match (p.field, &r.field_in) {
+                (Some(field), None) => items = walk.around(field, sel),
+                _ => {
+                    let zone = scope(&mut walk)?;
+                    subject = r.subject.as_ref().and_then(|s| walk.first(&zone, s));
+                    walk.find(&zone, sel, false, DEPTH, &mut items);
+                }
+            }
+            if !r.newest_first {
+                items.reverse();
+            }
             for item in &items {
-                let raw = r
-                    .author
-                    .as_ref()
-                    .and_then(|sel| walk.first(item, sel))
-                    .map(|n| n.name())
-                    .unwrap_or_default();
-                walk.skip = r.skip.iter().chain(&r.author).collect();
+                let author = r.author.as_ref().and_then(|sel| walk.first(item, sel));
+                walk.skip.extend(&r.author);
                 let mut out = Vec::new();
                 walk.texts(item, false, DEPTH, &mut out);
-                walk.skip = r.skip.iter().collect();
-                messages.push(message(&raw, joined(&out)));
+                walk.skip.truncate(r.skip.len());
+                messages.push(message(
+                    &author.map(|n| n.name()).unwrap_or_default(),
+                    joined(&out),
+                ));
             }
         }
         Split::Heading(sel) => {
+            let zone = scope(&mut walk)?;
+            subject = r.subject.as_ref().and_then(|s| walk.first(&zone, s));
+            walk.skip.extend(&r.subject);
             walk.heading = Some(sel);
             let mut out = Vec::new();
-            walk.texts(&scope, false, DEPTH, &mut out);
-            let mut sections = out.chunk_by(|_, next| !next.1).filter(|s| s[0].1);
-            // The first heading is the subject.
-            subject = sections.next().map(|s| s[0].0.clone());
-            messages.extend(sections.map(|s| message(&s[0].0, joined(&s[1..]))));
+            walk.texts(&zone, true, DEPTH, &mut out);
+            out.reverse();
+            messages.extend(
+                out.chunk_by(|_, next| !next.1)
+                    .filter(|s| s[0].1)
+                    .map(|s| message(&s[0].0, joined(&s[1..])))
+                    .rev(),
+            );
         }
     }
     messages.retain(|m| !m.text.is_empty());
     if messages.is_empty() {
         return None;
     }
-    if r.newest_first {
-        messages.reverse();
-    }
+    messages.reverse();
     Some(Conversation {
         origin: Origin::Recipe,
-        subject: subject.filter(|s| !s.is_empty()),
+        subject: subject
+            .map(|n| n.name().trim().to_string())
+            .filter(|s| !s.is_empty()),
         messages,
         field_inside: p.field.map(|f| inside(f, r)),
         complete: walk.complete,
@@ -412,18 +472,25 @@ pub fn read_zone<N: Node>(p: &Page<N>, l: &Limits) -> Option<Conversation> {
     match p.field {
         Some(field) => {
             let mut current = field.clone();
-            while let Some(parent) = current.parent() {
+            for _ in 0..DEPTH {
+                let Some(parent) = current.parent() else {
+                    break;
+                };
+                let edge = matches!(parent.kind(), Kind::Document | Kind::Dialog) || main(&parent);
+                // Beside a short conversation, at the edge, sits the list of the others.
+                if edge && !(before.is_empty() && after.is_empty()) {
+                    break;
+                }
                 let mut sibling = current.prev();
-                while let Some(s) = sibling {
+                while let Some(s) = sibling.filter(|_| walk.complete) {
                     walk.texts(&s, true, DEPTH, &mut before);
                     sibling = s.prev();
                 }
                 let mut sibling = current.next();
-                while let Some(s) = sibling {
+                while let Some(s) = sibling.filter(|_| walk.complete) {
                     walk.texts(&s, false, DEPTH, &mut after);
                     sibling = s.next();
                 }
-                let edge = matches!(parent.kind(), Kind::Document | Kind::Dialog) || main(&parent);
                 if edge || !walk.complete || size(&before).max(size(&after)) >= ENOUGH {
                     break;
                 }
@@ -471,7 +538,7 @@ pub fn clean(mut c: Conversation) -> Conversation {
 fn clean_text(text: &str) -> String {
     static QUOTE: Lazy<Regex> = Lazy::new(|| {
         Regex::new(
-            r"(?i)^(?:le\b.{5,200}\ba écrit\s*:|on\b.{5,200}\bwrote:|-{2,}\s*(?:original message|message d'origine|forwarded message)\s*-{2,}|envoyé (?:de|à partir de|depuis) .{2,40}|sent from .{2,40})$",
+            r"(?i)^(?:le (?:lun|mar|mer|jeu|ven|sam|dim|\d).{5,200}\ba écrit\s*:|on (?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d).{5,200}\bwrote:|-{2,}\s*(?:original message|message d'origine|forwarded message)\s*-{2,}|envoyé (?:de|à partir de|depuis) .{2,40}|sent from .{2,40})$",
         )
         .expect("valid regex")
     });
@@ -541,20 +608,16 @@ pub fn received_for(c: &Conversation, content: Content, has_recipe: bool) -> Opt
             text: near(&c.messages.first()?.text, above),
             author: None,
         },
-        Origin::Recipe => match c.messages.iter().rev().find(|m| m.who == Who::Other) {
-            Some(m) => Received {
-                text: head_and_tail(&redact_received(&m.text)),
-                author: m.author.as_deref().map(redact_received),
-            },
-            None if c.messages.iter().any(|m| m.who == Who::Unknown) => {
-                let all: Vec<&str> = c.messages.iter().map(|m| m.text.as_str()).collect();
-                Received {
-                    text: near(&all.join("\n"), true),
-                    author: None,
-                }
+        Origin::Recipe => {
+            let last = c.messages.iter().rev().find(|m| m.who != Who::Me)?;
+            Received {
+                text: head_and_tail(&redact_received(&last.text)),
+                author: match last.who {
+                    Who::Other => last.author.as_deref().map(redact_received),
+                    _ => None,
+                },
             }
-            None => return None,
-        },
+        }
     };
     (!received.text.trim().is_empty()).then_some(received)
 }
@@ -573,7 +636,7 @@ fn head_and_tail(text: &str) -> String {
 /// A dictation has no use for a phone number.
 fn redact_received(s: &str) -> String {
     static PHONE: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"(?:\+\d{1,3}[ .-]?(?:\(0\)[ .-]?)?\d|\b0\d)(?:[ .-]?\d{2}){4}\b")
+        Regex::new(r"(?:\+\d{1,3}[ .-]?(?:\(0\)[ .-]?)?\d|\b0\d)(?:[ .-]?\d{2}){4}\b|(?:\+?\b1[ .-]?)?(?:\(\d{3}\) ?|\b\d{3}[ .-])\d{3}[ .-]\d{4}\b")
             .expect("valid regex")
     });
     PHONE.replace_all(&redact_thread(s), "[phone]").into_owned()
@@ -583,11 +646,27 @@ fn redact_received(s: &str) -> String {
 /// stay. Stricter than `redact` on nothing, softer on plain numbers.
 pub fn redact_thread(s: &str) -> String {
     static CODE: Lazy<Regex> = Lazy::new(|| {
-        Regex::new(r"(?i)(\b(?:code|otp|pin|mot de passe|password|vérification|verification)\b\D{0,20})\b(\d{4,8})\b|\b(\d{4,8})\b(\D{0,20}\b(?:code|otp|pin|mot de passe|password|vérification|verification)\b)")
+        Regex::new(
+            r"(?ix)
+            (\b(?:code|otp|pin|mot\ de\ passe|password)\b(?:\ (?:de\ |d')\w+|\ à\ usage\ unique)?\s*(?:est|is)?\s*[:=]?\s*)
+            \b\d{4,8}\b
+            |\b\d{4,8}\b(\ (?:est|is)\ (?:votre|ton|le|your|the)\b.{0,20}?\b(?:code|password)\b)",
+        )
+        .expect("valid regex")
+    });
+    static ANY_IBAN: Lazy<Regex> = Lazy::new(|| {
+        Regex::new(r"(?i)\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b")
             .expect("valid regex")
     });
     let s = super::EMAIL.replace_all(s, "[email]");
-    let s = super::IBAN.replace_all(&s, "[iban]");
+    // Any case, so ordinary words may match: an IBAN is mostly digits.
+    let s = ANY_IBAN.replace_all(&s, |c: &regex::Captures| {
+        if c[0].chars().filter(char::is_ascii_digit).count() >= 10 {
+            "[iban]".to_string()
+        } else {
+            c[0].to_string()
+        }
+    });
     let s = super::CARD.replace_all(&s, |c: &regex::Captures| {
         if luhn(&c[0]) {
             "[number]".to_string()
@@ -597,7 +676,7 @@ pub fn redact_thread(s: &str) -> String {
     });
     let s = CODE.replace_all(&s, |c: &regex::Captures| {
         let get = |i: usize| c.get(i).map_or("", |m| m.as_str());
-        format!("{}[code]{}", get(1), get(4))
+        format!("{}[code]{}", get(1), get(2))
     });
     super::mask_tokens(&s)
 }
@@ -671,6 +750,10 @@ mod tests {
         }
     }
 
+    thread_local! {
+        static SIBLINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
     struct Flat {
         spec: Spec,
         parent: Option<usize>,
@@ -707,6 +790,7 @@ mod tests {
             self.at(self.0.iter().position(|n| n.spec.id == id).expect(id))
         }
         fn beside(&self, step: isize) -> Option<Self> {
+            SIBLINGS.with(|n| n.set(n.get() + 1));
             let siblings = &self.0[self.0[self.1].parent?].children;
             let here = siblings.iter().position(|&c| c == self.1)? as isize;
             siblings
@@ -933,11 +1017,14 @@ mod tests {
     // Recipes.
 
     fn heading(s: &str) -> Spec {
-        text(s).role("heading")
+        text(s).role("heading").class("iw")
+    }
+    fn title(s: &str) -> Spec {
+        text(s).role("heading").class("hP")
     }
     fn gmail(reply: Vec<Spec>, outside: Vec<Spec>) -> Fake {
         let mut main = vec![
-            heading("Livraison Zorblax"),
+            title("Livraison Zorblax"),
             heading("Bérénice Kowalczyk <berenice@example.com>"),
             text("Jeudi te va ?"),
             heading("moi"),
@@ -1082,7 +1169,7 @@ mod tests {
     fn a_shared_first_name_is_not_me() {
         let who = |author: &str| {
             let d = doc(vec![group(vec![]).role("main").with(vec![
-                heading("Sujet"),
+                title("Sujet"),
                 heading(author),
                 text("Salut"),
             ])]);
@@ -1191,7 +1278,7 @@ mod tests {
         assert_eq!(
             received_for(&c, Content::Email, true),
             Some(Received {
-                text: "Jeudi ?\nSinon vendredi.".into(),
+                text: "Sinon vendredi.".into(),
                 author: None
             })
         );
@@ -1295,5 +1382,206 @@ mod tests {
         ] {
             assert_eq!(redact_thread(said), sent);
         }
+    }
+
+    // Codex, lot 1.
+
+    fn slack_msg(id: &str, what: &str) -> Spec {
+        el(Kind::ListItem, "tout").id(id).with(vec![
+            el(Kind::Button, "Bérénice K.").class("c-message__sender_button"),
+            text(what),
+        ])
+    }
+
+    #[test]
+    fn the_thread_next_to_the_field_is_the_one_read() {
+        let d = doc(vec![
+            group(vec![
+                slack_msg("message-list_1", "Salaire de Paul"),
+                el(Kind::Edit, "Message #rh"),
+            ]),
+            group(vec![
+                slack_msg("message-list_2", "On livre jeudi ?"),
+                field(),
+            ]),
+        ]);
+        let c = read("slack", &d, true, "Ada").unwrap();
+        assert_eq!(c.messages.len(), 1);
+        assert_eq!(c.messages[0].text, "On livre jeudi ?");
+    }
+
+    #[test]
+    fn a_short_conversation_never_brings_the_list_beside_it() {
+        for root in [el(Kind::Document, "page"), el(Kind::Group, "").role("main")] {
+            let d = doc(vec![root.with(vec![
+                group(vec![text("Budget RH confidentiel")]),
+                group(vec![text("Salut"), field()]),
+            ])]);
+            assert_eq!(zone(&d, "").unwrap().messages[0].text, "Salut");
+        }
+    }
+
+    #[test]
+    fn the_name_of_a_container_never_brings_back_what_is_left_out() {
+        let d = doc(vec![group(vec![
+            text(LONG),
+            el(Kind::ListItem, "Budget confidentiel 78 000 €").with(vec![el(Kind::Edit, "")]),
+            field(),
+        ])]);
+        assert_eq!(
+            zone(&d, "Budget confidentiel\n78 000 €").unwrap().messages[0].text,
+            LONG
+        );
+    }
+
+    #[test]
+    fn a_password_is_never_an_author() {
+        let mut secret = el(Kind::Edit, "Azur!2026").class("c-message__sender_button");
+        secret.password = true;
+        let d = doc(vec![
+            el(Kind::ListItem, "")
+                .id("message-list_1")
+                .with(vec![secret, text("Salut")]),
+            field(),
+        ]);
+        assert_eq!(
+            read("slack", &d, true, "Ada").unwrap().messages[0].author,
+            None
+        );
+    }
+
+    #[test]
+    fn a_huge_page_stops_at_its_limits() {
+        let mut all: Vec<Spec> = (0..3_000).map(|_| text("x")).collect();
+        all.push(field());
+        let d = doc(all);
+        let f = d.find("field");
+        SIBLINGS.with(|n| n.set(0));
+        let l = Limits {
+            nodes: 100,
+            ..LIMITS
+        };
+        read_zone(
+            &Page {
+                doc: &d,
+                field: Some(&f),
+                draft: "",
+            },
+            &l,
+        )
+        .unwrap();
+        assert!(SIBLINGS.with(|n| n.get()) < 110);
+    }
+
+    #[test]
+    fn the_newest_messages_are_kept_when_there_is_too_much() {
+        let l = Limits {
+            chars: 100,
+            ..LIMITS
+        };
+        let old = "vieux ".repeat(100);
+        let d = doc(vec![group(vec![
+            slack_msg("message-list_1", &old),
+            slack_msg("message-list_2", "récent"),
+            field(),
+        ])]);
+        let f = d.find("field");
+        let c = read_recipe(
+            &Page {
+                doc: &d,
+                field: Some(&f),
+                draft: "",
+            },
+            recipe("slack"),
+            &[],
+            &Me::default(),
+            &l,
+        )
+        .unwrap();
+        assert_eq!(c.messages.last().unwrap().text, "récent");
+        assert!(
+            c.messages
+                .iter()
+                .map(|m| m.text.chars().count())
+                .sum::<usize>()
+                <= 100
+        );
+        assert!(!c.complete);
+    }
+
+    #[test]
+    fn a_title_inside_a_mail_is_not_an_author() {
+        let d = gmail(vec![text("Tarifs").role("heading"), text("200 €")], vec![]);
+        let last = read("gmail", &d, false, "Ada")
+            .unwrap()
+            .messages
+            .pop()
+            .unwrap();
+        assert_eq!(last.author.as_deref(), Some("Bérénice Kowalczyk"));
+        assert_eq!(last.text, "Super, à jeudi.\nTarifs\n200 €");
+    }
+
+    #[test]
+    fn an_address_inside_mine_is_not_me() {
+        let me = Me {
+            user_name: String::new(),
+            title: "Lire a@b.fr - ada@example.com - Gmail".into(),
+        };
+        assert_eq!(who("Alice <da@example.com>", &[], &me), Who::Other);
+        assert_eq!(who("Bob <a@b.fr>", &[], &me), Who::Other);
+        assert_eq!(who("Ada <ada@example.com>", &[], &me), Who::Me);
+    }
+
+    #[test]
+    fn a_newer_unsigned_message_wins_over_an_older_signed_one() {
+        let c = thread(vec![
+            msg(Some("Bérénice"), Who::Other, "Jeudi ?"),
+            msg(None, Who::Unknown, "Finalement vendredi."),
+        ]);
+        assert_eq!(
+            received_for(&c, Content::Email, true),
+            Some(Received {
+                text: "Finalement vendredi.".into(),
+                author: None
+            })
+        );
+    }
+
+    #[test]
+    fn a_sentence_before_a_quote_stays() {
+        let c = clean(one(
+            "Bonjour\nLe devis est prêt.\nLe lundi 7 décembre, Ada a écrit :\nAncien prix : 200 €",
+        ));
+        assert_eq!(c.messages[0].text, "Bonjour\nLe devis est prêt.");
+    }
+
+    #[test]
+    fn the_code_is_masked_not_the_number_beside_it() {
+        for (said, sent) in [
+            (
+                "Commande 4821937, code : 123456",
+                "Commande 4821937, code : [code]",
+            ),
+            (
+                "Votre code de vérification est 123456.",
+                "Votre code de vérification est [code].",
+            ),
+            (
+                "Your verification code is 123456",
+                "Your verification code is [code]",
+            ),
+            ("code postal 75011", "code postal 75011"),
+            ("fr76 3000 6000 0112 3456 7890 189", "[iban]"),
+            (
+                "on se voit le12 mars avec Paul",
+                "on se voit le12 mars avec Paul",
+            ),
+        ] {
+            assert_eq!(redact_thread(said), sent);
+        }
+        assert_eq!(
+            redact_received("Appelle le +1 (415) 555-2671"),
+            "Appelle le [phone]"
+        );
     }
 }
