@@ -76,7 +76,7 @@
 ### Lot 4 : fin
 - [x] Revue de l'ensemble, toute la suite Rust et d'écran, suivi des plans, version, compilation, installation, essai réel, publication.
 
-**Bilan (25/12) :** codé sur `feat/confort`, version 0.3.14. Essai réel fait : statistiques, recherche et pastille fonctionnent. 1 067 tests Rust et 229 tests d'écran réussis, sans aucun échec : les captures de la page Apparence, périmées depuis novembre, sont renouvelées. Trois revues indépendantes (plan ; statistiques et pastille ; recherche et ensemble), toutes les corrections prises. Sans test automatique : l'ordre fenêtre puis souris sur deux vrais écrans.
+**Bilan (25/12) :** terminé, publié en **0.3.14**. Essai réel fait : statistiques, recherche et pastille fonctionnent. 1 067 tests Rust et 229 tests d'écran réussis, sans aucun échec : les captures de la page Apparence, périmées depuis novembre, sont renouvelées. Trois revues indépendantes (plan ; statistiques et pastille ; recherche et ensemble), toutes les corrections prises. Sans test automatique : l'ordre fenêtre puis souris sur deux vrais écrans.
 
 ## D. À vérifier en revue
 
