@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use tauri::AppHandle;
 use tauri_specta::Event;
 
+use super::dictation_days::{self, Summary};
 use crate::language_detection::{LanguageDecision, LanguageSource};
 
 /// Database migrations for transcription history.
@@ -197,6 +198,11 @@ impl HistoryManager {
             }
         }
 
+        // Numbers for the statistics: never worth failing to start.
+        if let Err(e) = dictation_days::init(conn) {
+            error!("Dictations per day not counted: {e}");
+        }
+
         Ok(())
     }
 
@@ -306,6 +312,7 @@ impl HistoryManager {
         post_process_prompt: Option<String>,
         language: Option<LanguageDecision>,
         private: bool,
+        speech_ms: u64,
     ) -> Result<HistoryEntry> {
         let (language, language_source) = split_language(language);
         let entry = self.insert_entry(
@@ -326,6 +333,7 @@ impl HistoryManager {
                 learning_end: None,
             },
             private,
+            speech_ms,
         )?;
 
         self.cleanup_old_entries()?;
@@ -358,6 +366,7 @@ impl HistoryManager {
                 learning_end: None,
             },
             false,
+            0,
         )
     }
 
@@ -383,14 +392,20 @@ impl HistoryManager {
                 learning_end: None,
             },
             false,
+            0,
         )
     }
 
     /// Insert `entry`, filling in its id and title, and announce it.
-    fn insert_entry(&self, mut entry: HistoryEntry, private: bool) -> Result<HistoryEntry> {
+    fn insert_entry(
+        &self,
+        mut entry: HistoryEntry,
+        private: bool,
+        speech_ms: u64,
+    ) -> Result<HistoryEntry> {
         entry.title = self.format_timestamp_title(entry.timestamp);
 
-        entry.id = insert_on(&self.get_connection()?, &entry, private)?;
+        entry.id = save_on(&mut self.get_connection()?, &entry, private, speech_ms)?;
 
         debug!("Saved history entry with id {}", entry.id);
 
@@ -416,33 +431,14 @@ impl HistoryManager {
         language: Option<LanguageDecision>,
     ) -> Result<HistoryEntry> {
         let (language, language_source) = split_language(language);
-        let conn = self.get_connection()?;
-        let updated = conn.execute(
-            "UPDATE transcription_history
-             SET transcription_text = ?1,
-                 post_processed_text = ?2,
-                 post_process_prompt = ?3,
-                 language = ?4,
-                 language_source = ?5
-             WHERE id = ?6",
-            params![
-                transcription_text,
-                post_processed_text,
-                post_process_prompt,
-                language,
-                language_source.map(LanguageSource::as_str),
-                id
-            ],
-        )?;
-
-        if updated == 0 {
-            return Err(anyhow!("History entry {} not found", id));
-        }
-
-        let entry = conn.query_row(
-            &format!("SELECT {ENTRY_COLUMNS} FROM transcription_history WHERE id = ?1"),
-            params![id],
-            Self::map_history_entry,
+        let entry = update_on(
+            &self.get_connection()?,
+            id,
+            &transcription_text,
+            post_processed_text.as_deref(),
+            post_process_prompt.as_deref(),
+            language.as_deref(),
+            language_source,
         )?;
 
         debug!("Updated transcription for history entry {}", id);
@@ -458,10 +454,13 @@ impl HistoryManager {
         Ok(entry)
     }
 
-    /// Handy Adaptive (F110): dictations, words, top apps and today's words
-    /// (local calendar day) in the kept history.
-    pub fn stats(&self) -> Result<(u32, u32, Vec<(String, u32)>, u32)> {
-        stats_on(&self.get_connection()?)
+    /// Handy Adaptive (F110): what was dictated since the first day counted,
+    /// and the most used apps of the kept history.
+    pub fn stats(&self) -> Result<(Summary, Vec<(String, u32)>)> {
+        let conn = self.get_connection()?;
+        let days = dictation_days::load(&conn)?;
+        let today = Local::now().date_naive();
+        Ok((dictation_days::summary(&days, today), top_apps_on(&conn)?))
     }
 
     /// Handy Adaptive (F109): records where a dictation went.
@@ -518,6 +517,83 @@ impl HistoryManager {
 /// To tell a draft from a file, which may bear any name, look at `file_name`:
 /// only drafts have "weaver-".
 const WEAVER: &str = "Weaver";
+
+/// Saves the entry and counts it, in one write.
+fn save_on(
+    conn: &mut Connection,
+    entry: &HistoryEntry,
+    private: bool,
+    speech_ms: u64,
+) -> Result<i64> {
+    let tx = conn.transaction()?;
+    let id = insert_on(&tx, entry, private)?;
+    count(&tx, entry, speech_ms);
+    tx.commit()?;
+    Ok(id)
+}
+
+/// Counts a dictation with some text; never a file nor a draft. A failure
+/// costs the statistics, never the dictation.
+fn count(conn: &Connection, entry: &HistoryEntry, speech_ms: u64) {
+    let said = &entry.transcription_text;
+    if entry.source_name.is_some() || said.is_empty() {
+        return;
+    }
+    let delivered = entry.post_processed_text.as_ref().unwrap_or(said);
+    if let Err(e) = dictation_days::record(conn, entry.timestamp, delivered, said, speech_ms) {
+        error!("Dictation not counted: {e}");
+    }
+}
+
+/// Writes what a new transcription gave. A dictation nothing had come out of
+/// is counted now, on its own day.
+fn update_on(
+    conn: &Connection,
+    id: i64,
+    transcription_text: &str,
+    post_processed_text: Option<&str>,
+    post_process_prompt: Option<&str>,
+    language: Option<&str>,
+    language_source: Option<LanguageSource>,
+) -> Result<HistoryEntry> {
+    let was_empty: bool = conn.query_row(
+        "SELECT COUNT(*) > 0 FROM transcription_history
+         WHERE id = ?1 AND transcription_text = ''",
+        [id],
+        |r| r.get(0),
+    )?;
+    let updated = conn.execute(
+        "UPDATE transcription_history
+         SET transcription_text = ?1,
+             post_processed_text = ?2,
+             post_process_prompt = ?3,
+             language = ?4,
+             language_source = ?5
+         WHERE id = ?6",
+        params![
+            transcription_text,
+            post_processed_text,
+            post_process_prompt,
+            language,
+            language_source.map(LanguageSource::as_str),
+            id
+        ],
+    )?;
+
+    if updated == 0 {
+        return Err(anyhow!("History entry {} not found", id));
+    }
+
+    let entry = conn.query_row(
+        &format!("SELECT {ENTRY_COLUMNS} FROM transcription_history WHERE id = ?1"),
+        params![id],
+        HistoryManager::map_history_entry,
+    )?;
+    if was_empty {
+        count(conn, &entry, 0);
+    }
+    Ok(entry)
+}
 
 fn insert_on(conn: &Connection, entry: &HistoryEntry, private: bool) -> Result<i64> {
     conn.execute(
@@ -583,21 +659,17 @@ pub struct PastDictation {
     pub timestamp: i64,
 }
 
-fn stats_on(conn: &Connection) -> Result<(u32, u32, Vec<(String, u32)>, u32)> {
+fn top_apps_on(conn: &Connection) -> Result<Vec<(String, u32)>> {
     let mut stmt = conn.prepare(
-        "SELECT COALESCE(post_processed_text, transcription_text), app,
-                date(timestamp, 'unixepoch', 'localtime') = date('now', 'localtime')
-         FROM transcription_history WHERE source_name IS NULL AND transcription_text != ''",
+        "SELECT app FROM transcription_history
+         WHERE source_name IS NULL AND transcription_text != '' AND app IS NOT NULL",
     )?;
-    let rows: Vec<(String, Option<String>, bool)> = stmt
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+    let rows: Vec<String> = stmt
+        .query_map([], |r| r.get(0))?
         .filter_map(|r| r.ok())
         .collect();
-    let count = |t: &str| t.split_whitespace().count() as u32;
-    let words = rows.iter().map(|(t, _, _)| count(t)).sum();
-    let words_today = rows.iter().filter(|r| r.2).map(|(t, _, _)| count(t)).sum();
     let mut apps: Vec<(String, u32)> = Vec::new();
-    for app in rows.iter().filter_map(|(_, a, _)| a.as_deref()) {
+    for app in &rows {
         let name = app.split(" · ").last().unwrap_or(app).to_string();
         match apps.iter_mut().find(|(a, _)| *a == name) {
             Some((_, n)) => *n += 1,
@@ -606,7 +678,7 @@ fn stats_on(conn: &Connection) -> Result<(u32, u32, Vec<(String, u32)>, u32)> {
     }
     apps.sort_by(|a, b| b.1.cmp(&a.1));
     apps.truncate(5);
-    Ok((rows.len() as u32, words, apps, words_today))
+    Ok(apps)
 }
 
 /// The terms the rewrite was given (Wispr keeps its `additionalContext`), as
@@ -984,15 +1056,112 @@ mod tests {
     use super::*;
     use rusqlite::{params, Connection};
 
+    fn dictation(timestamp: i64, text: &str, source_name: Option<&str>) -> HistoryEntry {
+        HistoryEntry {
+            id: 0,
+            file_name: format!("{timestamp}.wav"),
+            timestamp,
+            saved: false,
+            title: String::new(),
+            transcription_text: text.into(),
+            post_processed_text: None,
+            post_process_prompt: None,
+            post_process_requested: false,
+            source_name: source_name.map(Into::into),
+            language: None,
+            language_source: None,
+            app: None,
+            learning_end: None,
+        }
+    }
+
+    fn migrated() -> Connection {
+        let mut conn = Connection::open_in_memory().expect("open in-memory db");
+        HistoryManager::apply_migrations(&mut conn).expect("migrate");
+        conn
+    }
+
+    fn counted(conn: &Connection) -> (u32, u32) {
+        let days = dictation_days::load(conn).expect("days");
+        let s = dictation_days::summary(&days, Local::now().date_naive());
+        (s.dictations, s.words)
+    }
+
     #[test]
-    fn todays_words_count_only_entries_from_today() {
-        let conn = setup_conn();
-        let now = chrono::Utc::now().timestamp();
+    fn days_outlive_the_history() {
+        let mut conn = migrated();
+        let now = Utc::now().timestamp();
+        save_on(&mut conn, &dictation(now, "un deux trois", None), false, 0).unwrap();
+        conn.execute("DELETE FROM transcription_history", [])
+            .unwrap();
+        assert_eq!(counted(&conn), (1, 3));
+    }
+
+    #[test]
+    fn the_counter_starts_from_the_kept_history_once() {
+        let mut conn = migrated();
+        conn.execute("DROP TABLE dictation_days", []).unwrap();
+        let now = Utc::now().timestamp();
+        // Starred long ago, among dictations since deleted: no first day.
+        insert_entry(&conn, now - 200 * 86_400, "vieille étoile", None);
+        conn.execute("UPDATE transcription_history SET saved = 1", [])
+            .unwrap();
+        insert_entry(&conn, now - 86_400, "brut", Some("un deux"));
         insert_entry(&conn, now, "un deux trois", None);
-        insert_entry(&conn, now, "brut", Some("quatre cinq"));
-        insert_entry(&conn, now - 3 * 86_400, "il y a trois jours", None);
-        let (dictations, words, _, today) = stats_on(&conn).unwrap();
-        assert_eq!((dictations, words, today), (3, 10, 5));
+        HistoryManager::apply_migrations(&mut conn).expect("fills");
+        assert_eq!(counted(&conn), (2, 5));
+        assert_eq!(dictation_days::load(&conn).unwrap().len(), 2);
+        HistoryManager::apply_migrations(&mut conn).expect("opens again");
+        assert_eq!(counted(&conn), (2, 5));
+    }
+
+    #[test]
+    fn files_drafts_and_empty_takes_are_not_counted() {
+        let mut conn = migrated();
+        for entry in [
+            dictation(1_000, "un fichier", Some("reunion.wav")),
+            dictation(1_001, "dis oui", Some(WEAVER)),
+            dictation(1_002, "", None),
+        ] {
+            save_on(&mut conn, &entry, false, 5_000).unwrap();
+        }
+        assert_eq!(counted(&conn), (0, 0));
+    }
+
+    #[test]
+    fn an_empty_take_transcribed_later_counts_on_its_day() {
+        let mut conn = migrated();
+        let yesterday = Utc::now().timestamp() - 86_400;
+        let mut save = |text, source| {
+            save_on(&mut conn, &dictation(yesterday, text, source), false, 0).unwrap()
+        };
+        let empty = save("", None);
+        let full = save("déjà là", None);
+        let file = save("", Some("reunion.wav"));
+        let again = |id| update_on(&conn, id, "un deux trois", None, None, None, None);
+        for id in [empty, full, file] {
+            assert_eq!(again(id).unwrap().transcription_text, "un deux trois");
+        }
+        assert_eq!(counted(&conn), (2, 5));
+        again(empty).unwrap();
+        assert_eq!(counted(&conn), (2, 5), "once");
+        let days = dictation_days::load(&conn).unwrap();
+        assert_eq!(days.len(), 1);
+        assert!(days[0].day < Local::now().date_naive());
+        assert!(again(99).is_err());
+    }
+
+    #[test]
+    fn a_counter_that_fails_keeps_the_dictation() {
+        let mut conn = migrated();
+        conn.execute("DROP TABLE dictation_days", []).unwrap();
+        save_on(&mut conn, &dictation(1_000, "gardée", None), false, 0).unwrap();
+        let kept: i64 = conn
+            .query_row("SELECT COUNT(*) FROM transcription_history", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(kept, 1);
     }
 
     fn setup_conn() -> Connection {
@@ -1266,7 +1435,9 @@ mod tests {
         let past = past_dictations_on(&conn, now - 10).unwrap();
         assert_eq!(past.len(), 1, "never an example of style");
         assert_eq!(past[0].text, "Ma dictée.");
-        assert_eq!(stats_on(&conn).unwrap().0, 1, "not counted");
+        conn.execute("DROP TABLE dictation_days", []).unwrap();
+        dictation_days::init(&mut conn).unwrap();
+        assert_eq!(counted(&conn).0, 1, "not counted");
         let last = HistoryManager::get_latest_completed_entry_with_conn(&conn);
         assert_eq!(last.unwrap().unwrap().transcription_text, "ma dictée");
     }

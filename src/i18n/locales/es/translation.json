@@ -13,6 +13,9 @@
     "otherLanguages": "Otros idiomas"
   },
   "sidebar": {
+    "search": "Search settings",
+    "found": "Settings found: {{count}}",
+    "notFound": "No setting found",
     "general": "General",
     "models": "Modelos",
     "advanced": "Avanzado",
@@ -451,6 +454,16 @@
     },
     "general": {
       "title": "General",
+      "stats": {
+        "title": "Statistics",
+        "empty": "Nothing dictated yet.",
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
+      },
       "today": {
         "words": "Palabras dictadas hoy",
         "saved": "Ahorrado frente a teclear",
@@ -1202,10 +1215,6 @@
       "showLess": "Mostrar menos",
       "dropTitle": "Suelta para transcribir",
       "dropDescription": "Aparecerá en el historial.",
-      "stats": {
-        "title": "Last 30 days: {{dictations}} dictations, {{words}} words, {{learned}} learned words",
-        "apps": "Most used: {{apps}}"
-      },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",
       "changesTooDifferent": "Rewritten too much to compare word by word.",

@@ -13,6 +13,9 @@
     "otherLanguages": "기타 언어"
   },
   "sidebar": {
+    "search": "Search settings",
+    "found": "Settings found: {{count}}",
+    "notFound": "No setting found",
     "general": "일반",
     "models": "모델",
     "advanced": "고급",
@@ -451,6 +454,16 @@
     },
     "general": {
       "title": "일반",
+      "stats": {
+        "title": "Statistics",
+        "empty": "Nothing dictated yet.",
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
+      },
       "today": {
         "words": "오늘 받아쓴 단어",
         "saved": "타이핑 대비 절약",
@@ -1202,10 +1215,6 @@
       "showLess": "간략히 보기",
       "dropTitle": "놓아서 받아쓰기",
       "dropDescription": "기록에 표시됩니다.",
-      "stats": {
-        "title": "Last 30 days: {{dictations}} dictations, {{words}} words, {{learned}} learned words",
-        "apps": "Most used: {{apps}}"
-      },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",
       "changesTooDifferent": "Rewritten too much to compare word by word.",

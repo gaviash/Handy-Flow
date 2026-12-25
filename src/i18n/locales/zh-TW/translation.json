@@ -13,6 +13,9 @@
     "otherLanguages": "其他語言"
   },
   "sidebar": {
+    "search": "Search settings",
+    "found": "Settings found: {{count}}",
+    "notFound": "No setting found",
     "general": "一般",
     "models": "模型",
     "advanced": "進階",
@@ -451,6 +454,16 @@
     },
     "general": {
       "title": "一般",
+      "stats": {
+        "title": "Statistics",
+        "empty": "Nothing dictated yet.",
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
+      },
       "today": {
         "words": "今日聽寫字詞",
         "saved": "比打字節省",
@@ -1202,10 +1215,6 @@
       "showLess": "收合",
       "dropTitle": "拖放到此處進行轉錄",
       "dropDescription": "它會出現在歷史記錄中。",
-      "stats": {
-        "title": "Last 30 days: {{dictations}} dictations, {{words}} words, {{learned}} learned words",
-        "apps": "Most used: {{apps}}"
-      },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",
       "changesTooDifferent": "Rewritten too much to compare word by word.",

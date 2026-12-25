@@ -13,6 +13,9 @@
     "otherLanguages": "अन्य भाषाहरू"
   },
   "sidebar": {
+    "search": "Search settings",
+    "found": "Settings found: {{count}}",
+    "notFound": "No setting found",
     "general": "सामान्य",
     "models": "मोडेलहरू",
     "advanced": "उन्नत",
@@ -451,6 +454,16 @@
     },
     "general": {
       "title": "सामान्य",
+      "stats": {
+        "title": "Statistics",
+        "empty": "Nothing dictated yet.",
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
+      },
       "today": {
         "words": "आज बोलिएका शब्दहरू",
         "saved": "टाइपिङको तुलनामा बचत",
@@ -1202,10 +1215,6 @@
       "showLess": "कम देखाउनुहोस्",
       "dropTitle": "ट्रान्सक्राइब गर्न छोड्नुहोस्",
       "dropDescription": "यो इतिहासमा देखिनेछ।",
-      "stats": {
-        "title": "Last 30 days: {{dictations}} dictations, {{words}} words, {{learned}} learned words",
-        "apps": "Most used: {{apps}}"
-      },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",
       "changesTooDifferent": "Rewritten too much to compare word by word.",

@@ -340,6 +340,10 @@
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }
+/* The menu scrolls, which would cut a ring drawn outside its buttons. */
+aside :focus-visible {
+  outline-offset: -2px;
+}
 ::selection {
   background: var(--accent);
   color: var(--on-accent);
@@ -424,6 +428,12 @@
   from {
     scale: 1 0;
   }
+}
+/* The setting the search just led to. */
+.setting-found {
+  outline: 2px solid var(--accent-text);
+  outline-offset: -2px;
+  border-radius: 14px;
 }
 .today-figure {
   font-family: var(--heading-font);

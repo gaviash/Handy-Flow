@@ -15,6 +15,8 @@ import {
   Wand2,
 } from "lucide-react";
 import { type } from "@tauri-apps/plugin-os";
+import type { SettingEntry } from "@/lib/settingsIndex";
+import { SettingsSearch } from "./SettingsSearch";
 import HandyFlowWordmark from "./icons/HandyFlowWordmark";
 import { useSettings } from "../hooks/useSettings";
 import {
@@ -133,14 +135,18 @@ export const SECTIONS_CONFIG = {
 interface SidebarProps {
   activeSection: SidebarSection;
   onSectionChange: (section: SidebarSection) => void;
+  onSettingOpen: (entry: SettingEntry) => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeSection,
   onSectionChange,
+  onSettingOpen,
 }) => {
   const { t } = useTranslation();
   const { settings } = useSettings();
+  const [query, setQuery] = useState("");
+  const searching = query.trim() !== "";
 
   const availableSections = Object.entries(SECTIONS_CONFIG)
     .filter(([_, config]) => config.enabled(settings))
@@ -158,14 +164,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
     const el = buttons.current.get(activeSection);
     if (!el) return setPill(null);
     setPill({ top: el.offsetTop, height: el.offsetHeight });
-  }, [activeSection, sectionIds]);
+  }, [activeSection, sectionIds, searching]);
   useEffect(() => {
     if (pill && !moved) requestAnimationFrame(() => setMoved(true));
   }, [pill, moved]);
 
   return (
     <aside
-      className="flex w-[212px] shrink-0 flex-col gap-[18px] bg-side px-3 pt-[18px] pb-3 text-side-ink border-e border-[color-mix(in_oklab,var(--side-ink)_8%,transparent)]"
+      className="flex w-[212px] shrink-0 flex-col gap-3 bg-side px-3 pt-[18px] pb-3 text-side-ink border-e border-[color-mix(in_oklab,var(--side-ink)_8%,transparent)]"
       style={
         {
           "--wordmark-flow": "var(--wordmark-side, var(--accent-text))",
@@ -173,56 +179,64 @@ export const Sidebar: React.FC<SidebarProps> = ({
       }
     >
       <HandyFlowWordmark size={26} className="px-[10px] pt-[2px]" />
-      <nav
-        aria-label={t("sidebar.label")}
-        className="relative flex flex-col gap-[2px]"
-      >
-        {pill && (
-          <div
-            aria-hidden
-            data-testid="sidebar-pill"
-            className={`absolute inset-x-0 top-0 rounded-[10px] bg-side-active ${
-              moved
-                ? "transition-[translate,height] duration-300 ease-glide"
-                : ""
-            }`}
-            style={{ translate: `0 ${pill.top}px`, height: pill.height }}
-          />
-        )}
-        {availableSections.map((section) => {
-          const Icon = section.icon;
-          const isActive = activeSection === section.id;
-          return (
-            <React.Fragment key={section.id}>
-              {"dividerBefore" in section && section.dividerBefore && (
-                <div
-                  aria-hidden
-                  className="mx-[10px] my-2 h-px bg-[color-mix(in_oklab,var(--side-ink)_10%,transparent)]"
-                />
-              )}
-              <button
-                type="button"
-                ref={(el) => {
-                  if (el) buttons.current.set(section.id, el);
-                  else buttons.current.delete(section.id);
-                }}
-                aria-current={isActive ? "page" : undefined}
-                onClick={() => onSectionChange(section.id)}
-                className={`relative flex w-full items-center gap-[10px] rounded-[10px] px-[10px] py-2 text-left text-[14px] whitespace-nowrap transition-colors duration-150 ease-glide focus-visible:outline-2 focus-visible:outline-accent-text ${
-                  isActive
-                    ? "font-semibold text-side-ink"
-                    : "font-medium text-side-ink-2 hover:bg-side-active hover:text-side-ink"
-                }`}
-              >
-                <Icon size={18} strokeWidth={1.7} className="shrink-0" />
-                <span className="truncate" title={t(section.labelKey)}>
-                  {t(section.labelKey)}
-                </span>
-              </button>
-            </React.Fragment>
-          );
-        })}
-      </nav>
+      <SettingsSearch
+        query={query}
+        onQueryChange={setQuery}
+        sections={availableSections}
+        onOpen={onSettingOpen}
+      />
+      {!searching && (
+        <nav
+          aria-label={t("sidebar.label")}
+          className="relative flex min-h-0 flex-col gap-[2px] overflow-y-auto"
+        >
+          {pill && (
+            <div
+              aria-hidden
+              data-testid="sidebar-pill"
+              className={`absolute inset-x-0 top-0 rounded-[10px] bg-side-active ${
+                moved
+                  ? "transition-[translate,height] duration-300 ease-glide"
+                  : ""
+              }`}
+              style={{ translate: `0 ${pill.top}px`, height: pill.height }}
+            />
+          )}
+          {availableSections.map((section) => {
+            const Icon = section.icon;
+            const isActive = activeSection === section.id;
+            return (
+              <React.Fragment key={section.id}>
+                {"dividerBefore" in section && section.dividerBefore && (
+                  <div
+                    aria-hidden
+                    className="mx-[10px] my-2 h-px bg-[color-mix(in_oklab,var(--side-ink)_10%,transparent)]"
+                  />
+                )}
+                <button
+                  type="button"
+                  ref={(el) => {
+                    if (el) buttons.current.set(section.id, el);
+                    else buttons.current.delete(section.id);
+                  }}
+                  aria-current={isActive ? "page" : undefined}
+                  onClick={() => onSectionChange(section.id)}
+                  className={`relative flex w-full items-center gap-[10px] rounded-[10px] h-8 shrink-0 px-[10px] text-left text-[14px] whitespace-nowrap transition-colors duration-150 ease-glide focus-visible:outline-2 focus-visible:outline-accent-text ${
+                    isActive
+                      ? "font-semibold text-side-ink"
+                      : "font-medium text-side-ink-2 hover:bg-side-active hover:text-side-ink"
+                  }`}
+                >
+                  <Icon size={18} strokeWidth={1.7} className="shrink-0" />
+                  <span className="truncate" title={t(section.labelKey)}>
+                    {t(section.labelKey)}
+                  </span>
+                </button>
+              </React.Fragment>
+            );
+          })}
+        </nav>
+      )}
     </aside>
   );
 };

@@ -1,13 +1,24 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { ChevronLeft } from "lucide-react";
+
+/** The sub-page a page opens on, when the search leads there. */
+export const FirstSubPage = createContext<string | null>(null);
 
 /** Which sub-page of a settings page is open, and the card each one came
  * from, so going back returns the focus there. Local state: leaving the tab
  * unmounts the page and closes it. */
-export function useSubPage<T extends string>(initial: T | null = null) {
+export function useSubPage<T extends string>() {
+  const initial = useContext(FirstSubPage) as T | null;
   const [open, setOpen] = useState<T | null>(initial);
   const cards = useRef(new Map<T, HTMLButtonElement | null>());
-  const last = useRef<T | null>(null);
+  const last = useRef(initial);
   useEffect(() => {
     if (open === null && last.current) cards.current.get(last.current)?.focus();
   }, [open]);
