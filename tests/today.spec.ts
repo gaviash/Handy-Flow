@@ -76,7 +76,7 @@ test("speaking slower than typing never shows a negative time", async ({
   ).toHaveText(["1,200", "0 min"]);
 });
 
-const history = async (
+const allStats = async (
   page: import("@playwright/test").Page,
   more: Record<string, unknown>,
   settings: Record<string, unknown> = {},
@@ -87,16 +87,18 @@ const history = async (
   });
   await page.goto("/");
   await page
-    .getByRole("navigation")
-    .getByRole("button", { name: /^(History|Historique)$/ })
+    .getByRole("button", { name: /^(Statistics|Statistiques)$/ })
     .click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    /^(Statistics|Statistiques)$/,
+  );
   return page.getByTestId("dictation-stats");
 };
 
-test("History sums up every dictation since the first day", async ({
+test("a button on General opens the statistics since the first day", async ({
   page,
 }) => {
-  const box = await history(page, {
+  const box = await allStats(page, {
     dictations: 1955,
     words: 47226,
     pace: 172,
@@ -119,30 +121,63 @@ test("History sums up every dictation since the first day", async ({
 test("a pace not measured yet and a single day are left out", async ({
   page,
 }) => {
-  const box = await history(page, {});
+  const box = await allStats(page, {});
   await expect(box.locator(".today-figure")).toHaveCount(2);
 });
 
-test("no dictation, no summary", async ({ page }) => {
-  const box = await history(page, { dictations: 0, words: 0, since: null });
-  // General asked first, then History.
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (window as any).__calls.filter(
-            (c: any) => c.cmd === "get_dictation_stats",
-          ).length,
-      ),
-    )
-    .toBeGreaterThan(1);
-  await page.waitForTimeout(100);
+test("no dictation yet: the page says so", async ({ page }) => {
+  const box = await allStats(page, { dictations: 0, words: 0, since: null });
+  await expect(page.getByText("Nothing dictated yet.")).toBeVisible();
   await expect(box).toHaveCount(0);
+});
+
+test("the statistics stay up to date, and Back returns to their button", async ({
+  page,
+}) => {
+  const mock = await mockTauri(page, {
+    results: { get_dictation_stats: stats(0) },
+  });
+  await page.goto("/");
+  // There even on a day without a dictation.
+  await expect(page.getByText("Nothing dictated yet today.")).toBeVisible();
+  const button = page.getByRole("button", { name: "Statistics" });
+  await button.click();
+  const box = page.getByTestId("dictation-stats");
+  await expect(box).toContainText("900");
+  await page.evaluate(
+    (next) => {
+      const ipc = (window as any).__TAURI_INTERNALS__;
+      const invoke = ipc.invoke;
+      ipc.invoke = (cmd: string, args: unknown) =>
+        cmd === "get_dictation_stats"
+          ? Promise.resolve(next)
+          : invoke(cmd, args);
+    },
+    stats(60, { words: 960 }),
+  );
+  await mock.emit("history-update-payload", { action: "added", entry: {} });
+  await expect(box).toContainText("960");
+  await page
+    .locator(".animate-rise")
+    .getByRole("button", { name: "General" })
+    .click();
+  await expect(button).toBeFocused();
+});
+
+test("History keeps to its list", async ({ page }) => {
+  await mockTauri(page, { results: { get_dictation_stats: stats(10) } });
+  await page.goto("/");
+  await page
+    .getByRole("navigation")
+    .getByRole("button", { name: "History" })
+    .click();
+  await expect(page.getByText(/^No transcriptions yet/)).toBeVisible();
+  await expect(page.getByTestId("dictation-stats")).toHaveCount(0);
 });
 
 test("the figures fit the smallest window, in French", async ({ page }) => {
   await page.setViewportSize({ width: 720, height: 600 });
-  const box = await history(
+  const box = await allStats(
     page,
     { words: 1234567, pace: 172, streak: 128, dictations: 45000 },
     { app_language: "fr" },

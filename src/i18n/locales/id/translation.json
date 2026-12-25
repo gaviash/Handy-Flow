@@ -454,6 +454,16 @@
     },
     "general": {
       "title": "Umum",
+      "stats": {
+        "title": "Statistics",
+        "empty": "Nothing dictated yet.",
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
+      },
       "today": {
         "words": "Kata yang didikte hari ini",
         "saved": "Hemat dibanding mengetik",
@@ -1205,14 +1215,6 @@
       "showLess": "Tampilkan lebih sedikit",
       "dropTitle": "Lepaskan untuk mentranskripsi",
       "dropDescription": "Akan muncul di Riwayat.",
-      "stats": {
-        "words": "Words dictated",
-        "pace": "Words per minute",
-        "paceHint": "Measured on your dictations, long silences left out.",
-        "streak": "Days in a row",
-        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
-        "apps": "Most used apps (kept history): {{apps}}"
-      },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",
       "changesTooDifferent": "Rewritten too much to compare word by word.",

@@ -28,13 +28,12 @@ export const StatFigure: React.FC<{
   hint?: string;
   /** Changes when the number just grew, to flash it. */
   bump?: number;
-  small?: boolean;
-}> = ({ value, label, hint, bump = 0, small = false }) => (
+}> = ({ value, label, hint, bump = 0 }) => (
   <div>
     <div
       // Remounting on each bump replays the accent glow.
       key={bump}
-      className={`today-figure tabular-nums ${small ? "is-small" : ""} ${bump ? "animate-glow" : ""}`}
+      className={`today-figure tabular-nums ${bump ? "animate-glow" : ""}`}
     >
       {value}
     </div>

@@ -454,6 +454,16 @@
     },
     "general": {
       "title": "Загальні",
+      "stats": {
+        "title": "Statistics",
+        "empty": "Nothing dictated yet.",
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
+      },
       "today": {
         "words": "Слів надиктовано сьогодні",
         "saved": "Заощаджено порівняно з набором",
@@ -1205,14 +1215,6 @@
       "showLess": "Показати менше",
       "dropTitle": "Відпустіть, щоб розшифрувати",
       "dropDescription": "Він з'явиться в історії.",
-      "stats": {
-        "words": "Words dictated",
-        "pace": "Words per minute",
-        "paceHint": "Measured on your dictations, long silences left out.",
-        "streak": "Days in a row",
-        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
-        "apps": "Most used apps (kept history): {{apps}}"
-      },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",
       "changesTooDifferent": "Rewritten too much to compare word by word.",

@@ -443,9 +443,6 @@ aside :focus-visible {
   line-height: 1;
   transform-origin: left bottom;
 }
-.today-figure.is-small {
-  font-size: 26px;
-}
 .page-title {
   font-family: var(--heading-font);
   font-weight: var(--heading-weight);

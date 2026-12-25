@@ -454,6 +454,16 @@
     },
     "general": {
       "title": "Général",
+      "stats": {
+        "title": "Statistiques",
+        "empty": "Rien de dicté pour l'instant.",
+        "words": "Mots dictés",
+        "pace": "Mots par minute",
+        "paceHint": "Mesuré sur vos dictées, sans les longs silences.",
+        "streak": "Jours de suite",
+        "since": "{{dictations}} dictées depuis le {{date}} · {{learned}} mots appris",
+        "apps": "Applications les plus utilisées (historique conservé) : {{apps}}"
+      },
       "today": {
         "words": "Mots dictés aujourd'hui",
         "saved": "Gagnées sur le clavier",
@@ -1205,14 +1215,6 @@
       "showLess": "Afficher moins",
       "dropTitle": "Déposez pour transcrire",
       "dropDescription": "Il apparaîtra dans l'historique.",
-      "stats": {
-        "words": "Mots dictés",
-        "pace": "Mots par minute",
-        "paceHint": "Mesuré sur vos dictées, sans les longs silences.",
-        "streak": "Jours de suite",
-        "since": "{{dictations}} dictées depuis le {{date}} · {{learned}} mots appris",
-        "apps": "Applications les plus utilisées (historique conservé) : {{apps}}"
-      },
       "viewChanges": "Voir les retouches",
       "hideChanges": "Masquer les retouches",
       "changesTooDifferent": "Trop réécrit pour comparer mot à mot.",

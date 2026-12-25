@@ -454,6 +454,16 @@
     },
     "general": {
       "title": "Chung",
+      "stats": {
+        "title": "Statistics",
+        "empty": "Nothing dictated yet.",
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
+      },
       "today": {
         "words": "Số từ đã đọc hôm nay",
         "saved": "Tiết kiệm so với gõ phím",
@@ -1205,14 +1215,6 @@
       "showLess": "Thu gọn",
       "dropTitle": "Thả để chép lời",
       "dropDescription": "Nó sẽ xuất hiện trong Lịch sử.",
-      "stats": {
-        "words": "Words dictated",
-        "pace": "Words per minute",
-        "paceHint": "Measured on your dictations, long silences left out.",
-        "streak": "Days in a row",
-        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
-        "apps": "Most used apps (kept history): {{apps}}"
-      },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",
       "changesTooDifferent": "Rewritten too much to compare word by word.",

@@ -23,7 +23,7 @@
 | 3 | Mêmes dictées comptées qu'aujourd'hui : ni fichiers, ni Weaver, ni texte vide, ni champ sensible. Une dictée sans texte, retranscrite ensuite, est comptée à ce moment, à sa date |
 | 4 | Rythme : mots dits / durée de parole, affiché à partir d'une minute mesurée. Seules comptent les prises de plus de 1,25 s, détection de voix active : `spoken_words` n'augmente que si `speech_ms` > 0. Il remplace les 150 supposés dans le temps gagné |
 | 5 | Jours de suite : jours locaux consécutifs avec une dictée, jusqu'à aujourd'hui, ou hier si rien n'est encore dicté. Affiché à partir de 2 |
-| 6 | Historique : mots, temps gagné, rythme, jours de suite, avec le même élément que Général, sur deux rangées si la place manque ; dessous, « Depuis le … : dictées, mots appris », puis les applications les plus utilisées de l'historique conservé |
+| 6 | Page « Statistiques », ouverte par un petit bouton à côté du compteur du jour (Général) ; d'abord placée dans Historique, déplacée après l'essai du 25/12. Mots, temps gagné, rythme, jours de suite, sur deux rangées si la place manque ; dessous, « Depuis le … : dictées, mots appris », puis les applications les plus utilisées de l'historique conservé |
 
 | # | Recherche |
 |---|---|
@@ -76,7 +76,7 @@
 ### Lot 4 : fin
 - [x] Revue de l'ensemble, toute la suite Rust et d'écran, suivi des plans, version, compilation, installation, essai réel, publication.
 
-**Bilan (25/12) :** codé sur `feat/confort`, version 0.3.14. 1 067 tests Rust et 229 tests d'écran réussis, sans aucun échec : les captures de la page Apparence, périmées depuis novembre, sont renouvelées. Trois revues indépendantes (plan ; statistiques et pastille ; recherche et ensemble), toutes les corrections prises. Sans test automatique : l'ordre fenêtre puis souris sur deux vrais écrans.
+**Bilan (25/12) :** codé sur `feat/confort`, version 0.3.14. Essai réel fait : statistiques, recherche et pastille fonctionnent. 1 067 tests Rust et 229 tests d'écran réussis, sans aucun échec : les captures de la page Apparence, périmées depuis novembre, sont renouvelées. Trois revues indépendantes (plan ; statistiques et pastille ; recherche et ensemble), toutes les corrections prises. Sans test automatique : l'ordre fenêtre puis souris sur deux vrais écrans.
 
 ## D. À vérifier en revue
 

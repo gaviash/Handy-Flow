@@ -454,6 +454,16 @@
     },
     "general": {
       "title": "通用",
+      "stats": {
+        "title": "Statistics",
+        "empty": "Nothing dictated yet.",
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
+      },
       "today": {
         "words": "今日听写字词",
         "saved": "比打字节省",
@@ -1205,14 +1215,6 @@
       "showLess": "收起",
       "dropTitle": "拖放到此处进行转录",
       "dropDescription": "它会出现在历史记录中。",
-      "stats": {
-        "words": "Words dictated",
-        "pace": "Words per minute",
-        "paceHint": "Measured on your dictations, long silences left out.",
-        "streak": "Days in a row",
-        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
-        "apps": "Most used apps (kept history): {{apps}}"
-      },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",
       "changesTooDifferent": "Rewritten too much to compare word by word.",

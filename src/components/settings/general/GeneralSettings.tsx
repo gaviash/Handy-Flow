@@ -1,7 +1,14 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
 import { type } from "@tauri-apps/plugin-os";
-import { Keyboard, Languages, Mic, Power, Volume2 } from "lucide-react";
+import {
+  ChartNoAxesColumn,
+  Keyboard,
+  Languages,
+  Mic,
+  Power,
+  Volume2,
+} from "lucide-react";
 import {
   CardGrid,
   ExpertSection,
@@ -32,9 +39,11 @@ import { StartHidden } from "../StartHidden";
 import { ShowTrayIcon } from "../ShowTrayIcon";
 import { HoldThreshold } from "../debug/HoldThreshold";
 import { isChinese } from "@/lib/utils/languageSuggestions";
+import { Button } from "@/components/ui/Button";
+import { DictationSummary } from "./DictationSummary";
 import { TodayCounter } from "./TodayCounter";
 
-type Topic = "sounds";
+type Topic = "sounds" | "stats";
 
 const g = (key: string) => `settings.general.${key}`;
 
@@ -66,36 +75,50 @@ export const GeneralSettings: React.FC = () => {
         {body}
       </SubPage>
     );
-  const open = page(
-    "sounds",
-    t(g("sounds")),
-    <>
-      <SettingsGroup>
-        <AudioFeedback descriptionMode="inline" grouped />
-        <VolumeSlider disabled={!audioFeedbackEnabled} />
-        <SoundPicker
-          label={t("settings.debug.soundTheme.label")}
-          description={t("settings.debug.soundTheme.description")}
-        />
-        <MuteWhileRecording descriptionMode="inline" grouped />
-      </SettingsGroup>
-      <ExpertSection summary={t("settings.sound.outputDevice.title")}>
+  const open =
+    page("stats", t(g("stats.title")), <DictationSummary />) ||
+    page(
+      "sounds",
+      t(g("sounds")),
+      <>
         <SettingsGroup>
-          <OutputDeviceSelector
-            descriptionMode="inline"
-            grouped
-            disabled={!audioFeedbackEnabled}
+          <AudioFeedback descriptionMode="inline" grouped />
+          <VolumeSlider disabled={!audioFeedbackEnabled} />
+          <SoundPicker
+            label={t("settings.debug.soundTheme.label")}
+            description={t("settings.debug.soundTheme.description")}
           />
+          <MuteWhileRecording descriptionMode="inline" grouped />
         </SettingsGroup>
-      </ExpertSection>
-    </>,
-  );
+        <ExpertSection summary={t("settings.sound.outputDevice.title")}>
+          <SettingsGroup>
+            <OutputDeviceSelector
+              descriptionMode="inline"
+              grouped
+              disabled={!audioFeedbackEnabled}
+            />
+          </SettingsGroup>
+        </ExpertSection>
+      </>,
+    );
   if (open) return open;
 
   return (
     <div className="max-w-3xl w-full mx-auto space-y-5 pb-4">
       <h1 className="page-title">{title}</h1>
-      <TodayCounter />
+      <div className="flex flex-wrap items-center gap-4">
+        <TodayCounter />
+        <Button
+          ref={sub.cardRef("stats")}
+          className="ms-auto flex items-center gap-1.5"
+          size="sm"
+          variant="outline"
+          onClick={() => sub.show("stats")}
+        >
+          <ChartNoAxesColumn aria-hidden="true" size={14} />
+          {t(g("stats.title"))}
+        </Button>
+      </div>
       <StatusHeader
         tone="ok"
         title={[

@@ -45,6 +45,7 @@ const ROWS: Record<string, string[]> = {
     "settings.debug.muteWhileRecording.label",
     "settings.sound.outputDevice.title",
   ],
+  "general/stats": ["settings.general.stats.title"],
   models: [
     "settings.features.name.Rewrite",
     "settings.features.name.TranscriptionApi",

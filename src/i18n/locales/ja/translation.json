@@ -454,6 +454,16 @@
     },
     "general": {
       "title": "一般",
+      "stats": {
+        "title": "Statistics",
+        "empty": "Nothing dictated yet.",
+        "words": "Words dictated",
+        "pace": "Words per minute",
+        "paceHint": "Measured on your dictations, long silences left out.",
+        "streak": "Days in a row",
+        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
+        "apps": "Most used apps (kept history): {{apps}}"
+      },
       "today": {
         "words": "今日の音声入力の語数",
         "saved": "タイピングより短縮",
@@ -1205,14 +1215,6 @@
       "showLess": "閉じる",
       "dropTitle": "ドロップして文字起こし",
       "dropDescription": "履歴に表示されます。",
-      "stats": {
-        "words": "Words dictated",
-        "pace": "Words per minute",
-        "paceHint": "Measured on your dictations, long silences left out.",
-        "streak": "Days in a row",
-        "since": "{{dictations}} dictations since {{date}} · {{learned}} learned words",
-        "apps": "Most used apps (kept history): {{apps}}"
-      },
       "viewChanges": "See the edits",
       "hideChanges": "Hide the edits",
       "changesTooDifferent": "Rewritten too much to compare word by word.",
