@@ -1,7 +1,7 @@
 //! Plan 4, task 8: a decision model (Cloudflare Clef) as the learning
 //! validator. One question per candidate, answered with probabilities: no
 //! text to parse. The thresholds and guards come from the bench of 01/12
-//! (`docs/plans/00-SUIVI.md`, « Plan 4 : banc `clef-omni` »).
+//! (`docs/plans/termines/SUIVI-DETAILLE.md`, « Plan 4 : banc `clef-omni` »).
 
 use crate::learning::Candidate;
 use crate::validator::Decision;

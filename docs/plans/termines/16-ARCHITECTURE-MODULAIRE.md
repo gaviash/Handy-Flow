@@ -8,7 +8,7 @@
 
 **Socle technique.** Rust, Tauri/Specta, React, SQLite, stockage `learned.bin`.
 
-**Références.** Les parcours, données et cas d’acceptation viennent des [plans 3](03-SUIVI-DES-CORRECTIONS.md), [4](04-MOTS-ET-DICTIONNAIRE.md) et [5](05-STYLE-APPRIS.md). Les règles communes de [suivi](00-SUIVI.md) s’appliquent. Les chemins de code ci-dessous partent de la racine `Handy/`. Les numéros de ligne sont ceux du 29/11, avant le plan 3 : les retrouver avec `rg` au démarrage.
+**Références.** Les parcours, données et cas d’acceptation viennent des [plans 3](03-SUIVI-DES-CORRECTIONS.md), [4](04-MOTS-ET-DICTIONNAIRE.md) et [5](05-STYLE-APPRIS.md). Les règles communes de [suivi](SUIVI-DETAILLE.md) s’appliquent. Les chemins de code ci-dessous partent de la racine `Handy/`. Les numéros de ligne sont ceux du 29/11, avant le plan 3 : les retrouver avec `rg` au démarrage.
 
 ## A. Quand le faire
 
@@ -26,7 +26,7 @@ Attendre le plan 15 économiserait une passe sur les documents aujourd’hui, ma
 - **Dictée et confidentialité.** Conserver l’ordre des opérations, les contrôles de cible et de confidentialité, les annulations, les motifs d’historique et la cadence de suivi du plan 3. Dans `stop()`, chaque `await`, `return`, garde (`FinishGuard`, `Stop`) et contrôle d’annulation reste au même point du déroulé.
 - **Données.** Conserver la lecture des réglages, des historiques et des `learned.bin` existants, y compris les leçons du plan 3. Tester sur des fixtures ou dans un répertoire temporaire.
 - **Interface Tauri.** Conserver les noms de commande, arguments, réponses et événements dans les deux lots. `src/bindings.ts` est généré depuis Rust et doit rester identique. Un changement ultérieur de contrat est livré avec ses consommateurs et ses tests dans le même plan.
-- **Déplacements purs.** Un commit de déplacement ne change aucune logique. Seuls changent les chemins, les `use` et la visibilité. Les corrections repérées pendant le déplacement vont dans un commit à part ou dans `00-SUIVI.md`.
+- **Déplacements purs.** Un commit de déplacement ne change aucune logique. Seuls changent les chemins, les `use` et la visibilité. Les corrections repérées pendant le déplacement vont dans un commit à part ou dans `SUIVI-DETAILLE.md`.
 - **Agents.** Les tâches qui touchent les mêmes fichiers de production ou bindings sont intégrées dans l’ordre. Un même agent possède la modification d’un contrat et de ses appelants. Les revues ou les travaux sur fichiers disjoints peuvent avancer en parallèle.
 
 ## C. Premier lot : découper `learning.rs`
@@ -88,7 +88,7 @@ La boucle `observe`, `end_observation`, `mark_end`, `announce` et les fonctions 
   - où brancher le suivi d’une correction, demander le vocabulaire, ajouter une commande Tauri et préparer le contexte, avec `learning::plain_terms` et `commands::transcription::get_asr_support` comme exemples ;
   - **la règle « cœur pur, enveloppe d’entrées-sorties »** que le code suit déjà : toute nouvelle logique d’apprentissage est une fonction sur `&mut Memory` et `now: i64`, testée sans `AppHandle`, comme `keep_lesson`, `record_word` ou `prune`. Les fonctions qui prennent `AppHandle` se limitent à charger, appeler cette fonction, sauvegarder et émettre ;
   - un renvoi à la partie F pour les plans suivants.
-- [ ] Reporter les commits vérifiés, les tests et les points ouverts dans `docs/plans/00-SUIVI.md`.
+- [ ] Reporter les commits vérifiés, les tests et les points ouverts dans `docs/plans/termines/SUIVI-DETAILLE.md`.
 
 ### Tâche 5 bis — Mettre à jour les plans suivants après le premier lot
 
@@ -156,7 +156,7 @@ La boucle `observe`, `end_observation`, `mark_end`, `announce` et les fonctions 
 - [ ] Dans chaque ligne **Files** qui cite `actions.rs` pour la transcription de la prise, l’annulation ou le suivi après collage, préciser la fonction : `transcribe_take`, `watch_plan` ou `follow_paste`.
 - [ ] Compléter la ligne « **Branchement (plan 16).** » de ces plans d’après la partie F.
 - [ ] Ajouter `transcribe_take`, `watch_plan` et `follow_paste` à la carte de `AGENTS.md` (tâche 5).
-- [ ] Reporter le lot dans `00-SUIVI.md`, puis faire un commit `docs:` séparé.
+- [ ] Reporter le lot dans `SUIVI-DETAILLE.md`, puis faire un commit `docs:` séparé.
 
 ## E. Critères de sortie
 
@@ -176,7 +176,7 @@ Les tâches 5 bis et 8 reportent ce tableau dans les plans. Les plans 4 et 5 cha
 | [4 — Mots et dictionnaire](04-MOTS-ET-DICTIONNAIRE.md) | Détection des candidats, validation et dictionnaire dans `learning/words.rs`, persistance dans `learning/store.rs`, commandes dans `learning/commands.rs`. Le vocabulaire envoyé à l’ASR reste lu par `TranscriptionManager` via `learning::plain_terms`. Appliquer la section K avant de figer les contrats ASR et reformulation. Comme l’écran vocabulaire change déjà, remplacer sa constante d’expiration par `expires_at: Option<i64>` dans la réponse de `get_learned_words` (secondes Unix, `None` pour un mot actif). Calculer la valeur depuis la règle Rust et garder le format de stockage et d’export distinct de cette réponse. Couvrir mot actif et mot en attente en Rust et dans l’UI. |
 | [5 — Style appris](05-STYLE-APPRIS.md) | Garder l’état d’apprentissage privé à `learning/store.rs`. Si le traitement du style doit lire ou modifier la mémoire, placer sa logique dans `learning/style.rs`, en fonctions sur `&mut Memory`, et exposer des opérations métier depuis `learning`. L’historique fournit les exemples par ses requêtes. Définir le passage des leçons du plan 3 au traitement par lots dans la tâche de migration. Tester qu’une reformulation ne renforce pas sa propre règle. |
 | [6 — Préférences](06-PREFERENCES.md) et 7 — Retouche (abandonné le 04/12) | Le 6 consomme les opérations de style issues du 5. Le 7 consomme un accès ciblé à la région de la dernière dictée, à définir dans ce plan. La mise à jour de `LastPaste` se branche dans `follow_paste`, sur le chemin `Pasted` et pour la génération courante. L’accès doit vérifier la cible et rester derrière l’API de suivi. Garder `Watch` privé et la sélection UI Automation dans `context`. |
-| [8 — Vitesse et quota](08-VITESSE-ET-QUOTA.md) | Réviser `CleanGate` après le plan 4. Lui passer les données utiles à la décision sans lui faire lire la mémoire d’apprentissage. Garder délais et mesures au niveau des appels (`transcribe_take` pour l’ASR), et le quota au niveau des fournisseurs. |
+| [8 — Vitesse et quota](../08-VITESSE-ET-QUOTA.md) | Réviser `CleanGate` après le plan 4. Lui passer les données utiles à la décision sans lui faire lire la mémoire d’apprentissage. Garder délais et mesures au niveau des appels (`transcribe_take` pour l’ASR), et le quota au niveau des fournisseurs. |
 | [9 — Conversations](09-LECTURE-DES-CONVERSATIONS.md) et [10 — Contexte de développement](10-CONTEXTE-DE-DEVELOPPEMENT.md) | Le contexte fournit une conversation ou des termes de projet. Les usages pour l’ASR (`transcribe_take`) et la reformulation se branchent sur leurs contrats existants. Ces deux plans modifient `context`, `adaptive.rs` ou leurs appelants. Découper leurs tâches par fichiers avant de paralléliser et intégrer les raccordements partagés dans l’ordre. |
-| [11 — Weaver essentiel](11-WEAVER-ESSENTIEL.md) et [12 — Weaver complet](12-WEAVER-COMPLET.md) | Garder le moteur de tours testable dans `weaver/`. Brancher contexte, SSE et collage via leurs points d’entrée. Le 12 se cale sur le contrat effectivement livré par le 11. |
-| [13 — Audio](13-AUDIO-ET-MICRO.md), [14 — Gestes et reprise](14-GESTES-INSERTION-REPRISE.md) et [15 — Confort](15-CONFORT.md) | Vérifier au démarrage les points de branchement. Le 13 s’appuie sur la capture et le détecteur existants. Le 14 garde le collage dans `paste_tx` et un propriétaire unique pour l’audio annulé. Ses points d’annulation sont ceux de `stop()`, de `transcribe_take` (annulation pendant l’appel API) et du fil de collage. Le 15 consomme des données de l’historique et de l’overlay via leurs interfaces. Le plan 16 ne met à jour que leurs références. |
+| [11 — Weaver essentiel](11-WEAVER-ESSENTIEL.md) et [12 — Weaver complet](../12-WEAVER-COMPLET.md) | Garder le moteur de tours testable dans `weaver/`. Brancher contexte, SSE et collage via leurs points d’entrée. Le 12 se cale sur le contrat effectivement livré par le 11. |
+| [13 — Audio](13-AUDIO-ET-MICRO.md), [14 — Gestes et reprise](../14-GESTES-INSERTION-REPRISE.md) et [15 — Confort](15-CONFORT.md) | Vérifier au démarrage les points de branchement. Le 13 s’appuie sur la capture et le détecteur existants. Le 14 garde le collage dans `paste_tx` et un propriétaire unique pour l’audio annulé. Ses points d’annulation sont ceux de `stop()`, de `transcribe_take` (annulation pendant l’appel API) et du fil de collage. Le 15 consomme des données de l’historique et de l’overlay via leurs interfaces. Le plan 16 ne met à jour que leurs références. |

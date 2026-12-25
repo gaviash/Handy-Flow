@@ -98,7 +98,7 @@ Handy is a cross-platform desktop speech-to-text application built with Tauri 2.
 
 **Pure core, thin I/O shell.** New learning logic is a function on `&mut Memory` and `now: i64`, tested without an `AppHandle`, like `keep_lesson`, `record_word` or `prune`. A function that takes an `AppHandle` only loads the memory, calls that function, saves and emits.
 
-Plans 4 to 15 say which module and function each of them touches: see `docs/plans/16-ARCHITECTURE-MODULAIRE.md`, part F.
+Plans: start with `docs/plans/00-SUIVI.md`. Only active plans sit beside it; `docs/plans/termines/` is an archive, never to be executed. Which module and function plans 4 to 15 touched: `docs/plans/termines/16-ARCHITECTURE-MODULAIRE.md`, part F.
 
 ### Frontend Structure (src/)
 
